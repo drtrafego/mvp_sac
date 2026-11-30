@@ -25,6 +25,9 @@ import { getBlockingPauseSwitch } from '@/lib/bot-pause'
 import { createAiReplyHandler, type AiReplyDependencies } from '@/lib/ai/ai-reply-flow'
 import type { FunilCursosState } from '@/lib/funnels/funil-cursos'
 import { isConfiguredIsabelaFlow } from '@/lib/recovery-sequence-policy'
+import { extractAudioMediaId } from '@/lib/whatsapp/audio-media'
+
+const NARA_COMPANY_ID = 498
 
 async function scheduleIsabelaPortalTemplate(lead: typeof recoveryLeads.$inferSelect, state: FunilCursosState): Promise<void> {
   const auditBlock = async (reason: string) => {
@@ -173,6 +176,37 @@ const productionDependencies: AiReplyDependencies = {
     const [intent] = await db.select().from(whatsappMessages)
       .where(and(eq(whatsappMessages.companyId, companyId), eq(whatsappMessages.clientRequestId, requestId))).limit(1)
     return intent
+  },
+  async transcribePausedAudio(lead) {
+    // This recovery path is deliberately tenant-scoped. A human handoff stays
+    // authoritative: only the audio transcript is recovered, never a reply,
+    // action, pause change, or outbound intent.
+    if (lead.companyId !== NARA_COMPANY_ID) return
+    const [config] = await db.select({ aiAgentKey: settings.aiAgentKey, metaPhoneNumberId: settings.metaPhoneNumberId })
+      .from(settings).where(eq(settings.companyId, lead.companyId)).limit(1)
+    if (config?.aiAgentKey !== 'amanda') return
+    const [current] = await db.select({ id: whatsappMessages.id, content: whatsappMessages.content, messageType: whatsappMessages.messageType, mediaUrl: whatsappMessages.mediaUrl })
+      .from(whatsappMessages).where(and(
+        eq(whatsappMessages.companyId, lead.companyId),
+        eq(whatsappMessages.leadId, lead.id),
+        eq(whatsappMessages.direction, 'inbound'),
+      )).orderBy(desc(whatsappMessages.createdAt), desc(whatsappMessages.id)).limit(1)
+    if (!current || current.messageType !== 'audio' || current.content?.trim()) return
+    const audioMediaId = extractAudioMediaId(current.mediaUrl)
+    if (!audioMediaId) return
+    const generated = await gerarResposta({
+      bot: 'amanda', mensagem: '[áudio recebido]', historico: [],
+      waId: lead.phone, audioMediaId,
+      phoneNumberId: config.metaPhoneNumberId || undefined,
+      transcribeOnly: true,
+    })
+    if (generated.ok && generated.resposta.transcricao?.trim()) {
+      await db.update(whatsappMessages).set({ content: generated.resposta.transcricao.trim().slice(0, 4000) }).where(and(
+        eq(whatsappMessages.companyId, lead.companyId), eq(whatsappMessages.id, current.id),
+        eq(whatsappMessages.direction, 'inbound'), eq(whatsappMessages.messageType, 'audio'),
+        sql`coalesce(btrim(${whatsappMessages.content}), '') = ''`,
+      ))
+    }
   },
   async persistInboundAudioTranscription(companyId, messageId, transcription) {
     await db.update(whatsappMessages).set({ content: transcription }).where(and(

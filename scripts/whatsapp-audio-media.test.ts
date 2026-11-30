@@ -46,6 +46,8 @@ async function main() {
       phone_number_id: '10987654321',
     })
 
+    assert.deepEqual(buildBridgeRequestBody({ ...base, transcribeOnly: true }).transcribe_only, true)
+
     const plain = buildBridgeRequestBody({ bot: 'nina', mensagem: 'Olá', historico: [] })
     assert.equal('audio_media_id' in plain, false)
     assert.equal('phone_number_id' in plain, false)
