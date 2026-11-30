@@ -83,6 +83,19 @@ test('chave de pausa da empresa ligada: não gera, não executa ação e não en
   assert.deepEqual(f.audit().map(event => event.type), ['ai_reply_skipped_company_pause'])
 })
 
+test('handoff pausado permite apenas recuperar transcrição da Nara, sem gerar nem enviar', async () => {
+  const f = fixture()
+  f.pause()
+  let recovered = 0
+  f.deps.transcribePausedAudio = async lead => {
+    recovered++
+    assert.equal(lead.botPaused, true)
+  }
+  await generateAndSendAiReply(20, f.deps)
+  assert.equal(recovered, 1)
+  assert.deepEqual(f.counts(), { generateCount: 0, actionCount: 0, sendCount: 0, transportCount: 0, releaseCount: 1 })
+})
+
 test('chave de pausa ligada DURANTE a geração descarta a resposta antes do transporte', async () => {
   const f = fixture()
   let release!: (value: Awaited<ReturnType<AiReplyDependencies['generate']>>) => void

@@ -13,6 +13,9 @@ export interface SendEmailOptions {
   companyId?: number
 }
 
+const NARA_COMPANY_ID = 498
+const NARA_REPLY_TO = { email: 'nara@casaldotrafego.email', name: 'Nara' }
+
 /**
  * Envia e-mails transacionais utilizando a API oficial da Brevo (Sendinblue).
  */
@@ -49,6 +52,11 @@ export async function sendBrevoEmail({
     return { ok: false, error: 'BREVO_API_KEY_NOT_CONFIGURED' }
   }
 
+  // Nara's company must receive replies in the Brevo inbound path. Keep an
+  // explicit caller override, but never fall back to the operator's mailbox
+  // for company 498: that bypasses /api/webhooks/brevo/amanda entirely.
+  const effectiveReplyTo = replyTo || (companyId === NARA_COMPANY_ID ? NARA_REPLY_TO : undefined)
+
   try {
     const res = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
@@ -64,7 +72,7 @@ export async function sendBrevoEmail({
         subject,
         htmlContent,
         ...(textContent ? { textContent } : {}),
-        ...(replyTo ? { replyTo } : {}),
+        ...(effectiveReplyTo ? { replyTo: effectiveReplyTo } : {}),
         ...(headers ? { headers } : {}),
       }),
     })

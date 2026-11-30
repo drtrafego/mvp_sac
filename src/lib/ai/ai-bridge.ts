@@ -177,6 +177,8 @@ export type BridgeRequestOptions = {
   agendamentoAtual?: Record<string, unknown> | null
   audioMediaId?: string
   phoneNumberId?: string
+  /** Ask the bridge only for the audio transcript; never generate/send a reply. */
+  transcribeOnly?: boolean
 }
 
 /** Pure payload boundary for the Luana bridge contract. */
@@ -190,6 +192,7 @@ export function buildBridgeRequestBody(opts: BridgeRequestOptions) {
     agendamento_atual: opts.agendamentoAtual ?? null,
     ...(opts.audioMediaId ? { audio_media_id: opts.audioMediaId } : {}),
     ...(opts.phoneNumberId ? { phone_number_id: opts.phoneNumberId } : {}),
+    ...(opts.transcribeOnly ? { transcribe_only: true } : {}),
   }
 }
 

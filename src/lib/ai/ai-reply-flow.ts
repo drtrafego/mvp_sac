@@ -26,6 +26,8 @@ export interface AiReplyDependencies {
   readCompany(companyId: number): Promise<Company | undefined>
   readHistory(companyId: number, leadId: number): Promise<AiReplyHistoryRow[]>
   readIntent(companyId: number, requestId: string): Promise<Message | undefined>
+  /** Nara-only transcript recovery while human handoff remains paused. */
+  transcribePausedAudio?(lead: Lead): Promise<void>
   persistInboundAudioTranscription?(companyId: number, messageId: number, transcription: string): Promise<void>
   persistSchedule(lead: Lead, state: AiScheduleState): Promise<void>
   schedulePortalTemplate?(lead: Lead, state: FunilCursosState): Promise<void>
@@ -110,8 +112,18 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       locked = await deps.acquireLock(leadId)
       if (!locked) return
       const lead = await deps.readLead(leadId)
-      if (!lead || lead.botPaused) return
+      if (!lead) return
       auditCompanyId = lead.companyId
+      if (lead.botPaused) {
+        // Handoff still blocks every response/action. Nara may only recover the
+        // transcript so the human can read the audio; this never calls send.
+        if (deps.transcribePausedAudio) {
+          await deps.transcribePausedAudio(lead).catch(error => {
+            console.error('[AI Reply] transcrição Nara em conversa pausada falhou', { leadId, error })
+          })
+        }
+        return
+      }
       if (deps.isCompanyPaused && await deps.isCompanyPaused(lead.companyId, lead.channel ?? null)) {
         await audit({ type: 'ai_reply_skipped_company_pause', payload: { channel: lead.channel ?? null } })
         return
