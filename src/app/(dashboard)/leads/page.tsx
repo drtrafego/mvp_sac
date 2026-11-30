@@ -1051,7 +1051,7 @@ export default function LeadsPage() {
           {!dispatchStatus && dispatchEligibility && <p role="status" className={`rounded-lg border p-3 text-micro ${dispatchHasBlockingEligibilityIssue ? 'border-rose-500/40 bg-rose-500/10 text-rose-200' : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'}`}>
             Seleção: {dispatchEligibility.uniqueRequestedCount} selecionado(s); {dispatchEligibility.eligibleCount} receberão.
             {dispatchEligibility.missingCount > 0 && ` ${dispatchEligibility.missingCount} não existem ou não pertencem a esta empresa.`}
-            {dispatchSkippedTotal > 0 && ` ${dispatchSkippedLabel} automaticamente (sem telefone, sem consentimento opted_in ou telefone duplicado).`}
+            {dispatchSkippedTotal > 0 && ` ${dispatchSkippedLabel} automaticamente (sem telefone, opt-out explícito ou telefone duplicado).`}
             {dispatchEligibility.duplicateCount > 0 && ` ${dispatchEligibility.duplicateCount} seleção(ões) repetida(s).`}
             {dispatchHasBlockingEligibilityIssue && dispatchEligibility.missingCount > 0 && ' Revise a seleção antes de continuar.'}
             {dispatchHasBlockingEligibilityIssue && dispatchEligibility.eligibleCount === 0 && ' Não há destinatários com telefone elegível.'}

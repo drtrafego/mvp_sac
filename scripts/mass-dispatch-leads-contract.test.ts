@@ -7,7 +7,7 @@ import {
   renderTemplateVariableTextStrict,
   unresolvedTemplateVariableKeys,
 } from '../src/lib/lead-template-variables'
-import { selectUniqueOptedInDispatchRows, summarizeDispatchEligibility, summarizeDispatchSelection } from '../src/lib/mass-dispatch-eligibility'
+import { selectUniqueManualDispatchRows, summarizeDispatchEligibility, summarizeDispatchSelection } from '../src/lib/mass-dispatch-eligibility'
 
 const leadsPage = readFileSync(resolve(process.cwd(), 'src/app/(dashboard)/leads/page.tsx'), 'utf8')
 const dispatchRoute = readFileSync(resolve(process.cwd(), 'src/app/api/leads/dispatch/route.ts'), 'utf8')
@@ -97,7 +97,7 @@ test('seleção nova é validada por contagem e nunca permite disparo parcial', 
   assert.match(dispatchRoute, /Nenhum destinatário foi enfileirado/)
   assert.match(dispatchRoute, /missingCount/)
   assert.match(dispatchRoute, /requirePhone: false/)
-  assert.match(dispatchRoute, /selectUniqueOptedInDispatchRows\(rows\)/)
+  assert.match(dispatchRoute, /selectUniqueManualDispatchRows\(rows\)/)
   assert.match(queueSource, /DISTINCT ON \(regexp_replace/)
 })
 
@@ -137,23 +137,23 @@ test('todos sem telefone não criam destinatário elegível', () => {
   ]).eligibleCount, 0)
 })
 
-test('novo disparo exige opted_in e deduplica telefone de forma determinística', () => {
+test('disparo manual aceita unknown, bloqueia opt-out e deduplica telefone de forma determinística', () => {
   const rows = [
     { id: 20, phone: '+55 (11) 99876-5432', whatsappConsentStatus: 'opted_in' },
     { id: 21, phone: '5511998765432', whatsappConsentStatus: 'opted_in' },
     { id: 22, phone: '5511999990000', whatsappConsentStatus: 'unknown' },
-    { id: 23, phone: '5511888880000', whatsappConsentStatus: 'denied' },
+    { id: 23, phone: '5511888880000', whatsappConsentStatus: 'opted_out' },
     { id: 24, phone: '5511777770000', whatsappConsentStatus: 'opted_in' },
   ]
-  assert.deepEqual(selectUniqueOptedInDispatchRows(rows).map(row => row.id), [20, 24])
+  assert.deepEqual(selectUniqueManualDispatchRows(rows).map(row => row.id), [20, 22, 24])
   assert.deepEqual(summarizeDispatchSelection(rows.map(row => row.id), rows), {
     requestedCount: 5,
     uniqueRequestedCount: 5,
     duplicateCount: 0,
-    eligibleCount: 2,
+    eligibleCount: 3,
     missingCount: 0,
     noPhoneCount: 0,
-    consentBlockedCount: 2,
+    consentBlockedCount: 1,
     duplicatePhoneCount: 1,
   })
 })

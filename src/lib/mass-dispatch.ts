@@ -417,9 +417,10 @@ export async function queueDirectTemplateMassDispatchBatch(
         FROM target_batch b
         JOIN mass_dispatch_recipients r ON r.batch_id = b.id
         JOIN recovery_leads l ON l.id = r.lead_id AND l.company_id = b.company_id
-        -- A pausa do agente não bloqueia lote/campanha. Consentimento
-        -- explícito continua obrigatório para qualquer novo disparo.
-        WHERE l.whatsapp_consent_status = 'opted_in'
+        -- Este é o lote manual confirmado no frontend. unknown não é
+        -- opt-out: a confirmação humana autoriza este disparo específico.
+        -- O opt-out explícito continua bloqueando antes da Meta.
+        WHERE l.whatsapp_consent_status <> 'opted_out'
           AND l.phone IS NOT NULL
           AND btrim(l.phone) <> ''
           AND NOT EXISTS (

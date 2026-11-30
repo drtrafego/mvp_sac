@@ -258,6 +258,7 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
         availabilitySchedule: settings.availabilitySchedule,
         availabilityScheduleManual: settings.availabilityScheduleManual,
         nativeAvailabilitySchedule: nativeAvailabilitySchedules.schedule,
+        massDispatchSource: massDispatchBatches.dispatchSource,
         leadPhone: recoveryLeads.phone,
         leadCreatedAt: recoveryLeads.createdAt,
         leadPriority: recoveryLeads.priority,
@@ -267,6 +268,7 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
       .innerJoin(recoveryLeads, eq(messageJobs.leadId, recoveryLeads.id))
       .innerJoin(companies, eq(companies.id, recoveryLeads.companyId))
       .innerJoin(settings, eq(settings.companyId, recoveryLeads.companyId))
+      .leftJoin(massDispatchBatches, eq(massDispatchBatches.id, messageJobs.massDispatchBatchId))
       .leftJoin(nativeAvailabilitySchedules, eq(nativeAvailabilitySchedules.companyId, recoveryLeads.companyId))
       .where(and(...pendingConditions))
       .orderBy(desc(recoveryLeads.priority))
@@ -424,7 +426,7 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
   let hasDispatchedAny = false
   const cooldownsByPhone = new Map<string, Date>()
 
-  for (const { job, companyId, companySlug, metaPhoneNumberId, whatsappProvider, availabilitySchedule, availabilityScheduleManual, nativeAvailabilitySchedule, leadPhone, leadCreatedAt, checkBeforeSend } of runnableJobs) {
+  for (const { job, companyId, companySlug, metaPhoneNumberId, whatsappProvider, availabilitySchedule, availabilityScheduleManual, nativeAvailabilitySchedule, massDispatchSource, leadPhone, leadCreatedAt, checkBeforeSend } of runnableJobs) {
     let providerAccepted = false
     try {
       // O webhook de compra pode cancelar um job depois da seleção do cron.
@@ -526,13 +528,14 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
         quizExceptionAuthorized = Boolean(authorization)
       }
 
-      if ((job.massDispatchBatchId != null && lead.whatsappConsentStatus !== 'opted_in')
+      const massDispatchRequiresOptIn = job.massDispatchBatchId != null && massDispatchSource !== 'direct_template'
+      if ((massDispatchRequiresOptIn && lead.whatsappConsentStatus !== 'opted_in')
         || (authorizedQuizException && !quizExceptionAuthorized)) {
         await db.update(messageJobs).set({
           status: 'cancelled',
           error: authorizedQuizException
             ? 'Exceção do Quiz Isabella sem autorização auditada'
-            : 'Disparo em massa bloqueado: consentimento de WhatsApp não está opted_in',
+            : 'Disparo em massa bloqueado: consentimento de WhatsApp não está opted_in neste fluxo automático/importado',
           processingStartedAt: null,
         }).where(eq(messageJobs.id, job.id))
         await db.insert(schema.sacAuditEvents).values({
