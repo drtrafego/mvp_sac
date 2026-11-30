@@ -4,6 +4,7 @@ import { recoveryLeads, whatsappMessages } from '@/lib/db/schema'
 import { sendWhatsAppMessage } from '@/lib/whatsapp'
 import { sendInstagramMessage } from '@/lib/instagram'
 import { sendBrevoEmail } from '@/lib/email/brevo'
+import { formatEmailHtml } from '@/lib/email/format'
 import { markLeadContacted } from '@/lib/leads'
 import { resolveLeadDeliveryChannel, type LeadDeliveryChannel } from '@/lib/lead-delivery-channel'
 import { eq, and } from 'drizzle-orm'
@@ -238,11 +239,10 @@ async function transport(input: OutboundSendInput, channel: 'whatsapp' | 'instag
   }
   if (channel === 'email') {
     const content = input.content || ''
-    const escaped = content.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
     const result = await sendBrevoEmail({
       to: [{ email: input.lead.email!, name: input.lead.name || undefined }],
       subject: input.subject || `Re: Atendimento - ${input.lead.productName || 'SAC'}`,
-      htmlContent: `<p>${escaped.replace(/\n/g, '<br/>')}</p>`, textContent: content, companyId: input.companyId,
+      htmlContent: formatEmailHtml(content), textContent: content, companyId: input.companyId,
       replyTo: input.emailReplyTo,
       headers: input.emailHeaders,
     })
