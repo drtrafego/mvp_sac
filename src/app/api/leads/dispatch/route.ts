@@ -10,7 +10,7 @@ import { queueDirectTemplateMassDispatchBatch } from '@/lib/mass-dispatch'
 import { MassDispatchTemplateSelection } from '@/lib/validations/mass-dispatch'
 import { listMetaTemplates } from '@/lib/whatsapp/meta'
 import { renderTemplateVariableTextStrict, unresolvedTemplateVariableKeys, type TemplateLead } from '@/lib/lead-template-variables'
-import { selectUniqueOptedInDispatchRows, summarizeDispatchSelection } from '@/lib/mass-dispatch-eligibility'
+import { selectUniqueManualDispatchRows, summarizeDispatchSelection } from '@/lib/mass-dispatch-eligibility'
 import { POST as runDispatchCron } from '@/app/api/cron/route'
 
 const MAX_MASS_IMPORT_ROWS = 5000
@@ -148,7 +148,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }, { status: 400 })
     requestedCount = eligibility.uniqueRequestedCount
     skippedCount = eligibility.noPhoneCount + eligibility.consentBlockedCount + eligibility.duplicatePhoneCount
-    leadIds = selectUniqueOptedInDispatchRows(rows).map(row => row.id)
+    leadIds = selectUniqueManualDispatchRows(rows).map(row => row.id)
   } else {
     if (!input.filter || typeof input.filter !== 'object' || Array.isArray(input.filter)) return NextResponse.json({ error: 'Filtro inválido' }, { status: 400 })
     const rows = await db.select({ id: recoveryLeads.id, phone: recoveryLeads.phone, whatsappConsentStatus: recoveryLeads.whatsappConsentStatus }).from(recoveryLeads).where(and(...filterConditions(company.id, input.filter as DispatchFilter, { requirePhone: false }))).limit(MAX_MASS_IMPORT_ROWS + 1)
@@ -157,10 +157,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     selectionEligibility = eligibility
     requestedCount = eligibility.uniqueRequestedCount
     skippedCount = eligibility.noPhoneCount + eligibility.consentBlockedCount + eligibility.duplicatePhoneCount
-    leadIds = selectUniqueOptedInDispatchRows(rows).map(row => row.id)
+    leadIds = selectUniqueManualDispatchRows(rows).map(row => row.id)
   }
   if (!leadIds.length) return NextResponse.json({
-    error: 'Nenhum lead selecionado possui telefone e consentimento opted_in; leads sem consentimento explícito ou com telefone duplicado são ignorados e nenhum destinatário foi enfileirado.',
+    error: 'Nenhum lead selecionado possui telefone elegível; leads sem telefone, com opt-out explícito ou com telefone duplicado são ignorados e nenhum destinatário foi enfileirado.',
     eligibility: selectionEligibility ?? { requestedCount, uniqueRequestedCount: requestedCount, duplicateCount: 0, eligibleCount: 0, missingCount: 0, noPhoneCount: skippedCount },
   }, { status: 409 })
 

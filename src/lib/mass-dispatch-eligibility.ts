@@ -26,13 +26,19 @@ export function hasDispatchPhone(row: DispatchEligibilityRow): boolean {
   return Boolean(row.phone?.trim())
 }
 
-/** Seleciona deterministicamente um telefone único com consentimento explícito. */
-export function selectUniqueOptedInDispatchRows<T extends DispatchEligibilityRow>(rows: T[]): T[] {
+/**
+ * Seleciona deterministicamente um telefone único para um disparo manual.
+ *
+ * A confirmação explícita do operador autoriza o disparo manual para leads
+ * cujo consentimento ainda é `unknown`; `opted_out` continua sempre bloqueado.
+ * O `opted_in` estrito permanece exigido pelos fluxos automáticos/importados.
+ */
+export function selectUniqueManualDispatchRows<T extends DispatchEligibilityRow>(rows: T[]): T[] {
   const seenPhones = new Set<string>()
   return [...rows]
     .sort((a, b) => a.id - b.id)
     .filter(row => {
-      if (!hasDispatchPhone(row) || row.whatsappConsentStatus !== 'opted_in') return false
+      if (!hasDispatchPhone(row) || row.whatsappConsentStatus === 'opted_out') return false
       const phone = formatBrazilianPhone(row.phone)
       if (!phone || seenPhones.has(phone)) return false
       seenPhones.add(phone)
@@ -43,10 +49,10 @@ export function selectUniqueOptedInDispatchRows<T extends DispatchEligibilityRow
 export function summarizeDispatchSelection<T extends DispatchEligibilityRow>(requestedIds: number[], rows: T[]): DispatchSelectionSummary {
   const base = summarizeDispatchEligibility(requestedIds, rows)
   const rowsWithPhone = rows.filter(hasDispatchPhone)
-  const optedInRows = rowsWithPhone.filter(row => row.whatsappConsentStatus === 'opted_in')
-  const selected = selectUniqueOptedInDispatchRows(rows)
+  const dispatchableRows = rowsWithPhone.filter(row => row.whatsappConsentStatus !== 'opted_out')
+  const selected = selectUniqueManualDispatchRows(rows)
   const phoneCounts = new Map<string, number>()
-  for (const row of optedInRows) {
+  for (const row of dispatchableRows) {
     const phone = formatBrazilianPhone(row.phone)
     if (phone) phoneCounts.set(phone, (phoneCounts.get(phone) ?? 0) + 1)
   }
@@ -54,7 +60,7 @@ export function summarizeDispatchSelection<T extends DispatchEligibilityRow>(req
   return {
     ...base,
     eligibleCount: selected.length,
-    consentBlockedCount: rowsWithPhone.filter(row => row.whatsappConsentStatus !== 'opted_in').length,
+    consentBlockedCount: rowsWithPhone.filter(row => row.whatsappConsentStatus === 'opted_out').length,
     duplicatePhoneCount,
   }
 }

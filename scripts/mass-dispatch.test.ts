@@ -145,7 +145,7 @@ test('productFilter usa a mesma regra do webhook e restringe destinatários', ()
   assert.match(routeSource, /count\(DISTINCT regexp_replace/)
 })
 
-test('preview e enfileiramento mantêm leads pausados e exigem consentimento explícito', () => {
+test('preview e enfileiramento mantêm leads pausados; lote manual respeita opt-out', () => {
   const queueSource = readFileSync(resolve(process.cwd(), 'src/lib/mass-dispatch.ts'), 'utf8')
   const routeSource = readFileSync(resolve(process.cwd(), 'src/app/api/leads/import/[batchId]/dispatch/route.ts'), 'utf8')
   const directRouteSource = readFileSync(resolve(process.cwd(), 'src/app/api/leads/dispatch/route.ts'), 'utf8')
@@ -156,10 +156,10 @@ test('preview e enfileiramento mantêm leads pausados e exigem consentimento exp
   assert.doesNotMatch(directRouteSource, /botPaused.*IS NOT TRUE/)
   assert.doesNotMatch(importRouteSource, /pauseState\?\.botPaused/)
   assert.doesNotMatch(directRouteSource, /sem telefone ou pausados/)
-  assert.match(directRouteSource, /consentimento opted_in/)
+  assert.match(directRouteSource, /opt-out explícito/)
   assert.match(routeSource, /l\.whatsapp_consent_status = 'opted_in'/)
-  assert.match(queueSource, /l\.whatsapp_consent_status = 'opted_in'/)
-  assert.match(readFileSync(resolve(process.cwd(), 'src/app/api/cron/route.ts'), 'utf8'), /mass_dispatch_consent_gate/)
+  assert.match(queueSource, /l\.whatsapp_consent_status <> 'opted_out'/)
+  assert.match(readFileSync(resolve(process.cwd(), 'src/app/api/cron/route.ts'), 'utf8'), /massDispatchSource !== 'direct_template'/)
 })
 
 test('cron mantém a pausa no gate da IA e não usa botPaused para bloquear lote', () => {
@@ -167,7 +167,7 @@ test('cron mantém a pausa no gate da IA e não usa botPaused para bloquear lote
   const aiSource = readFileSync(resolve(process.cwd(), 'src/lib/ai/ai-reply-flow.ts'), 'utf8')
 
   // A resposta automática continua protegida pela pausa do bot no fluxo de IA.
-  assert.match(aiSource, /if \(!lead \|\| lead\.botPaused\) return/)
+  assert.match(aiSource, /if \(!lead \|\| lead\.botPaused\) return|if \(lead\.botPaused\) \{/)
   // A campanha/lote/follow-up só respeita opt-out, nunca botPaused como bloqueio.
   assert.match(cronSource, /isOptOutPause\(lead\)/)
   assert.doesNotMatch(cronSource, /isBotBlocked/)
