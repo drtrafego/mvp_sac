@@ -964,6 +964,7 @@ export function ChatWindow({
   // tela por falta desse dado.
   const agentLabel = lead.agentDisplayName?.trim() || 'Bot IA'
   const composerMetaWindow = getMetaWindowInfo(persistedLead)
+  const showWindowInfo = threadChannel === 'whatsapp' && persistedLead.lastInboundAt !== undefined
   const conversationBaseHref = conversationHref ?? (backHref === '/instagram' ? '/instagram' : '/inbox')
   const summary = persistedSacContextSummary(persistedLead)
   const savedContext = contextFromLead(persistedLead)
@@ -1141,7 +1142,7 @@ export function ChatWindow({
               {summary.state === 'resolvido' ? <CheckCircle2 size={12} /> : <MessageSquare size={12} />}
               {summary.stateLabel}
             </span>
-            {threadChannel === 'whatsapp' && <MetaWindowBadge lead={lead} />}
+            {showWindowInfo && <MetaWindowBadge lead={persistedLead} />}
           </summary>
           <section aria-label="Resumo salvo do atendimento" className="space-y-2 border-t border-line-subtle px-3 py-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro">
@@ -1194,7 +1195,7 @@ export function ChatWindow({
               </div>
             )}
           </section>
-          <MetaWindowBanner lead={lead} />
+          {showWindowInfo && <MetaWindowBanner lead={persistedLead} />}
         </details>
 
         {historyMode && (

@@ -12,33 +12,32 @@ import type { MetaWindowInfo } from '@/lib/meta-window'
 export { getMetaWindowInfo }
 export type { MetaWindowInfo }
 
-/**
- * Badge compacto para cards da lista de conversas
- */
-export function MetaWindowBadge({
-  lead,
-  compact = false,
-}: {
-  lead: {
-    trackingSource?: string | null
-    eventType?: string | null
-    utmCampaign?: string | null
-    lastInboundAt?: string | null
-    lastMessageAt?: string | null
-    lastDirection?: string | null
-  }
-  compact?: boolean
-}) {
-  const [info, setInfo] = useState(() => getMetaWindowInfo(lead))
+type WindowLead = Parameters<typeof getMetaWindowInfo>[0]
 
-  // Atualiza a cada 60s
+// Os minutos dependem do relógio. O servidor e o primeiro render do navegador
+// reservam o mesmo espaço, mesmo se a página atravessar a virada do minuto.
+function useDisplayedWindow(lead: WindowLead, refreshMs: number) {
+  const { lastInboundAt, trackingSource, eventType, utmCampaign, lastMessageAt, lastDirection } = lead
+  const [info, setInfo] = useState<MetaWindowInfo | null>(null)
+
   useEffect(() => {
-    setInfo(getMetaWindowInfo(lead))
-    const timer = setInterval(() => {
-      setInfo(getMetaWindowInfo(lead))
-    }, 60_000)
-    return () => clearInterval(timer)
-  }, [lead.lastInboundAt, lead.trackingSource, lead.eventType, lead.utmCampaign])
+    const update = () => setInfo(getMetaWindowInfo({
+      lastInboundAt, trackingSource, eventType, utmCampaign, lastMessageAt, lastDirection,
+    }))
+    const first = window.requestAnimationFrame(update)
+    const timer = window.setInterval(update, refreshMs)
+    return () => {
+      window.cancelAnimationFrame(first)
+      window.clearInterval(timer)
+    }
+  }, [lastInboundAt, trackingSource, eventType, utmCampaign, lastMessageAt, lastDirection, refreshMs])
+
+  return info
+}
+
+export function MetaWindowBadge({ lead }: { lead: WindowLead; compact?: boolean }) {
+  const info = useDisplayedWindow(lead, 60_000)
+  if (!info) return <span aria-hidden="true" className="inline-block h-[18px] w-24 rounded-md bg-surface-inset" />
 
   return (
     <span
@@ -68,27 +67,9 @@ export function MetaWindowBadge({
 /**
  * Banner informativo de topo dentro da janela de chat (ChatWindow)
  */
-export function MetaWindowBanner({
-  lead,
-}: {
-  lead: {
-    trackingSource?: string | null
-    eventType?: string | null
-    utmCampaign?: string | null
-    lastInboundAt?: string | null
-    lastMessageAt?: string | null
-    lastDirection?: string | null
-  }
-}) {
-  const [info, setInfo] = useState(() => getMetaWindowInfo(lead))
-
-  useEffect(() => {
-    setInfo(getMetaWindowInfo(lead))
-    const timer = setInterval(() => {
-      setInfo(getMetaWindowInfo(lead))
-    }, 30_000)
-    return () => clearInterval(timer)
-  }, [lead.lastInboundAt, lead.trackingSource, lead.eventType, lead.utmCampaign])
+export function MetaWindowBanner({ lead }: { lead: WindowLead }) {
+  const info = useDisplayedWindow(lead, 30_000)
+  if (!info) return null
 
   if (info.status === 'expired') {
     return (
