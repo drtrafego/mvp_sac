@@ -456,9 +456,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     // Resposta automática de IA (Fase 1): roda DEPOIS do 200 sair pra Meta,
-    // nunca atrasa o webhook. Respeita o handoff humano (botPaused) e o gate
-    // de aiSystemPrompt (dentro de generateAndSendAiReply).
-    if (!lead.botPaused) {
+    // nunca atrasa o webhook. Respeita o handoff humano e o gate de
+    // aiSystemPrompt dentro de generateAndSendAiReply. Áudio pausado também
+    // entra no handler: nesse caso o fluxo só recupera a transcrição para o
+    // humano ler e não envia resposta. Antes, o gate aqui descartava o áudio
+    // antes de chegar ao caminho transcribePausedAudio da Nara.
+    if (!lead.botPaused || messageType === 'audio') {
       after(() =>
         generateAndSendAiReply(leadId).catch((err) => console.error('[AI Reply] erro no after() do webhook WhatsApp:', err)),
       )

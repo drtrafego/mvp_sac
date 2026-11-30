@@ -35,7 +35,11 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 function signatureOk(req: NextRequest, raw: string): boolean {
-  const secret = process.env.BREVO_INBOUND_WEBHOOK_SECRET?.trim()
+  // The signer container still uses the shared WEBHOOK_SECRET while the
+  // dedicated Brevo variable is being rolled out. Accept the dedicated
+  // secret first and the shared secret as a compatibility fallback; both are
+  // server-only values and the comparison remains constant-time.
+  const secret = (process.env.BREVO_INBOUND_WEBHOOK_SECRET || process.env.WEBHOOK_SECRET)?.trim()
   if (!secret) return false
   const provided = req.headers.get('x-hub-signature-256')?.trim() || ''
   const expected = `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`
