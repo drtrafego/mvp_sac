@@ -8,12 +8,7 @@ import {
   RefreshCw,
   MessageSquare,
   X,
-  Bot,
-  UserCog,
-  MessageCircle,
-  Mail,
-  Pickaxe,
-  Megaphone,
+  SlidersHorizontal,
   AlertCircle,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -21,8 +16,6 @@ import {
   ChannelIcon,
   PlatformBadge,
   BotStatusPill,
-  InstagramLogoIcon,
-  MetaInfinityIcon,
   EmailEngagementBadge,
 } from './ChannelBadge'
 import { MetaWindowBadge } from './MetaWindowBadge'
@@ -188,6 +181,7 @@ export function ConversationList({
     initialAnuncioSub === 'meta_ads' || initialAnuncioSub === 'google_ads' ? initialAnuncioSub : 'all'
   )
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [initialLoading, setInitialLoading] = useState(initial.length === 0 && !initialError)
@@ -460,302 +454,111 @@ export function ConversationList({
     })
   }, [convs, sourceFilter, fixedChannel, channelFilter, mineracaoSubFilter, anuncioSubFilter, statusFilter, search, loadedSearch])
 
+  const filtersActive = (!fixedChannel && channelFilter !== 'all') || statusFilter !== 'all' || Boolean(sourceFilter)
+
   return (
     <aside
+      aria-label={title}
       className={cn(
-        'studio-conversation-list w-full shrink-0 md:w-[clamp(280px,28vw,380px)] xl:w-[clamp(320px,24vw,420px)] flex flex-col border-r border-line-subtle bg-surface-panel h-full min-h-0 overflow-hidden',
-        activeId ? 'hidden md:flex' : 'flex'
+        'studio-conversation-list h-full min-h-0 min-w-0 w-full shrink-0 flex-col overflow-hidden border-r border-line-subtle bg-surface-panel lg:w-[clamp(268px,22vw,344px)]',
+        activeId ? 'hidden lg:flex' : 'flex'
       )}
     >
-      {/* Cabeçalho com Título, Total e Refresh */}
-      <div className="studio-conversation-list-header border-b border-line-subtle p-3.5 space-y-2.5 shrink-0">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <h2 className="text-h3 text-fg font-bold">{title}</h2>
-            <span className="text-micro font-mono bg-surface-raised border border-line-subtle px-1.5 py-0.5 rounded-full text-fg-subtle">
-              {filtered.length}
-            </span>
-          </div>
+      <div className="studio-conversation-list-header shrink-0 overflow-y-auto overscroll-contain border-b border-line-subtle">
+        <div className="flex items-center gap-1">
+          <h2 className="min-w-0 truncate text-h3 text-fg" title={title}>{title}</h2>
+          <span className="mr-auto rounded-full bg-surface-inset px-2 py-0.5 font-mono text-micro text-fg-subtle" aria-label={`${filtered.length} conversas na lista`}>
+            {filtered.length}
+          </span>
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            aria-controls="conversation-filters"
+            onClick={() => setFiltersOpen(!filtersOpen)}
+            className={cn('focus-ring inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-micro font-semibold hover:bg-surface-inset', filtersActive ? 'text-brand-ink' : 'text-fg-muted')}
+          >
+            <SlidersHorizontal size={15} /> {filtersActive ? 'Filtros ativos' : 'Filtros'}
+          </button>
           <button
             onClick={() => refresh(false)}
             disabled={refreshing}
             title="Atualizar conversas"
             aria-label="Atualizar conversas"
-            className="focus-ring h-8 w-8 flex items-center justify-center rounded-lg text-fg-subtle transition-colors hover:text-fg hover:bg-surface-inset disabled:opacity-40 cursor-pointer"
+            className="focus-ring flex size-11 shrink-0 items-center justify-center rounded-lg text-fg-subtle hover:bg-surface-inset hover:text-fg disabled:opacity-40"
           >
-            <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+            <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
           </button>
         </div>
-
-        {/* Campo de Busca */}
         <div className="relative">
-          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-subtle" />
+          <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-subtle" />
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Buscar por nome, contato, mensagem..."
-            className="focus-ring h-9 w-full rounded-xl border border-line-subtle bg-surface-inset pl-9 pr-8 text-micro text-fg placeholder:text-fg-subtle outline-none"
+            aria-label="Buscar conversas"
+            placeholder="Buscar conversas"
+            className="focus-ring h-11 w-full rounded-xl border border-line-subtle bg-surface-inset pl-10 pr-11 text-base text-fg placeholder:text-fg-subtle lg:text-sm"
           />
           {search && (
             <button
+              type="button"
+              aria-label="Limpar busca"
               onClick={() => setSearch('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-fg-subtle hover:text-fg p-0.5"
+              className="focus-ring absolute inset-y-0 right-0 grid w-11 place-items-center rounded-lg text-fg-subtle hover:text-fg"
             >
-              <X size={13} />
+              <X size={15} />
             </button>
           )}
         </div>
-
-        {/* Na área dedicada o canal é fixo; o seletor pertence só ao Inbox geral. */}
-        {!fixedChannel && <div className="relative space-y-1">
-          <span className="block text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
-            Canal da conversa:
-          </span>
-          <div className="flex items-center gap-1 overflow-x-auto scroll-thin pb-0.5 pt-0.5">
-          <button
-            type="button"
-            onClick={() => selectChannelFilter('all')}
-            className={cn(
-              'px-2.5 py-1 rounded-lg text-[11px] font-bold tracking-tight shrink-0 transition-colors cursor-pointer',
-              channelFilter === 'all'
-                ? 'bg-brand-solid text-on-accent shadow-xs'
-                : 'bg-surface-inset text-fg-muted hover:text-fg hover:bg-surface-raised'
+        <div id="conversation-filters" hidden={!filtersOpen}>
+          <div className="studio-list-filters">
+            {!fixedChannel && (
+              <label>Canal da conversa
+                <select aria-label="Canal da conversa" value={channelFilter} onChange={e => selectChannelFilter(e.target.value as ChannelFilter)}>
+                  <option value="all">Todos ({counts.all})</option>
+                  {isInboxChannelAvailable('whatsapp', activeConnections) && <option value="whatsapp">WhatsApp ({counts.whatsapp})</option>}
+                  {isInboxChannelAvailable('email', activeConnections) && <option value="email">E-mail ({counts.email})</option>}
+                  {isInboxChannelAvailable('instagram', activeConnections) && <option value="instagram">Instagram ({counts.instagram})</option>}
+                  {isInboxChannelAvailable('mineracao', activeConnections) && <option value="mineracao">Mineração ({counts.mineracao})</option>}
+                  <option value="anuncio">Anúncio ({counts.anuncio})</option>
+                </select>
+              </label>
             )}
-          >
-            Todos ({counts.all})
-          </button>
-          {isInboxChannelAvailable('whatsapp', activeConnections) && <button
-            type="button"
-            onClick={() => selectChannelFilter('whatsapp')}
-            className={cn(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold tracking-tight shrink-0 transition-colors cursor-pointer',
-              channelFilter === 'whatsapp'
-                ? 'bg-emerald-500 text-white shadow-xs'
-                : 'bg-surface-inset text-fg-muted hover:text-fg hover:bg-surface-raised'
+            <label>Status
+              <select aria-label="Status" value={statusFilter} onChange={e => setStatusFilter(e.target.value as StatusFilter)}>
+                <option value="all">Todos</option>
+                <option value="paused">Pausados</option>
+                <option value="active">Bot ativo</option>
+                <option value="unread">Não lidos</option>
+              </select>
+            </label>
+            {channelFilter === 'mineracao' && (
+              <label>Contato minerado
+                <select aria-label="Contato minerado" value={mineracaoSubFilter} onChange={e => setMineracaoSubFilter(e.target.value as MineracaoSubFilter)}>
+                  <option value="all">Todos</option>
+                  <option value="whatsapp">WhatsApp ({counts.mineracaoWhatsapp})</option>
+                  <option value="email">E-mail ({counts.mineracaoEmail})</option>
+                  {(mineracaoSubFilter === 'instagram' || counts.mineracaoInstagram > 0) && <option value="instagram">Instagram ({counts.mineracaoInstagram})</option>}
+                </select>
+              </label>
             )}
-          >
-            <MessageCircle size={12} className="text-emerald-400 shrink-0" />
-            WhatsApp ({counts.whatsapp})
-          </button>}
-          {isInboxChannelAvailable('email', activeConnections) && <button
-            type="button"
-            onClick={() => selectChannelFilter('email')}
-            className={cn(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold tracking-tight shrink-0 transition-colors cursor-pointer',
-              channelFilter === 'email'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'bg-surface-inset text-fg-muted hover:text-fg hover:bg-surface-raised'
+            {channelFilter === 'anuncio' && (
+              <label>Origem paga
+                <select aria-label="Origem paga" value={anuncioSubFilter} onChange={e => setAnuncioSubFilter(e.target.value as AnuncioSubFilter)}>
+                  <option value="all">Todos</option>
+                  <option value="meta_ads">Meta Ads ({counts.anuncioMetaAds})</option>
+                  <option value="google_ads">Google Ads ({counts.anuncioGoogleAds})</option>
+                </select>
+              </label>
             )}
-          >
-            <Mail size={12} className="text-indigo-400 shrink-0" />
-            E-mail ({counts.email})
-          </button>}
-          {isInboxChannelAvailable('instagram', activeConnections) && <button
-            type="button"
-            onClick={() => selectChannelFilter('instagram')}
-            className={cn(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold tracking-tight shrink-0 transition-colors cursor-pointer',
-              channelFilter === 'instagram'
-                ? 'bg-pink-600 text-white shadow-xs'
-                : 'bg-surface-inset text-fg-muted hover:text-fg hover:bg-surface-raised'
-            )}
-          >
-            <InstagramLogoIcon size={12} className="text-pink-400 shrink-0" />
-            Instagram ({counts.instagram})
-          </button>}
-          {isInboxChannelAvailable('mineracao', activeConnections) && <button
-            type="button"
-            onClick={() => selectChannelFilter('mineracao')}
-            className={cn(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold tracking-tight shrink-0 transition-colors cursor-pointer',
-              channelFilter === 'mineracao'
-                ? 'bg-amber-600 text-white shadow-xs'
-                : 'bg-surface-inset text-fg-muted hover:text-fg hover:bg-surface-raised'
-            )}
-          >
-            <Pickaxe size={12} className="text-amber-400 shrink-0" />
-            Mineração ({counts.mineracao})
-          </button>}
-          <button
-            type="button"
-            onClick={() => selectChannelFilter('anuncio')}
-            className={cn(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold tracking-tight shrink-0 transition-colors cursor-pointer',
-              channelFilter === 'anuncio'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-surface-inset text-fg-subtle hover:text-fg hover:bg-surface-raised'
-            )}
-          >
-            <Megaphone size={12} className="text-blue-400 shrink-0" />
-            Anúncio ({counts.anuncio})
-          </button>
           </div>
-          <div className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-surface-panel to-transparent" />
-        </div>}
-
-        {sourceFilter && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-brand-solid/20 bg-brand-glow px-2.5 py-1.5 text-[11px]">
-            <span className="min-w-0 truncate font-semibold text-brand-ink" title={sourceFilter}>
-              Origem: {sourceFilter}
-            </span>
-            <button
-              type="button"
-              onClick={clearSourceFilter}
-              className="focus-ring flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-brand-ink/80 transition-colors hover:bg-surface-inset hover:text-fg cursor-pointer"
-              aria-label="Limpar filtro de origem"
-              title="Limpar filtro de origem"
-            >
-              <X size={12} />
-            </button>
-          </div>
-        )}
-
-        {/* Sub-filtro: canal REAL de contato dentro de Mineração. Só aparece
-            com a aba Mineração ativa, mesmo padrão visual do filtro de Status
-            logo abaixo (label maiúscula + pills sublinhadas). O texto visível
-            evita chamar esta segunda dimensão só de "canal", o que confundia
-            estes números com as conversas da fileira principal. "IG" só entra
-            se o dado real trouxer volume (counts.mineracaoInstagram > 0),
-            pra não oferecer um filtro que nunca teria resultado. */}
-        {channelFilter === 'mineracao' && (
-          <div className="flex items-center justify-between text-[11px] pt-1">
-            <span className="text-fg-faint font-semibold uppercase text-[10px] tracking-wider">Contato minerado:</span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setMineracaoSubFilter('all')}
-                className={cn(
-                  'px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer',
-                  mineracaoSubFilter === 'all' ? 'text-fg font-bold underline decoration-brand-ink' : 'text-fg-muted hover:text-fg'
-                )}
-              >
-                Todos
-              </button>
-              <span className="text-fg-faint">·</span>
-              <button
-                type="button"
-                onClick={() => setMineracaoSubFilter('whatsapp')}
-                className={cn(
-                  'px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer flex items-center gap-0.5',
-                  mineracaoSubFilter === 'whatsapp' ? 'text-emerald-500 font-bold underline' : 'text-fg-muted hover:text-emerald-500'
-                )}
-              >
-                <MessageCircle size={10} /> WhatsApp ({counts.mineracaoWhatsapp})
-              </button>
-              <span className="text-fg-faint">·</span>
-              <button
-                type="button"
-                onClick={() => setMineracaoSubFilter('email')}
-                className={cn(
-                  'px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer flex items-center gap-0.5',
-                  mineracaoSubFilter === 'email' ? 'text-indigo-500 font-bold underline' : 'text-fg-muted hover:text-indigo-500'
-                )}
-              >
-                <Mail size={10} /> E-mail ({counts.mineracaoEmail})
-              </button>
-              {(mineracaoSubFilter === 'instagram' || counts.mineracaoInstagram > 0) && (
-                <>
-                  <span className="text-fg-faint">·</span>
-                  <button
-                    type="button"
-                    onClick={() => setMineracaoSubFilter('instagram')}
-                    className={cn(
-                      'px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer flex items-center gap-0.5',
-                      mineracaoSubFilter === 'instagram' ? 'text-pink-500 font-bold underline' : 'text-fg-muted hover:text-pink-500'
-                    )}
-                  >
-                    <InstagramLogoIcon size={10} /> Instagram ({counts.mineracaoInstagram})
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
-        {channelFilter === 'anuncio' && (
-          <div className="flex items-center justify-between text-[11px] pt-1">
-            <span className="text-fg-faint font-semibold uppercase text-[10px] tracking-wider">Origem paga:</span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setAnuncioSubFilter('all')}
-                className={cn(
-                  'px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer',
-                  anuncioSubFilter === 'all' ? 'text-fg font-bold underline decoration-brand-ink' : 'text-fg-subtle hover:text-fg'
-                )}
-              >
-                Todos
-              </button>
-              <span className="text-fg-faint">·</span>
-              <button
-                type="button"
-                onClick={() => setAnuncioSubFilter('meta_ads')}
-                className={cn(
-                  'px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer flex items-center gap-0.5',
-                  anuncioSubFilter === 'meta_ads' ? 'text-blue-500 font-bold underline' : 'text-fg-subtle hover:text-blue-500'
-                )}
-              >
-                <MetaInfinityIcon size={10} /> Meta Ads ({counts.anuncioMetaAds})
-              </button>
-              <span className="text-fg-faint">·</span>
-              <button
-                type="button"
-                onClick={() => setAnuncioSubFilter('google_ads')}
-                className={cn(
-                  'px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer flex items-center gap-0.5',
-                  anuncioSubFilter === 'google_ads' ? 'text-red-500 font-bold underline' : 'text-fg-subtle hover:text-red-500'
-                )}
-              >
-                <Search size={10} /> Google Ads ({counts.anuncioGoogleAds})
+          {sourceFilter && (
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-brand-glow pl-2 text-micro text-brand-ink">
+              <span className="truncate" title={sourceFilter}>Origem: {sourceFilter}</span>
+              <button type="button" onClick={clearSourceFilter} aria-label="Limpar filtro de origem" className="focus-ring grid size-11 shrink-0 place-items-center">
+                <X size={15} />
               </button>
             </div>
-          </div>
-        )}
-
-        {/* Filtro secundário: Status do Atendimento / Bot */}
-        <div className="flex items-center justify-between text-[11px] pt-1">
-          <span className="text-fg-faint font-semibold uppercase text-[10px] tracking-wider">Status:</span>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setStatusFilter('all')}
-              className={cn(
-                'px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer',
-                statusFilter === 'all' ? 'text-fg font-bold underline decoration-brand-ink' : 'text-fg-muted hover:text-fg'
-              )}
-            >
-              Todos
-            </button>
-            <span className="text-fg-faint">·</span>
-            <button
-              onClick={() => setStatusFilter('paused')}
-              className={cn(
-                'px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer flex items-center gap-0.5',
-                statusFilter === 'paused' ? 'text-amber-500 font-bold underline' : 'text-fg-muted hover:text-amber-500'
-              )}
-            >
-              <UserCog size={10} /> Pausados
-            </button>
-            <span className="text-fg-faint">·</span>
-            <button
-              onClick={() => setStatusFilter('active')}
-              className={cn(
-                'px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer flex items-center gap-0.5',
-                statusFilter === 'active' ? 'text-emerald-500 font-bold underline' : 'text-fg-muted hover:text-emerald-500'
-              )}
-            >
-              <Bot size={10} /> Bot Ativo
-            </button>
-            <span className="text-fg-faint">·</span>
-            <button
-              onClick={() => setStatusFilter('unread')}
-              className={cn(
-                'px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer',
-                statusFilter === 'unread' ? 'text-brand-ink font-bold underline' : 'text-fg-muted hover:text-fg'
-              )}
-            >
-              Não lidos
-            </button>
-          </div>
+          )}
         </div>
       </div>
 
@@ -777,7 +580,7 @@ export function ConversationList({
       )}
 
       {/* Lista de Conversas com Scroll */}
-      <div className="scroll-thin flex-1 overflow-y-auto p-2 space-y-1 pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-2">
+      <div aria-label="Lista de conversas" role="region" tabIndex={0} className="scroll-thin min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-2">
         {initialLoading ? (
           <div role="status" className="flex flex-col gap-2 px-2 py-4">
             <span className="text-micro font-semibold text-fg-muted">Carregando conversas…</span>
@@ -811,6 +614,7 @@ export function ConversationList({
               <Link
                 key={conv.id}
                 href={href}
+                aria-current={isActive ? 'page' : undefined}
                 scroll={false}
                 className="focus-ring block rounded-xl"
               >

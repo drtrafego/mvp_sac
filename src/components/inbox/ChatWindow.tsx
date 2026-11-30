@@ -35,7 +35,7 @@ import { LeadTags } from './LeadTags'
 import { TemplateVariableMapping } from '@/components/leads/TemplateVariableMapping'
 import { ChannelIcon, ChannelBadge, PlatformBadge, BotStatusPill, EmailEngagementBadge } from './ChannelBadge'
 import { SOURCE_OPTIONS } from '@/components/leads/AddLeadModal'
-import { MetaWindowBanner, getMetaWindowInfo } from './MetaWindowBadge'
+import { MetaWindowBadge, MetaWindowBanner, getMetaWindowInfo } from './MetaWindowBadge'
 import { cn } from '@/lib/utils'
 import { buildContextPatch, canStartComposerIntent, contextFromLead, draftAfterAccepted, fillReplyTemplate, mergeContextDraft, unresolvedReplyVariables, upsertInboxMessages, type ComposerIntent, type SacContextDraft } from './sac-inbox-state'
 import { renderTemplateVariableText, resolveTemplateVariableSource, templateVariableMapKey } from '@/lib/lead-template-variables'
@@ -160,6 +160,7 @@ export function ChatWindow({
   const [sendError, setSendError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [showDetails, setShowDetails] = useState(initialContextOpen)
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false)
   const [hasMoreHistory, setHasMoreHistory] = useState(initialHistory.hasMore)
   const [historyCursor, setHistoryCursor] = useState(initialHistory.nextCursor)
   const [loadingHistory, setLoadingHistory] = useState(false)
@@ -996,9 +997,9 @@ export function ChatWindow({
   )
 
   return (
-    <div className="flex flex-1 h-full w-full overflow-hidden bg-surface-base relative">
+    <div className="relative flex h-full min-h-0 w-full min-w-0 flex-1 overflow-hidden bg-surface-base">
       {/* Coluna Principal do Chat */}
-      <div className="flex flex-col flex-1 min-w-0 h-full overflow-hidden">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Toast Notificação de Pausa do Bot */}
         {pauseToast && (
           <div className="absolute top-16 left-1/2 -translate-x-1/2 z-50 bg-surface-panel border border-brand-solid/30 text-fg px-4 py-2 rounded-xl shadow-lg flex items-center gap-2 text-micro font-medium animate-in fade-in slide-in-from-top-2">
@@ -1009,22 +1010,22 @@ export function ChatWindow({
 
         {/* 1. Cabeçalho do Atendimento */}
         {fromAttention && <div className="shrink-0 border-b border-line-subtle bg-surface-panel px-3.5 py-2"><Link href={backHref} className="focus-ring inline-flex items-center gap-1.5 rounded-md text-micro font-semibold text-brand-ink hover:underline"><ArrowLeft size={13} />Voltar para Atender agora</Link></div>}
-        <div className="studio-chat-header flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5 border-b border-line-subtle bg-surface-panel px-3.5 py-3 shrink-0">
-          <div className="studio-chat-identity flex flex-1 basis-[180px] items-center gap-2.5 min-w-0">
+        <div className="studio-chat-header flex shrink-0 items-center gap-2 border-b border-line-subtle bg-surface-panel">
+          <div className="studio-chat-identity flex min-w-0 flex-1 items-center gap-2">
             <Link
               href={backHref}
               aria-label="Voltar para conversas"
-              className={cn('focus-ring md:hidden flex items-center justify-center h-9 w-9 shrink-0 rounded-lg text-fg-muted transition-colors hover:text-fg hover:bg-surface-inset', fromAttention && 'hidden')}
+              className={cn('focus-ring lg:hidden flex items-center justify-center h-11 w-11 shrink-0 rounded-lg text-fg-muted transition-colors hover:text-fg hover:bg-surface-inset', fromAttention && 'hidden')}
             >
               <ArrowLeft size={18} />
             </Link>
 
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-surface-inset border border-line-subtle text-micro font-bold text-fg-muted shrink-0">
+            <div className="hidden size-10 shrink-0 items-center justify-center rounded-xl border border-line-subtle bg-surface-inset text-micro font-bold text-fg-muted sm:flex">
               {initials}
             </div>
 
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
+              <div className="flex min-w-0 items-center gap-x-2">
                 {isEditingName ? (
                   <input
                     ref={nameInputRef}
@@ -1044,7 +1045,13 @@ export function ChatWindow({
                     title="Editar nome"
                     className="group inline-flex min-w-0 max-w-[220px] items-center gap-1 text-left text-body font-bold leading-tight text-fg disabled:opacity-60"
                   >
-                    <span className="truncate">{displayName}</span>
+                    <span className="min-w-0">
+                      <span className="block truncate">{displayName}</span>
+                      <span className="mt-0.5 block truncate text-[11px] font-normal text-fg-subtle">
+                        <span className="sm:hidden">{threadLabel(threadChannel)} · </span>{lead.phone}
+                        {lead.productName && <span> · {lead.productName}</span>}
+                      </span>
+                    </span>
                     {savingName ? (
                       <Loader2 size={12} className="shrink-0 animate-spin text-fg-subtle" />
                     ) : (
@@ -1052,7 +1059,7 @@ export function ChatWindow({
                     )}
                   </button>
                 )}
-                <div className="studio-chat-badges flex items-center gap-1.5">
+                <div className="studio-chat-badges hidden flex-wrap items-center gap-1.5 sm:flex">
                   <ChannelBadge channel={threadChannel} />
                   <PlatformBadge platform={lead.platform || lead.trackingSource} eventType={lead.eventType} />
                   <EmailEngagementBadge engagement={lead.emailEngagement} />
@@ -1063,82 +1070,13 @@ export function ChatWindow({
                   {nameError}
                 </p>
               )}
-              <p className="truncate text-[11px] text-fg-subtle font-mono mt-0.5">
-                {lead.phone}
-                {lead.productName ? <span className="text-fg-muted font-sans font-medium"> · {lead.productName}</span> : null}
-              </p>
-              <label className="mt-1 flex items-center gap-1.5 text-[10px] text-fg-subtle">
-                <span className="font-semibold uppercase tracking-wider text-fg-faint">Origem:</span>
-                <select
-                  aria-label="Origem do lead"
-                  data-testid="lead-origin-select"
-                  value={originValue ?? ''}
-                  disabled={savingOrigin}
-                  onChange={event => void saveLeadOrigin(event.target.value)}
-                  className="max-w-[220px] rounded-md border border-line-subtle bg-surface-inset px-1.5 py-0.5 text-[11px] text-fg disabled:opacity-60"
-                >
-                  {originValue && !(originValue in SOURCE_OPTIONS) && (
-                    <option value={originValue}>{originValue} (atual)</option>
-                  )}
-                  {!originValue && <option value="">Sem origem</option>}
-                  {Object.entries(SOURCE_OPTIONS).map(([value, label]) => (
-                    <option key={value} value={value}>{label}</option>
-                  ))}
-                </select>
-                {savingOrigin && <Loader2 size={11} className="animate-spin" />}
-                {originError && <span className="font-medium text-red-500">{originError}</span>}
-              </label>
-              {availableThreadChannels.length > 1 && (
-                <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="Conversas por canal">
-                  <span className="mr-1 text-[9px] font-semibold uppercase tracking-wider text-fg-faint">Conversas:</span>
-                  {availableThreadChannels.map(channel => (
-                    <Link
-                      key={channel}
-                      href={threadHref(channel)}
-                      scroll={false}
-                      className={cn(
-                        'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors',
-                        channel === threadChannel
-                          ? 'border-brand-solid/40 bg-brand-glow text-brand-ink'
-                          : 'border-line-subtle bg-surface-inset text-fg-muted hover:text-fg',
-                      )}
-                    >
-                      <ChannelIcon channel={channel} size={10} />
-                      {threadLabel(channel)}
-                    </Link>
-                  ))}
-                </div>
-              )}
             </div>
           </div>
 
-          {/* Botão pausar/retomar compacto — visível APENAS no mobile (md: esconde porque o desktop usa a barra completa abaixo) */}
-          <button
-            type="button"
-            aria-label={botPaused ? 'Retomar Bot' : 'Pausar Bot'}
-            onClick={handleToggleBotPause}
-            disabled={pauseLoading}
-            title={botPaused ? 'Retomar robô' : 'Pausar robô'}
-            className={cn(
-              'ml-auto md:hidden inline-flex items-center justify-center h-9 w-9 rounded-lg border transition-all cursor-pointer shrink-0',
-              botPaused
-                ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-            )}
-          >
-            {pauseLoading ? (
-              <Loader2 size={16} className="animate-spin" />
-            ) : botPaused ? (
-              <Play size={16} className="fill-current" />
-            ) : (
-              <Pause size={16} className="fill-current" />
-            )}
-          </button>
-
           {/* Ações do Topo: acesso explícito ao contexto, bot, pendências e atualização */}
-          <div className="studio-chat-actions ml-auto hidden md:flex items-center gap-1.5 shrink-0">
-            <button type="button" onClick={() => { setShowDetails(true); setSidePanelTab('pending'); void loadPending() }} title="Pendências de atendimento" aria-label="Abrir pendências de atendimento" className="h-8 w-8 rounded-lg border border-line-subtle flex items-center justify-center text-fg-muted hover:text-fg"><Clock size={14} /></button>
-            <button type="button" onClick={() => { setShowDetails(true); setSidePanelTab('ai') }} title="Abrir camada de IA do atendimento" aria-label="Abrir camada de IA do atendimento" className={cn('inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-micro font-semibold transition-colors cursor-pointer', showDetails && sidePanelTab === 'ai' ? 'border-brand-solid/40 bg-brand-glow text-brand-ink' : 'border-brand-solid/30 bg-brand-glow/50 text-brand-ink hover:bg-brand-glow')}><Sparkles size={14} /><span>IA</span></button>
+          <div className="studio-chat-actions ml-auto flex shrink-0 items-center gap-1">
+            <button type="button" onClick={() => { setShowDetails(true); setSidePanelTab('pending'); void loadPending() }} title="Pendências de atendimento" aria-label="Abrir pendências de atendimento" className="hidden h-8 w-8 rounded-lg border border-line-subtle sm:flex items-center justify-center text-fg-muted hover:text-fg"><Clock size={14} /></button>
+            <button type="button" onClick={() => { setShowDetails(true); setSidePanelTab('ai') }} title="Abrir camada de IA do atendimento" aria-label="Abrir camada de IA do atendimento" className={cn('hidden h-8 sm:inline-flex items-center gap-1.5 rounded-xl border px-2.5 text-micro font-semibold transition-colors cursor-pointer', showDetails && sidePanelTab === 'ai' ? 'border-brand-solid/40 bg-brand-glow text-brand-ink' : 'border-brand-solid/30 bg-brand-glow/50 text-brand-ink hover:bg-brand-glow')}><Sparkles size={14} /><span>IA</span></button>
             {/* BOTÃO PAUSAR / RETOMAR BOT */}
             <button
               type="button"
@@ -1169,6 +1107,7 @@ export function ChatWindow({
               onClick={openContextPanel}
               aria-expanded={showDetails && sidePanelTab === 'context'}
               aria-controls={`sac-context-panel-${lead.id}`}
+              aria-label="Abrir contexto do atendimento"
               title="Abrir card de contexto do atendimento"
               className={cn(
                 'focus-ring h-8 px-2.5 flex items-center justify-center gap-1.5 rounded-xl border text-micro font-semibold text-fg-subtle transition-colors hover:text-fg cursor-pointer',
@@ -1178,7 +1117,7 @@ export function ChatWindow({
               )}
             >
               <FileText size={14} />
-              <span className="studio-chat-context-label">Contexto</span>
+              <span className="hidden lg:inline">Contexto</span>
             </button>
 
             {/* Botão de Atualizar */}
@@ -1187,28 +1126,76 @@ export function ChatWindow({
               disabled={refreshing}
               aria-label="Atualizar mensagens"
               title="Atualizar mensagens"
-              className="h-8 w-8 flex items-center justify-center rounded-xl border border-line-subtle bg-surface-inset text-fg-subtle transition-colors hover:text-fg hover:bg-surface-raised disabled:opacity-40 cursor-pointer"
+              className="hidden h-8 w-8 items-center justify-center rounded-xl border border-line-subtle bg-surface-inset text-fg-subtle transition-colors hover:text-fg hover:bg-surface-raised disabled:opacity-40 sm:flex"
             >
               <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} />
             </button>
           </div>
         </div>
 
-        <section aria-label="Resumo salvo do atendimento" className="studio-chat-summary hidden md:block shrink-0 border-b border-line-subtle bg-surface-panel/70 px-3.5 py-2.5 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-micro">
-            <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-semibold', summary.state === 'resolvido' ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-line-subtle bg-surface-inset text-fg')}>
+        <details className="studio-chat-details shrink-0 overflow-y-auto overscroll-contain border-b border-line-subtle bg-surface-panel">
+          <summary className="focus-ring flex min-h-11 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 text-micro text-fg-muted">
+            <ChevronDown size={15} className="studio-details-chevron shrink-0" />
+            <span className="mr-auto font-semibold">Dados da conversa</span>
+            <span className={cn('hidden items-center gap-1.5 rounded-full border px-2 py-0.5 font-semibold sm:inline-flex', summary.state === 'resolvido' ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-line-subtle bg-surface-inset text-fg')}>
               {summary.state === 'resolvido' ? <CheckCircle2 size={12} /> : <MessageSquare size={12} />}
               {summary.stateLabel}
             </span>
-            <span className="inline-flex min-w-0 items-center gap-1.5 text-fg-muted"><UserCheck size={12} className="shrink-0" /><span className="max-w-[220px] truncate" title={summary.owner}>{summary.owner}</span></span>
-            {summary.dueLabel && <span className={cn('inline-flex items-center gap-1.5 font-semibold', summary.overdue ? 'text-rose-700 dark:text-rose-300' : 'text-fg-subtle')}><Clock size={12} />{summary.overdue ? 'Prazo vencido' : 'Prazo'}: {summary.dueLabel}</span>}
-          </div>
-          <p className="studio-chat-summary-action line-clamp-2 text-micro text-fg-muted" title={summary.nextAction}><span className="font-semibold text-fg-subtle">Próxima ação: </span>{summary.nextAction}</p>
-          {hasUnsavedContext && <p className="text-[10px] text-fg-subtle">O resumo mantém os dados salvos. Há alterações ainda não salvas no card.</p>}
-        </section>
-
-        {/* 1.1 Banner da Janela Oficial da Meta (24h / 72h) */}
-        <MetaWindowBanner lead={lead} />
+            {threadChannel === 'whatsapp' && <MetaWindowBadge lead={lead} />}
+          </summary>
+          <section aria-label="Resumo salvo do atendimento" className="space-y-2 border-t border-line-subtle px-3 py-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro">
+              <span className="sm:hidden">{summary.stateLabel}</span>
+              <span className="inline-flex min-w-0 items-center gap-1.5 text-fg-muted"><UserCheck size={12} className="shrink-0" /><span className="max-w-[220px] truncate" title={summary.owner}>{summary.owner}</span></span>
+              {summary.dueLabel && <span className={cn('inline-flex items-center gap-1.5 font-semibold', summary.overdue ? 'text-rose-700 dark:text-rose-300' : 'text-fg-subtle')}><Clock size={12} />{summary.overdue ? 'Prazo vencido' : 'Prazo'}: {summary.dueLabel}</span>}
+            </div>
+            <p className="break-words text-micro text-fg-muted" title={summary.nextAction}><span className="font-semibold text-fg-subtle">Próxima ação: </span>{summary.nextAction}</p>
+            {hasUnsavedContext && <p className="text-[10px] text-fg-subtle">O resumo mantém os dados salvos. Há alterações ainda não salvas no card.</p>}
+            <label className="flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] text-fg-subtle">
+              <span className="font-semibold uppercase tracking-wider text-fg-faint">Origem:</span>
+              <select
+                aria-label="Origem do lead"
+                data-testid="lead-origin-select"
+                value={originValue ?? ''}
+                disabled={savingOrigin}
+                onChange={event => void saveLeadOrigin(event.target.value)}
+                className="h-11 min-w-0 max-w-full rounded-md border border-line-subtle bg-surface-inset px-1.5 py-0.5 text-[11px] text-fg disabled:opacity-60"
+              >
+                {originValue && !(originValue in SOURCE_OPTIONS) && (
+                  <option value={originValue}>{originValue} (atual)</option>
+                )}
+                {!originValue && <option value="">Sem origem</option>}
+                {Object.entries(SOURCE_OPTIONS).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+              {savingOrigin && <Loader2 size={11} className="animate-spin" />}
+              {originError && <span className="font-medium text-red-500">{originError}</span>}
+            </label>
+            {availableThreadChannels.length > 1 && (
+              <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="Conversas por canal">
+                <span className="mr-1 text-[9px] font-semibold uppercase tracking-wider text-fg-faint">Conversas:</span>
+                {availableThreadChannels.map(channel => (
+                  <Link
+                    key={channel}
+                    href={threadHref(channel)}
+                    scroll={false}
+                    className={cn(
+                      'inline-flex min-h-11 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors',
+                      channel === threadChannel
+                        ? 'border-brand-solid/40 bg-brand-glow text-brand-ink'
+                        : 'border-line-subtle bg-surface-inset text-fg-muted hover:text-fg',
+                    )}
+                  >
+                    <ChannelIcon channel={channel} size={10} />
+                    {threadLabel(channel)}
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+          <MetaWindowBanner lead={lead} />
+        </details>
 
         {historyMode && (
           <div role="status" className="border-b border-amber-500/20 bg-amber-500/10 px-3 py-2 text-micro text-fg flex flex-wrap items-center justify-between gap-2">
@@ -1218,9 +1205,12 @@ export function ChatWindow({
         )}
         {/* 2. Área de Mensagens */}
         <div
+          role="region"
+          aria-label="Histórico da conversa"
+          tabIndex={0}
           ref={messagesContainerRef}
           onScroll={handleMessagesScroll}
-          className="studio-chat-thread scroll-thin flex-1 overflow-y-auto bg-surface-base px-4 py-4 min-h-0"
+          className="studio-chat-thread scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain bg-surface-base"
         >
           {(hasMoreHistory || loadingHistory) && (
             <div className="flex justify-center pb-3">
@@ -1264,7 +1254,7 @@ export function ChatWindow({
             </div>
           )}
           {/* SAC Lote 1 e Lote 2: Atalhos para Respostas Aprovadas e Copiloto */}
-          <div className="studio-chat-composer-tools hidden md:flex items-center justify-between gap-2 px-1">
+          <div id="conversation-composer-tools" className={cn('studio-chat-composer-tools items-center justify-between gap-2 px-1 lg:flex', mobileToolsOpen ? 'flex' : 'hidden')}>
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -1287,6 +1277,24 @@ export function ChatWindow({
                 {copilotLoading ? <Loader2 size={12} className="animate-spin text-brand-ink" /> : <Sparkles size={12} className="text-brand-ink" />}
                 <span>{copilotLoading ? 'Gerando rascunho...' : 'Copiloto'}</span>
               </button>
+            </div>
+            <div className="hidden min-w-0 flex-wrap items-center justify-end gap-x-3 text-micro text-fg-subtle lg:flex">
+              <span className="flex items-center gap-1.5">
+                <ChannelIcon channel={lead.channel} size={12} />
+                <span>Canal: <strong className="text-fg font-semibold">{channelLabel}</strong></span>
+              </span>
+
+              <span className="flex items-center gap-1 font-mono">
+                {botPaused ? (
+                  <span className="text-amber-500 font-semibold flex items-center gap-1">
+                    <UserCog size={12} /> Bot pausado
+                  </span>
+                ) : (
+                  <span className="text-emerald-500 font-semibold flex items-center gap-1">
+                    <Bot size={12} /> {agentLabel} liberado
+                  </span>
+                )}
+              </span>
             </div>
           </div>
 
@@ -1476,15 +1484,26 @@ export function ChatWindow({
           )}
 
           <div className="flex items-end gap-2">
+            <button
+              type="button"
+              aria-label="Ferramentas de resposta"
+              aria-expanded={mobileToolsOpen}
+              aria-controls="conversation-composer-tools"
+              onClick={() => setMobileToolsOpen(!mobileToolsOpen)}
+              className="focus-ring grid size-11 shrink-0 place-items-center rounded-xl border border-line-subtle text-fg-muted lg:hidden"
+            >
+              <Plus size={19} className={mobileToolsOpen ? 'rotate-45' : undefined} />
+            </button>
             <textarea
               ref={textareaRef}
               value={text}
               onChange={e => { setSelectedMetaTemplate(null); setMetaTemplateVariables({}); setText(e.target.value) }}
               onKeyDown={handleComposerKeyDown}
+              aria-label="Mensagem"
               placeholder="Escreva aqui..."
               rows={1}
               disabled={Boolean(selectedMetaTemplate)}
-              className="focus-ring flex-1 resize-none rounded-xl border border-line-subtle bg-surface-inset px-4 py-2.5 text-body text-fg placeholder:text-fg-subtle outline-none max-h-32 overflow-y-auto scroll-thin leading-relaxed"
+              className="focus-ring min-w-0 flex-1 resize-none rounded-xl border border-line-subtle bg-surface-inset px-4 py-2.5 text-body text-fg placeholder:text-fg-subtle outline-none max-h-32 overflow-y-auto scroll-thin leading-relaxed"
               style={{ minHeight: 44 }}
             />
             <button
@@ -1497,32 +1516,13 @@ export function ChatWindow({
               {sending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
             </button>
           </div>
-
-          <div className="flex items-center justify-between text-micro text-fg-faint mt-2 px-1">
-            <span className="flex items-center gap-1.5">
-              <ChannelIcon channel={lead.channel} size={12} />
-              <span>Canal: <strong className="text-fg font-semibold">{channelLabel}</strong></span>
-            </span>
-
-            <span className="flex items-center gap-1 font-mono">
-              {botPaused ? (
-                <span className="text-amber-500 font-semibold flex items-center gap-1">
-                  <UserCog size={12} /> Bot pausado
-                </span>
-              ) : (
-                <span className="text-emerald-500 font-semibold flex items-center gap-1">
-                  <Bot size={12} /> {agentLabel} liberado
-                </span>
-              )}
-            </span>
-          </div>
         </div>
       </div>
 
       {/* Painel Lateral com Contexto SAC, Notas Internas e Detalhes */}
-      {showDetails && <button type="button" aria-label="Fechar painel de atendimento" onClick={() => setShowDetails(false)} className="absolute inset-0 z-40 bg-black/40 xl:hidden" />}
+      {showDetails && <button type="button" aria-label="Fechar painel de atendimento" onClick={() => setShowDetails(false)} className="absolute inset-0 z-40 bg-black/40 2xl:hidden" />}
       {showDetails && (
-        <aside id={`sac-context-panel-${lead.id}`} aria-label="Painel de atendimento SAC" className="studio-chat-context absolute inset-y-0 right-0 z-50 w-full max-w-[360px] xl:relative xl:w-84 xl:max-w-none shrink-0 border-l border-line-subtle bg-surface-panel p-4 overflow-y-auto scroll-thin flex flex-col gap-4 animate-in slide-in-from-right duration-200">
+        <aside id={`sac-context-panel-${lead.id}`} aria-label="Painel de atendimento SAC" className="studio-chat-context absolute inset-y-0 right-0 z-50 w-full max-w-[360px] 2xl:relative 2xl:w-84 2xl:max-w-none shrink-0 border-l border-line-subtle bg-surface-panel p-4 overflow-y-auto scroll-thin flex flex-col gap-4 animate-in slide-in-from-right duration-200">
           <div className="flex items-center justify-between pb-2 border-b border-line-subtle">
             <h3 className="text-body font-bold text-fg">Atendimento SAC</h3>
             <button

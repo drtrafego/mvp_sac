@@ -1074,63 +1074,57 @@ export function SidebarFooter({ isAdmin, collapsed = false }: SidebarProps & { c
 }
 
 export function Sidebar({ isAdmin, activeConnections, sidebarConfig }: SidebarProps) {
+  const pathname = usePathname()
+  const conversationNav = /^\/(inbox|instagram)(\/|$)/.test(pathname)
   const [collapsed, setCollapsed] = useState(false)
 
   useEffect(() => {
-    const saved = localStorage.getItem('sac_sidebar_collapsed')
-    if (saved === 'true') {
-      // A preferência só existe no navegador e precisa ser restaurada após a hidratação.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setCollapsed(true)
+    const compact = window.matchMedia('(max-width: 1439px)')
+    function syncWidth() {
+      const saved = localStorage.getItem('sac_sidebar_collapsed')
+      setCollapsed(saved === null ? conversationNav && compact.matches : saved === 'true')
     }
-  }, [])
+    syncWidth()
+    compact.addEventListener('change', syncWidth)
+    return () => compact.removeEventListener('change', syncWidth)
+  }, [conversationNav])
 
   const toggleCollapsed = () => {
-    setCollapsed(prev => {
-      const next = !prev
-      localStorage.setItem('sac_sidebar_collapsed', String(next))
-      return next
-    })
+    localStorage.setItem('sac_sidebar_collapsed', String(!collapsed))
+    setCollapsed(!collapsed)
   }
 
   return (
     <aside
+      data-collapsed={collapsed}
       className={cn(
-        'sidebar-rail hidden lg:grid h-full shrink-0 border-r border-line-subtle bg-surface-panel transition-all duration-200 ease-in-out relative',
-        collapsed ? 'w-[68px]' : 'w-[252px]',
-        'grid-rows-[auto_1fr_auto]'
+        'sidebar-rail relative hidden h-full shrink-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] border-r border-line-subtle bg-surface-panel lg:grid',
+        collapsed ? 'w-[68px]' : conversationNav ? 'w-[clamp(184px,16vw,224px)]' : 'w-[252px]'
       )}
     >
       <div className={cn('nav-brand h-16 flex items-center border-b border-line-subtle px-3 relative', collapsed ? 'justify-center' : 'justify-between')}>
-        <div className={cn('flex items-center', collapsed ? 'justify-center w-full' : 'gap-3')}>
-          <div
-            onClick={collapsed ? toggleCollapsed : undefined}
-            className={cn(
-              'studio-brandmark',
-              collapsed && 'cursor-pointer hover:opacity-90 transition-opacity'
-            )}
-            title={collapsed ? 'Clique para expandir o menu' : undefined}
-          >
-            <StudioBrandMark />
-          </div>
-          {!collapsed && (
+        {!collapsed && (
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="studio-brandmark"><StudioBrandMark /></div>
             <div className="flex flex-col min-w-0">
               <span className="studio-brand-name">SAC</span>
               <span className="studio-brand-caption">Casal do Tráfego</span>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         <button
           type="button"
           onClick={toggleCollapsed}
           title={collapsed ? 'Expandir Menu' : 'Recolher Menu'}
+          aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'}
+          aria-expanded={!collapsed}
           className={cn(
-            'text-fg-faint hover:text-fg hover:bg-surface-raised p-1.5 rounded-lg transition-colors cursor-pointer shrink-0',
-            collapsed && 'absolute -right-3 top-5 bg-surface-panel border border-line-subtle rounded-full shadow-md z-30 p-1 text-fg hover:bg-surface-raised'
+            'focus-ring relative inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-raised hover:text-fg',
+            collapsed && 'studio-brandmark'
           )}
         >
-          {collapsed ? <ChevronRight size={13} /> : <ChevronLeft size={16} />}
+          {collapsed ? <><StudioBrandMark /><ChevronRight size={12} className="absolute -right-1 rounded-full bg-surface-panel text-fg" /></> : <ChevronLeft size={16} />}
         </button>
       </div>
 

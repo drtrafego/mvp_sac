@@ -11,7 +11,7 @@ export function MobileTopbar() {
     (pathname.startsWith('/instagram/') && pathname !== '/instagram')
 
   return (
-    <header className={`h-14 items-center px-4 border-b border-line-subtle bg-surface-panel lg:hidden shrink-0 ${inConversation ? 'hidden md:flex' : 'flex'}`}>
+    <header className={`h-14 items-center px-4 border-b border-line-subtle bg-surface-panel lg:hidden shrink-0 ${inConversation ? 'hidden' : 'flex'}`}>
       <SidebarBrand />
     </header>
   )
