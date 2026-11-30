@@ -26,7 +26,9 @@ export function PageSurface({ children }: { children: ReactNode }) {
       {!activeConversation && (
         <div
           aria-hidden
-          className="shrink-0 h-[calc(4rem+1px+env(safe-area-inset-bottom)+24px)] lg:hidden"
+          className={conversation
+            ? 'shrink-0 h-[calc(4rem+1px+env(safe-area-inset-bottom))] lg:hidden'
+            : 'shrink-0 h-[calc(4rem+1px+env(safe-area-inset-bottom)+24px)] lg:hidden'}
         />
       )}
     </>
