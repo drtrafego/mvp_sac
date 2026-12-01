@@ -3,6 +3,20 @@ import { isSafeHeaderDocumentFilename, isSafeHeaderDocumentLink } from '@/lib/va
 
 type TemplateComponent = Record<string, unknown>
 
+/**
+ * A Meta body must never reach the composer/send path with a literal contact
+ * name placeholder.  This is intentionally tenant-agnostic: the bad token is
+ * a template defect, while the approved copy itself remains tenant-specific.
+ */
+export function hasUnsafeLiteralMetaNamePlaceholder(value: string): boolean {
+  return /\[\s*nome\s*\]/iu.test(value)
+}
+
+/** Normalize transport line endings without collapsing WhatsApp paragraphs. */
+export function normalizeMetaTemplateText(value: string): string {
+  return value.replace(/\r\n?/g, '\n')
+}
+
 function asComponent(value: unknown): TemplateComponent | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as TemplateComponent
@@ -84,7 +98,7 @@ function textComponent(components: unknown[], type: string): string {
   for (const value of components) {
     const component = asComponent(value)
     if (component && componentType(component) === type && typeof component.text === 'string') {
-      return component.text
+      return normalizeMetaTemplateText(component.text)
     }
   }
   return ''
@@ -135,7 +149,7 @@ export function renderMetaTemplate(components: unknown, variableValues: readonly
 }
 
 export function renderMetaTemplateBody(body: string, variableValues: readonly string[] = [], variableNames?: readonly (string | undefined)[]): string {
-  return substituteTemplateVariables(body, variableValues, variableNames)
+  return substituteTemplateVariables(normalizeMetaTemplateText(body), variableValues, variableNames)
 }
 
 export function buildCanonicalSnapshot(template: MetaTemplate, options?: { headerDocument?: TemplateHeaderDocument }) {
