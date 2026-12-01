@@ -18,6 +18,7 @@ import {
   ExternalLink,
   CreditCard,
   Edit,
+  Trash2,
 } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
@@ -106,6 +107,8 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
   const [successMsg, setSuccessMsg] = useState("")
+  const [deleteConfirming, setDeleteConfirming] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   useEffect(() => {
     if (!lead) return
@@ -134,9 +137,27 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
     setFollowUpNote(lead.followUpNote || "")
     setError("")
     setSuccessMsg("")
+    setDeleteConfirming(false)
+    setDeleting(false)
   }, [lead])
 
   if (!lead) return null
+
+  function closeModal() {
+    setDeleteConfirming(false)
+    setDeleting(false)
+    setError("")
+    onOpenChange(false)
+  }
+
+  function handleModalOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      setDeleteConfirming(false)
+      setDeleting(false)
+      setError("")
+    }
+    onOpenChange(nextOpen)
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -211,7 +232,7 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
 
       setSuccessMsg("Lead atualizado com sucesso!")
       setTimeout(() => {
-        onOpenChange(false)
+        closeModal()
         onSuccess()
       }, 600)
     } catch (err: unknown) {
@@ -221,8 +242,40 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
     }
   }
 
+  async function handleDelete() {
+    if (!lead || deleting) return
+    if (!deleteConfirming) {
+      setError("")
+      setDeleteConfirming(true)
+      return
+    }
+
+    setDeleting(true)
+    setError("")
+    try {
+      const res = await fetch(`/api/leads/${lead.id}`, { method: "DELETE" })
+      const raw = await res.text()
+      let data: { error?: string } = {}
+      if (raw.trim()) {
+        try { data = JSON.parse(raw) as typeof data } catch { /* mensagem abaixo */ }
+      }
+      if (!res.ok) {
+        setError(data.error || `Não foi possível excluir o lead (HTTP ${res.status}).`)
+        setDeleteConfirming(false)
+        return
+      }
+      closeModal()
+      onSuccess()
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Erro de conexão ao excluir lead.")
+      setDeleteConfirming(false)
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleModalOpenChange}>
       <DialogContent className="sm:max-w-2xl md:max-w-3xl w-[96vw] bg-surface-overlay border border-line-subtle p-0 overflow-hidden shadow-2xl rounded-2xl max-h-[92vh] flex flex-col">
         {/* Header com ações rápidas */}
         <DialogHeader className="px-5 py-4 sm:px-6 sm:py-4.5 bg-surface-panel border-b border-line-subtle shrink-0">
@@ -505,24 +558,52 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
         </form>
 
         {/* Footer Fixo */}
-        <div className="px-5 py-3.5 sm:px-6 sm:py-4 bg-surface-panel border-t border-line-subtle shrink-0 flex items-center justify-end gap-2.5">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-            className="border-line-subtle bg-surface-inset hover:bg-surface-panel text-fg h-10 px-4 text-xs sm:text-sm font-medium"
-          >
-            Cancelar
-          </Button>
-          <Button
-            type="submit"
-            form="edit-lead-form"
-            disabled={saving || !phone.trim()}
-            className="bg-brand-solid hover:bg-brand-solid/90 text-on-accent font-bold h-10 px-5 gap-1.5 text-xs sm:text-sm shadow-sm"
-          >
-            <CheckCircle2 size={16} />
-            {saving ? "Salvando..." : "Salvar Alterações"}
-          </Button>
+        <div className="px-5 py-3.5 sm:px-6 sm:py-4 bg-surface-panel border-t border-line-subtle shrink-0 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleDelete}
+              disabled={saving || deleting}
+              className={deleteConfirming
+                ? "border-red-500/50 bg-red-500/15 text-red-300 hover:bg-red-500/25 h-10 px-3 text-xs sm:text-sm font-bold"
+                : "border-red-500/30 bg-red-500/5 text-red-400 hover:bg-red-500/15 h-10 px-3 text-xs sm:text-sm font-medium"}
+            >
+              <Trash2 size={15} />
+              {deleting ? "Excluindo..." : deleteConfirming ? "Confirmar exclusão" : "Excluir lead"}
+            </Button>
+            {deleteConfirming && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => { setDeleteConfirming(false); setError("") }}
+                disabled={deleting}
+                className="h-10 px-2 text-xs text-fg-muted hover:text-fg"
+              >
+                Não excluir
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2.5">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={closeModal}
+              disabled={deleting}
+              className="border-line-subtle bg-surface-inset hover:bg-surface-panel text-fg h-10 px-4 text-xs sm:text-sm font-medium"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              form="edit-lead-form"
+              disabled={saving || deleting || !phone.trim()}
+              className="bg-brand-solid hover:bg-brand-solid/90 text-on-accent font-bold h-10 px-5 gap-1.5 text-xs sm:text-sm shadow-sm"
+            >
+              <CheckCircle2 size={16} />
+              {saving ? "Salvando..." : "Salvar Alterações"}
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

@@ -309,9 +309,16 @@ export default function LeadsPage() {
     const params = new URLSearchParams({
       limit: String(PAGE_SIZE + 1),
       offset: String(pg * PAGE_SIZE),
-      from,
-      to,
     })
+
+    // A busca textual é global por contrato. O período padrão da tela é
+    // enviado apenas para a listagem; se ele acompanhasse a busca, um lead
+    // antigo atualizado manualmente continuaria invisível mesmo quando o
+    // telefone, nome ou e-mail fossem encontrados.
+    if (!debouncedSearch.trim()) {
+      params.set('from', from)
+      params.set('to', to)
+    }
 
     if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim())
     if (selectedEventTypes.length) params.set('event_type', selectedEventTypes.join(','))
@@ -354,7 +361,7 @@ export default function LeadsPage() {
     platform: selectedPlatforms.length ? selectedPlatforms.join(',') : undefined,
     channel: selectedChannels.length ? selectedChannels.join(',') : undefined,
     tag: selectedTags.length ? selectedTags.join(',') : undefined,
-    from, to,
+    ...(debouncedSearch.trim() ? {} : { from, to }),
   }), [debouncedSearch, selectedEventTypes, selectedStatuses, selectedSources, selectedProducts, selectedPlatforms, selectedChannels, selectedTags, from, to])
 
   const toggleLead = (id: number) => {
@@ -546,11 +553,12 @@ export default function LeadsPage() {
   async function exportCSV() {
     setExporting(true)
     try {
-      const params = new URLSearchParams({
-        export: 'csv',
-        from,
-        to,
-      })
+      const params = new URLSearchParams({ export: 'csv' })
+
+      if (!debouncedSearch.trim()) {
+        params.set('from', from)
+        params.set('to', to)
+      }
 
       if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim())
       if (selectedEventTypes.length) params.set('event_type', selectedEventTypes.join(','))

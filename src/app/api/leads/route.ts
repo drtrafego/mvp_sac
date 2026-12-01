@@ -7,6 +7,7 @@ import { requireCompany } from '@/lib/auth'
 import { getDateRange } from '@/lib/date-utils'
 import { channelWhereCondition } from '@/lib/inbox-channel-filter'
 import { parseIntegerQuery } from '@/lib/request-validation'
+import { formatBrazilianPhone } from '@/lib/phone'
 
 const LEADS_PAGE_SIZE_DEFAULT = 200
 const LEADS_PAGE_SIZE_MAX = 200
@@ -17,12 +18,13 @@ function parseFilterList(raw: string | null): string[] {
 }
 
 function cleanPhone(raw: string): string {
-  let digits = raw.replace(/\D/g, '')
-  if (digits.startsWith('0')) digits = digits.slice(1)
-  if (digits.length === 10 || digits.length === 11) {
-    digits = '55' + digits
-  }
-  return digits
+  return formatBrazilianPhone(raw)
+}
+
+function isValidEmail(email: string): boolean {
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return false
+  const domain = email.slice(email.lastIndexOf('@') + 1)
+  return domain.split('.').every(label => label.length > 0 && label.length <= 63 && !label.startsWith('-') && !label.endsWith('-'))
 }
 
 function parseValueToCents(raw: string | number | null | undefined): number {
@@ -325,6 +327,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     tags: rawTags,
   } = body
 
+  if (triggerSequence !== undefined && typeof triggerSequence !== 'boolean') {
+    return NextResponse.json({ error: 'O campo triggerSequence deve ser booleano.' }, { status: 400 })
+  }
+
   if (!rawPhone || typeof rawPhone !== 'string') {
     return NextResponse.json({ error: 'O número de telefone/WhatsApp é obrigatório.' }, { status: 400 })
   }
@@ -348,6 +354,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const cleanName = typeof name === 'string' ? name.trim() : ''
   const cleanEmail = typeof email === 'string' ? email.trim() : ''
+  if (cleanEmail && !isValidEmail(cleanEmail)) {
+    return NextResponse.json({ error: 'Informe um e-mail válido.' }, { status: 400 })
+  }
   const cleanProductName = typeof productName === 'string' ? productName.trim() : ''
   const cleanEventType = typeof eventType === 'string' ? eventType : 'carrinho_abandonado'
   const cleanTrackingSource = typeof trackingSource === 'string' ? trackingSource : 'mineracao'
@@ -369,6 +378,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     ? productValue
     : parseValueToCents(productValue)
 
+  const manualLeadPlatform = sql`${recoveryLeads.platform} in ('instagram', 'sac', 'hermes', 'import_planilha')`
+
   // Verifica se o lead já existe para a empresa
   const [existing] = await db
     .select()
@@ -389,6 +400,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         eventType: cleanEventType || existing.eventType,
         trackingSource: cleanTrackingSource || existing.trackingSource,
         utmMedium: cleanUtmMedium || existing.utmMedium,
+        platform: existing.platform || 'sac',
         updatedAt: new Date(),
       })
       .where(eq(recoveryLeads.id, existing.id))
@@ -401,6 +413,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         ...(await getInheritedPauseFields(company.id, 'whatsapp')),
         companyId: company.id,
         phone,
+        platform: 'sac',
         name: cleanName || null,
         email: cleanEmail || null,
         productName: cleanProductName || 'Produto Principal',
@@ -411,8 +424,22 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         paymentType: cleanPaymentType,
         status: 'pending',
       })
+      .onConflictDoNothing({
+        target: [recoveryLeads.companyId, recoveryLeads.phone],
+        where: manualLeadPlatform,
+      })
       .returning()
-    leadRecord = created
+    if (created) {
+      leadRecord = created
+    } else {
+      const [raced] = await db
+        .select()
+        .from(recoveryLeads)
+        .where(and(eq(recoveryLeads.companyId, company.id), eq(recoveryLeads.phone, phone)))
+        .limit(1)
+      if (!raced) return NextResponse.json({ error: 'Não foi possível localizar o lead salvo. Tente novamente.' }, { status: 409 })
+      leadRecord = raced
+    }
   }
 
   // Se solicitado disparar a sequência de recuperação/outreach
@@ -439,20 +466,36 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           scheduledFor,
           status: 'pending',
           checkBeforeSend: true,
-        })
+          idempotencyKey: `manual_lead_sequence:${company.id}:${leadRecord.id}:${msg.id}`,
+        }).onConflictDoNothing({ target: messageJobs.idempotencyKey })
       }
     }
   }
 
+  let auditWarning: string | undefined
   if (tags.length && leadRecord) {
     const createdBy = 'cadastro_manual'
-    await db.transaction(async tx => {
-      for (const tag of tags) {
-        await tx.insert(leadTags)
+    const failedTags: string[] = []
+    for (const tag of tags) {
+      try {
+        await db.insert(leadTags)
           .values({ leadId: leadRecord.id, tag, scopeChannel: null, createdBy })
           .onConflictDoNothing()
+      } catch (error) {
+        failedTags.push(tag)
+        console.error('[SAC lead] falha ao gravar tag:', error instanceof Error ? error.message : error)
       }
-      await tx.insert(sacAuditEvents).values({
+    }
+    if (failedTags.length) {
+      return NextResponse.json({
+        success: false,
+        error: 'Lead salvo, mas não foi possível gravar todas as tags. Tente novamente.',
+        leadId: leadRecord.id,
+        failedTags,
+      }, { status: 500 })
+    }
+    try {
+      await db.insert(sacAuditEvents).values({
         companyId: company.id,
         leadId: leadRecord.id,
         actorType: 'human',
@@ -462,12 +505,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         referenceId: String(leadRecord.id),
         payload: { tags, messagesCreated: 0, jobsCreated: 0 },
       })
-    })
+    } catch (error) {
+      console.error('[SAC lead] lead salvo, mas auditoria das tags falhou:', error instanceof Error ? error.message : error)
+      auditWarning = 'Lead salvo, mas o registro de auditoria das tags ficou pendente.'
+    }
   }
 
   const currentTags = await db
     .select({ tag: leadTags.tag })
     .from(leadTags)
     .where(eq(leadTags.leadId, leadRecord.id))
-  return NextResponse.json({ success: true, lead: { ...leadRecord, tags: currentTags.map(row => row.tag) } })
+  return NextResponse.json({ success: true, ...(auditWarning ? { warning: auditWarning } : {}), lead: { ...leadRecord, tags: currentTags.map(row => row.tag) } })
 }
