@@ -128,6 +128,45 @@ export interface BotBlockDecision {
 }
 
 /**
+ * Decide whether a lead pause applies to the conversation channel.
+ *
+ * `botPaused` predates channel isolation and a null `botPausedChannel` is
+ * therefore a legacy per-lead pause, not an implicit pause for every other
+ * channel in the tenant.  Explicit all/channel fields remain authoritative.
+ * This is what prevents an old WhatsApp handoff from silencing an email
+ * conversation while keeping the paused WhatsApp conversation paused.
+ */
+export function isLeadPauseBlockingChannel(input: {
+  botPaused?: boolean | null
+  botPausedAll?: boolean | null
+  botPausedChannel?: string | null
+  botPausedBy?: string | null
+  channel: string | null | undefined
+}): boolean {
+  if (input.botPaused !== true) return false
+  if (input.botPausedAll === true) return true
+
+  const channel = (input.channel || 'whatsapp').trim().toLowerCase()
+  const pausedChannel = input.botPausedChannel?.trim().toLowerCase()
+  if (pausedChannel) return pausedChannel === channel
+
+  // Historical opt-out rows were written without botPausedChannel. Keep the
+  // old channel-specific consent semantics when the reason is unambiguous.
+  const reason = input.botPausedBy?.trim().toLowerCase() || ''
+  if (reason === 'optout_email') return channel === 'email'
+  if (reason === 'optout_whatsapp') return channel === 'whatsapp'
+  if (reason === 'optout_instagram') return channel === 'instagram'
+
+  // Before `botPausedChannel` existed, individual pauses were created by the
+  // WhatsApp/handoff path and had no channel marker. Keep that historical
+  // pause effective for WhatsApp, but do not let it leak into a newer email
+  // conversation on the same tenant/lead. New email/Instagram pause writers
+  // persist the explicit channel; WhatsApp keeps the legacy null marker so
+  // the central Gabi mirror remains compatible.
+  return channel === 'whatsapp'
+}
+
+/**
  * Decisão única para o gate de resposta conversacional automática da IA.
  * Bloqueia se o lead está pausado OU se a chave da empresa/canal está ligada.
  * Operações de lote/campanha e mensagens humanas têm gates próprios e não
@@ -138,8 +177,17 @@ export async function isBotBlocked(input: {
   companyId: number
   channel: string | null | undefined
   leadBotPaused?: boolean | null
+  leadBotPausedAll?: boolean | null
+  leadBotPausedChannel?: string | null
+  leadBotPausedBy?: string | null
 }): Promise<BotBlockDecision> {
-  if (input.leadBotPaused === true) return { blocked: true, reason: 'lead' }
+  if (isLeadPauseBlockingChannel({
+    botPaused: input.leadBotPaused,
+    botPausedAll: input.leadBotPausedAll,
+    botPausedChannel: input.leadBotPausedChannel,
+    botPausedBy: input.leadBotPausedBy,
+    channel: input.channel,
+  })) return { blocked: true, reason: 'lead' }
   const sw = await getBlockingPauseSwitch(input.companyId, input.channel)
   if (sw) return { blocked: true, reason: 'switch', scope: sw.scope }
   return { blocked: false, reason: null }

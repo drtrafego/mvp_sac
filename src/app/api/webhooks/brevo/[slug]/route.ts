@@ -146,7 +146,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
   }).catch(error => console.error('[Brevo inbound] audit failed', error))
 
   if (isOptOut(content)) {
-    await db.update(recoveryLeads).set({ botPaused: true, botPausedAt: new Date(), botPausedBy: 'optout_email', updatedAt: new Date() }).where(and(eq(recoveryLeads.id, lead.id), eq(recoveryLeads.companyId, company.id)))
+    await db.update(recoveryLeads).set({ botPaused: true, botPausedAt: new Date(), botPausedBy: 'optout_email', botPausedAll: false, botPausedChannel: 'email', updatedAt: new Date() }).where(and(eq(recoveryLeads.id, lead.id), eq(recoveryLeads.companyId, company.id)))
     await db.insert(sacAuditEvents).values({ companyId: company.id, leadId: lead.id, type: 'email_opted_out', actorType: 'system', actorId: 'brevo_inbound', referenceType: 'whatsapp_message', referenceId: messageId, payload: { channel: 'email' } }).catch(() => {})
     return jsonResponse({ ok: true, optedOut: true })
   }

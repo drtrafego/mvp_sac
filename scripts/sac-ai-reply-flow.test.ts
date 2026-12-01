@@ -58,7 +58,24 @@ function fixture() {
     },
     audit: async input => { auditEvents.push({ type: input.type, payload: input.payload }) },
   }
-  return { deps, setCompanyPaused: (value: boolean) => { companyPaused = value }, lead: () => lead, intent: () => intent, audit: () => auditEvents, pause: () => { lead = { ...lead, botPaused: true, botPausedBy: 'Operador', botControlVersion: (lead.botControlVersion ?? 0) + 1 } }, resume: () => { lead = { ...lead, botPaused: false, botPausedBy: null, botControlVersion: (lead.botControlVersion ?? 0) + 1 } }, fail: (value: boolean) => { failNotice = value }, setIntentState: (value: string) => { if (intent) intent = { ...intent, sendState: value } }, counts: () => ({ generateCount, actionCount, sendCount, transportCount, releaseCount }) }
+  return {
+    deps,
+    setCompanyPaused: (value: boolean) => { companyPaused = value },
+    lead: () => lead,
+    intent: () => intent,
+    audit: () => auditEvents,
+    pause: () => { lead = { ...lead, botPaused: true, botPausedBy: 'Operador', botControlVersion: (lead.botControlVersion ?? 0) + 1 } },
+    setPauseChannel: (channel: string | null) => {
+      lead = { ...lead, botPaused: true, botPausedAll: false, botPausedChannel: channel, botPausedBy: 'Atendente', channel: 'email' }
+    },
+    setLegacyPause: (channel: 'email' | 'whatsapp') => {
+      lead = { ...lead, botPaused: true, botPausedAll: false, botPausedChannel: null, botPausedBy: 'Atendente', channel }
+    },
+    resume: () => { lead = { ...lead, botPaused: false, botPausedBy: null, botPausedChannel: null, botControlVersion: (lead.botControlVersion ?? 0) + 1 } },
+    fail: (value: boolean) => { failNotice = value },
+    setIntentState: (value: string) => { if (intent) intent = { ...intent, sendState: value } },
+    counts: () => ({ generateCount, actionCount, sendCount, transportCount, releaseCount }),
+  }
 }
 
 test('handler real envia resposta normal e libera lock', async () => {
@@ -94,6 +111,36 @@ test('handoff pausado permite apenas recuperar transcrição da Nara, sem gerar 
   await generateAndSendAiReply(20, f.deps)
   assert.equal(recovered, 1)
   assert.deepEqual(f.counts(), { generateCount: 0, actionCount: 0, sendCount: 0, transportCount: 0, releaseCount: 1 })
+})
+
+test('pausa explícita do WhatsApp não bloqueia o mesmo lead quando o fluxo atual é email', async () => {
+  const f = fixture()
+  f.setPauseChannel('whatsapp')
+  await generateAndSendAiReply(20, f.deps)
+  assert.equal(f.counts().generateCount, 1)
+  assert.equal(f.counts().transportCount, 1)
+  assert.equal(f.intent()?.sendState, 'accepted')
+})
+
+test('pausa explícita do email continua bloqueando o envio do email', async () => {
+  const f = fixture()
+  f.setPauseChannel('email')
+  await generateAndSendAiReply(20, f.deps)
+  assert.equal(f.counts().generateCount, 0)
+  assert.equal(f.counts().transportCount, 0)
+})
+
+test('pausa legada sem canal continua bloqueando WhatsApp, mas não vaza para email', async () => {
+  const email = fixture()
+  email.setLegacyPause('email')
+  await generateAndSendAiReply(20, email.deps)
+  assert.equal(email.counts().transportCount, 1)
+
+  const whatsapp = fixture()
+  whatsapp.setLegacyPause('whatsapp')
+  await generateAndSendAiReply(20, whatsapp.deps)
+  assert.equal(whatsapp.counts().generateCount, 0)
+  assert.equal(whatsapp.counts().transportCount, 0)
 })
 
 test('chave de pausa ligada DURANTE a geração descarta a resposta antes do transporte', async () => {
