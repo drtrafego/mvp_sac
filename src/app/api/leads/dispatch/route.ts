@@ -63,7 +63,16 @@ export function filterConditions(companyId: number, filter: DispatchFilter, opti
   if (paymentType) conditions.push(eq(recoveryLeads.paymentType, paymentType))
   if (search) {
     const pattern = `%${search}%`
-    conditions.push(sql`(${recoveryLeads.name} ILIKE ${pattern} OR ${recoveryLeads.phone} ILIKE ${pattern} OR ${recoveryLeads.email} ILIKE ${pattern})`)
+    conditions.push(sql`(
+      ${recoveryLeads.name} ILIKE ${pattern} OR
+      ${recoveryLeads.phone} ILIKE ${pattern} OR
+      ${recoveryLeads.email} ILIKE ${pattern} OR
+      EXISTS (
+        SELECT 1 FROM lead_tags
+        WHERE lead_tags.lead_id = ${recoveryLeads.id}
+          AND lead_tags.tag ILIKE ${pattern}
+      )
+    )`)
   }
   if (tags.length) conditions.push(or(...tags.map(tag => sql`EXISTS (SELECT 1 FROM lead_tags WHERE lead_tags.lead_id = ${recoveryLeads.id} AND lead_tags.tag ILIKE ${'%' + tag + '%'})`))!)
   if (filter.has_tags === true || filter.has_tags === 'true') conditions.push(sql`EXISTS (SELECT 1 FROM lead_tags WHERE lead_tags.lead_id = ${recoveryLeads.id})`)

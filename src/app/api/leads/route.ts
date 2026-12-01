@@ -8,6 +8,9 @@ import { getDateRange } from '@/lib/date-utils'
 import { channelWhereCondition } from '@/lib/inbox-channel-filter'
 import { parseIntegerQuery } from '@/lib/request-validation'
 import { formatBrazilianPhone } from '@/lib/phone'
+import { PESSOA_TAG } from '@/lib/lead-tags'
+import { pauseBotForPessoaTag } from '@/lib/pessoa-tag-pause'
+import { propagateCentralBotPause } from '@/lib/central-bot-pause'
 
 const LEADS_PAGE_SIZE_DEFAULT = 200
 const LEADS_PAGE_SIZE_MAX = 200
@@ -509,11 +512,40 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       console.error('[SAC lead] lead salvo, mas auditoria das tags falhou:', error instanceof Error ? error.message : error)
       auditWarning = 'Lead salvo, mas o registro de auditoria das tags ficou pendente.'
     }
+    if (tags.includes(PESSOA_TAG)) {
+      try {
+        const pauseResult = await pauseBotForPessoaTag(leadRecord)
+        let pauseWarning = pauseResult.warning
+        const central = await propagateCentralBotPause({
+          company,
+          channel: leadRecord.channel,
+          phone: leadRecord.phone,
+          paused: true,
+          by: createdBy,
+          leadId: leadRecord.id,
+        })
+        if (central.warning) pauseWarning = [pauseWarning, central.warning].filter(Boolean).join(' ')
+        if (pauseWarning) auditWarning = [auditWarning, pauseWarning].filter(Boolean).join(' ')
+      } catch (error) {
+        console.error('[SAC lead] tag pessoa salva, mas pausa do bot falhou:', error instanceof Error ? error.message : error)
+        auditWarning = [auditWarning, 'Tag pessoa salva, mas a pausa automática do bot precisa ser conferida.'].filter(Boolean).join(' ')
+      }
+    }
   }
 
-  const currentTags = await db
-    .select({ tag: leadTags.tag })
-    .from(leadTags)
-    .where(eq(leadTags.leadId, leadRecord.id))
+  let currentTags: Array<{ tag: string }> = []
+  try {
+    currentTags = await db
+      .select({ tag: leadTags.tag })
+      .from(leadTags)
+      .where(eq(leadTags.leadId, leadRecord.id))
+  } catch (error) {
+    console.error('[SAC lead] lead salvo, mas leitura final das tags falhou:', error instanceof Error ? error.message : error)
+    return NextResponse.json({
+      success: false,
+      error: 'Lead salvo, mas não foi possível confirmar as tags. Consulte o lead antes de repetir.',
+      leadId: leadRecord.id,
+    }, { status: 500 })
+  }
   return NextResponse.json({ success: true, ...(auditWarning ? { warning: auditWarning } : {}), lead: { ...leadRecord, tags: currentTags.map(row => row.tag) } })
 }

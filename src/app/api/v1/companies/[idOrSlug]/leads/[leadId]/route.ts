@@ -6,7 +6,8 @@ import { db } from '@/lib/db'
 import { recoveryLeads, whatsappMessages } from '@/lib/db/schema'
 import { authenticateAgentRequest } from '@/lib/agent-auth'
 import { propagateCentralBotPause } from '@/lib/central-bot-pause'
-import { eq, and, asc, or, sql } from 'drizzle-orm'
+import { eq, and, asc, or, sql, ne } from 'drizzle-orm'
+import { formatBrazilianPhone } from '@/lib/phone'
 
 type Params = { params: Promise<{ idOrSlug: string; leadId: string }> }
 
@@ -56,12 +57,27 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
   if (isNaN(id)) return NextResponse.json({ error: 'ID inválido' }, { status: 400 })
 
   try {
-    const body = await req.json()
-    const updateData: Record<string, any> = { updatedAt: new Date() }
+    const body = await req.json() as Record<string, unknown>
+    const updateData: Record<string, unknown> = { updatedAt: new Date() }
 
     if (body.name !== undefined) updateData.name = body.name
     if (body.email !== undefined) updateData.email = body.email
-    if (body.phone !== undefined) updateData.phone = body.phone
+    if (body.phone !== undefined) {
+      const rawPhone = String(body.phone).trim()
+      const normalizedPhone = rawPhone.startsWith('ig_') ? rawPhone : formatBrazilianPhone(rawPhone)
+      if (!normalizedPhone || normalizedPhone.length < 8) return NextResponse.json({ error: 'Número de telefone inválido.' }, { status: 400 })
+      const [conflictingLead] = await db
+        .select({ id: recoveryLeads.id })
+        .from(recoveryLeads)
+        .where(and(
+          eq(recoveryLeads.companyId, context.company.id),
+          ne(recoveryLeads.id, id),
+          sql`right(regexp_replace(${recoveryLeads.phone}, '\\D', '', 'g'), 9) = right(${normalizedPhone}, 9)`,
+        ))
+        .limit(1)
+      if (conflictingLead) return NextResponse.json({ error: 'Já existe outro lead com este telefone nesta empresa.' }, { status: 409 })
+      updateData.phone = normalizedPhone
+    }
     if (body.productName !== undefined) updateData.productName = body.productName
     if (body.productValue !== undefined) updateData.productValue = body.productValue
     if (body.status !== undefined) updateData.status = body.status
@@ -73,13 +89,18 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
       // ação em massa pra "Despausar Tudo" não reverter uma decisão humana
       // tomada depois do pause-all (ver pause-all/route.ts).
       updateData.botPausedAll = false
-      updateData.botPausedChannel = null
+      updateData.botPausedChannel = body.botPaused ? undefined : null
+      if (body.botPaused) {
+        const [currentLead] = await db.select({ channel: recoveryLeads.channel }).from(recoveryLeads)
+          .where(and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, context.company.id))).limit(1)
+        updateData.botPausedChannel = currentLead?.channel === 'email' ? 'email' : null
+      }
     }
     if (body.botPausedBy !== undefined) updateData.botPausedBy = body.botPausedBy
     if (body.botPaused !== undefined && body.botPaused) updateData.botPausedAt = new Date()
 
     if (body.followUpDate !== undefined) {
-      updateData.followUpDate = body.followUpDate ? new Date(body.followUpDate) : null
+      updateData.followUpDate = body.followUpDate ? new Date(String(body.followUpDate)) : null
     }
     if (body.followUpNote !== undefined) {
       updateData.followUpNote = body.followUpNote ? String(body.followUpNote).trim() : null
@@ -118,7 +139,7 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
 
     const [updated] = await db
       .update(recoveryLeads)
-      .set(updateData)
+      .set(updateData as Partial<typeof recoveryLeads.$inferInsert>)
       .where(and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, context.company.id)))
       .returning()
 
@@ -159,8 +180,9 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
       lead: updated,
       ...(central?.warning ? { warning: central.warning } : {}),
     })
-  } catch (err: any) {
-    return NextResponse.json({ error: err?.message || 'Erro ao atualizar lead' }, { status: 500 })
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Erro ao atualizar lead'
+    return NextResponse.json({ error: message }, { status: 500 })
   }
 }
 
@@ -172,20 +194,7 @@ export async function DELETE(req: NextRequest, { params }: Params): Promise<Next
   const id = parseInt(leadId)
   if (isNaN(id)) return NextResponse.json({ error: 'ID inválido' }, { status: 400 })
 
-  await db
-    .delete(recoveryLeads)
-    .where(and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, context.company.id)))
-
-  const { logAgentActivity } = await import('@/lib/agent-auth')
-  await logAgentActivity({
-    companyId: context.company.id,
-    agentName: context.agentName,
-    agentId: context.agentId,
-    action: 'delete_lead',
-    entityType: 'lead',
-    entityId: String(id),
-    details: { leadId: id },
-  })
-
-  return NextResponse.json({ ok: true, message: 'Lead excluído com sucesso' })
+  // A API de agente não expõe exclusão destrutiva. O painel compartilhado
+  // possui o DELETE admin com confirmação explícita em dois cliques.
+  return NextResponse.json({ error: 'Exclusão de lead exige o painel administrativo.' }, { status: 403 })
 }
