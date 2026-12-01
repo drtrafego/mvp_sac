@@ -23,6 +23,7 @@ import {
   ArrowLeftRight,
   Minus,
   Plus,
+  Trash2,
 } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -271,6 +272,11 @@ export default function LeadsPage() {
   const [tagPreview, setTagPreview] = useState<{ selectedCount: number; fromTagCount: number | null; withoutFromTagCount: number | null } | null>(null)
   const [tagResult, setTagResult] = useState<{ altered: number; ignored: number; failed: number } | null>(null)
   const [tagLoading, setTagLoading] = useState(false)
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
+  const [bulkDeleteStep, setBulkDeleteStep] = useState<'review' | 'confirm' | 'result'>('review')
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
+  const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null)
+  const [bulkDeleteResult, setBulkDeleteResult] = useState<{ deletedCount: number; failed: Array<{ leadId: number; error: string }>; warning?: string } | null>(null)
 
   const { from, to } = resolvePeriod({
     from: searchParams.get('from') ?? undefined,
@@ -416,6 +422,50 @@ export default function LeadsPage() {
     fromTag: fromTag.trim(),
     toTag: toTag.trim(),
   })
+  const selectedLeadsForBulkDelete = useMemo(() => leads.filter(lead => selectedLeadIds.includes(lead.id)), [leads, selectedLeadIds])
+  const bulkDeleteHasInvisibleSelections = useMemo(
+    () => selectedLeadIds.some(id => !leads.some(lead => lead.id === id)),
+    [leads, selectedLeadIds],
+  )
+  const bulkDeleteLabel = `${selectedLeadIds.length} lead${selectedLeadIds.length === 1 ? '' : 's'}`
+  const resetBulkDelete = () => {
+    setBulkDeleteOpen(false)
+    setBulkDeleteStep('review')
+    setBulkDeleteLoading(false)
+    setBulkDeleteError(null)
+    setBulkDeleteResult(null)
+  }
+  const openBulkDelete = () => {
+    if (selectAllFilter || selectedLeadIds.length === 0 || bulkDeleteHasInvisibleSelections) return
+    setBulkDeleteStep('review')
+    setBulkDeleteError(null)
+    setBulkDeleteResult(null)
+    setBulkDeleteOpen(true)
+  }
+  const deleteSelectedLeads = async () => {
+    if (selectAllFilter || selectedLeadIds.length === 0 || bulkDeleteHasInvisibleSelections || bulkDeleteLoading) return
+    setBulkDeleteLoading(true)
+    setBulkDeleteError(null)
+    try {
+      const response = await fetch('/api/leads/bulk-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leadIds: selectedLeadIds }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.error || 'Não foi possível excluir os leads selecionados.')
+      const failed = Array.isArray(data.failed) ? data.failed : []
+      setBulkDeleteResult({ deletedCount: data.deletedCount ?? 0, failed, warning: data.warning })
+      setSelectedLeadIds(failed.map((item: { leadId?: unknown }) => Number(item.leadId)).filter(Number.isSafeInteger))
+      setSelectAllFilter(false)
+      setBulkDeleteStep('result')
+      await fetchLeads(page)
+    } catch (error) {
+      setBulkDeleteError(error instanceof Error ? error.message : 'Não foi possível excluir os leads selecionados.')
+    } finally {
+      setBulkDeleteLoading(false)
+    }
+  }
   const previewTags = async () => {
     if (!canPreviewTags) return
     setTagLoading(true)
@@ -1140,7 +1190,47 @@ export default function LeadsPage() {
         </DialogContent>
       </Dialog>
 
-      {(selectAllFilter || selectedLeadIds.length > 0) && <div className="sticky bottom-3 z-30 mx-auto flex w-fit max-w-full flex-wrap items-center justify-center gap-2 rounded-xl border border-line-subtle bg-surface-overlay px-3 py-2.5 shadow-xl sm:gap-3 sm:px-4"><span className="text-micro font-semibold text-fg">{selectionCount}</span><Button size="sm" onClick={() => { setTagActionOpen(true); setTagResult(null) }} className="gap-1.5 bg-brand-solid text-on-accent hover:bg-brand-solid/90"><Tag size={14} />Alterar tags</Button><Button size="sm" onClick={openDispatchForSelection} className="gap-1.5 bg-cyan-500 text-black hover:bg-cyan-400"><Send size={14} />Disparar Template</Button><Button size="sm" variant="ghost" onClick={clearSelection}>Limpar seleção</Button></div>}
+      <Dialog open={bulkDeleteOpen} onOpenChange={open => open ? setBulkDeleteOpen(true) : resetBulkDelete()}>
+        <DialogContent className="w-[calc(100%-1.5rem)] max-h-[90vh] max-w-lg overflow-y-auto bg-surface-panel border-line-subtle">
+          <DialogHeader>
+            <DialogTitle>{bulkDeleteStep === 'result' ? 'Resultado da exclusão' : bulkDeleteStep === 'confirm' ? 'Confirme a exclusão' : 'Excluir leads selecionados?'}</DialogTitle>
+          </DialogHeader>
+
+          {bulkDeleteStep === 'review' && <>
+            <p className="text-body text-fg-muted">Você selecionou <strong className="text-fg">{bulkDeleteLabel}</strong>. Esta ação remove os leads permanentemente e não pode ser desfeita.</p>
+            <div className="max-h-44 space-y-2 overflow-y-auto rounded-lg border border-line-subtle bg-surface-inset p-3 text-micro">
+              {selectedLeadsForBulkDelete.slice(0, 8).map(lead => <p key={lead.id} className="truncate text-fg"><strong>{lead.name ?? 'Cliente'}</strong> · {lead.phone}</p>)}
+              {selectedLeadIds.length > 8 && <p className="text-fg-muted">+ {selectedLeadIds.length - 8} outros leads selecionados</p>}
+            </div>
+            <p className="text-micro text-fg-subtle">A exclusão em lote usa somente os IDs marcados. Leads fora desta seleção não serão afetados.</p>
+          </>}
+
+          {bulkDeleteStep === 'confirm' && <>
+            <p role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-body text-rose-200">Última confirmação: excluir <strong>{bulkDeleteLabel}</strong> permanentemente?</p>
+            <p className="text-micro text-fg-muted">Confirme apenas se você revisou a lista anterior. Esta operação não envia mensagens nem altera o card individual.</p>
+          </>}
+
+          {bulkDeleteStep === 'result' && bulkDeleteResult && <div role="status" aria-live="polite" aria-atomic="true" className="space-y-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-body text-emerald-200">
+            <p className="flex items-center gap-2 font-semibold"><CheckCircle2 size={16} />{bulkDeleteResult.deletedCount} lead{bulkDeleteResult.deletedCount === 1 ? '' : 's'} excluído{bulkDeleteResult.deletedCount === 1 ? '' : 's'}.</p>
+            {bulkDeleteResult.failed.length > 0 && <p className="text-micro text-amber-200">{bulkDeleteResult.failed.length} não foi{bulkDeleteResult.failed.length === 1 ? '' : 'ram'} excluído{bulkDeleteResult.failed.length === 1 ? '' : 's'}; a seleção restante foi mantida para nova tentativa.</p>}
+            {bulkDeleteResult.warning && <p className="text-micro text-amber-200">{bulkDeleteResult.warning}</p>}
+            <p className="text-micro text-emerald-100/80">A lista foi atualizada.</p>
+          </div>}
+          {bulkDeleteError && <p role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-micro text-rose-200">{bulkDeleteError}</p>}
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-line-subtle pt-4">
+            {bulkDeleteStep === 'result' ? <Button variant="outline" onClick={resetBulkDelete}>Fechar</Button> : <>
+              <Button variant="outline" onClick={resetBulkDelete} disabled={bulkDeleteLoading}>Cancelar</Button>
+              {bulkDeleteStep === 'review' ? <Button onClick={() => setBulkDeleteStep('confirm')} disabled={selectedLeadIds.length === 0} className="bg-rose-600 text-white hover:bg-rose-500">Continuar</Button> : <>
+                <Button variant="outline" onClick={() => setBulkDeleteStep('review')} disabled={bulkDeleteLoading}>Voltar</Button>
+                <Button onClick={() => void deleteSelectedLeads()} disabled={bulkDeleteLoading} className="gap-1.5 bg-rose-600 text-white hover:bg-rose-500"><Trash2 size={14} />{bulkDeleteLoading ? 'Excluindo...' : `Excluir ${bulkDeleteLabel}`}</Button>
+              </>}
+            </>}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {(selectAllFilter || selectedLeadIds.length > 0) && <div className="sticky bottom-3 z-30 mx-auto flex w-fit max-w-full flex-wrap items-center justify-center gap-2 rounded-xl border border-line-subtle bg-surface-overlay px-3 py-2.5 shadow-xl sm:gap-3 sm:px-4"><span className="text-micro font-semibold text-fg">{selectionCount}</span>{bulkDeleteHasInvisibleSelections && !selectAllFilter && <span role="status" className="text-micro text-amber-200">Volte à página dos leads marcados para revisar a exclusão.</span>}<Button size="sm" onClick={() => { setTagActionOpen(true); setTagResult(null) }} className="gap-1.5 bg-brand-solid text-on-accent hover:bg-brand-solid/90"><Tag size={14} />Alterar tags</Button><Button size="sm" onClick={openDispatchForSelection} className="gap-1.5 bg-cyan-500 text-black hover:bg-cyan-400"><Send size={14} />Disparar Template</Button><Button size="sm" onClick={openBulkDelete} disabled={selectAllFilter || bulkDeleteHasInvisibleSelections} title={selectAllFilter ? 'A exclusão exige leads marcados individualmente' : bulkDeleteHasInvisibleSelections ? 'A exclusão exige que todos os leads marcados estejam visíveis para revisão' : 'Excluir leads selecionados'} className="gap-1.5 border border-rose-500/40 text-rose-200 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-50"><Trash2 size={14} />Excluir</Button><Button size="sm" variant="ghost" onClick={clearSelection}>Limpar seleção</Button></div>}
     </div>
   )
 }
