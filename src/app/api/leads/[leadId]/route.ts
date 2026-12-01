@@ -1,13 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { recoveryLeads } from '@/lib/db/schema'
-import { eq, and } from 'drizzle-orm'
-import { requireCompany } from '@/lib/auth'
+import { eq, and, ne } from 'drizzle-orm'
+import { requireCompany, requireCompanyRole, AuthError, ForbiddenError, forbiddenResponse } from '@/lib/auth'
 import { nullableDate, SacInputError } from '@/lib/sac-access'
 import { followupDayToIso } from '@/lib/sac-followup-date'
 import { EDITABLE_LEAD_SOURCES } from '@/lib/lead-origins'
+import { formatBrazilianPhone } from '@/lib/phone'
 
 type Params = { params: Promise<{ leadId: string }> }
+
+function unauthorized(error: unknown): boolean {
+  return error instanceof AuthError || (typeof error === 'object' && error !== null && 'status' in error && error.status === 401)
+}
+
+function forbidden(error: unknown): boolean {
+  return error instanceof ForbiddenError || (typeof error === 'object' && error !== null && 'status' in error && error.status === 403)
+}
 
 export async function GET(_req: NextRequest, { params }: Params): Promise<NextResponse> {
   const { leadId } = await params
@@ -33,8 +42,8 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
 
   const company = await requireCompany()
 
-  const body = await req.json()
-  const updateData: Record<string, any> = {
+  const body = await req.json() as Record<string, unknown>
+  const updateData: Record<string, unknown> = {
     updatedAt: new Date(),
   }
 
@@ -43,7 +52,18 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
   if (body.status !== undefined) updateData.status = body.status
   if (body.name !== undefined) updateData.name = body.name ? String(body.name).trim() : null
   if (body.email !== undefined) updateData.email = body.email ? String(body.email).trim() : null
-  if (body.phone !== undefined) updateData.phone = String(body.phone).trim()
+  if (body.phone !== undefined) {
+    const rawPhone = String(body.phone).trim()
+    const normalizedPhone = rawPhone.startsWith('ig_') ? rawPhone : formatBrazilianPhone(rawPhone)
+    if (!normalizedPhone || normalizedPhone.length < 8) return NextResponse.json({ error: 'Número de telefone inválido.' }, { status: 400 })
+    const [conflictingLead] = await db
+      .select({ id: recoveryLeads.id })
+      .from(recoveryLeads)
+      .where(and(eq(recoveryLeads.companyId, company.id), eq(recoveryLeads.phone, normalizedPhone), ne(recoveryLeads.id, id)))
+      .limit(1)
+    if (conflictingLead) return NextResponse.json({ error: 'Já existe outro lead com este telefone nesta empresa.' }, { status: 409 })
+    updateData.phone = normalizedPhone
+  }
   if (body.productName !== undefined) updateData.productName = body.productName ? String(body.productName).trim() : null
   if (body.productValue !== undefined) {
     if (typeof body.productValue === 'number') {
@@ -94,7 +114,7 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
   if (body.commitment !== undefined) updateData.commitment = body.commitment ? String(body.commitment) : null
   if (body.nextAction !== undefined) updateData.nextAction = body.nextAction ? String(body.nextAction) : null
   if (body.humanOwnerMemberId !== undefined) {
-    updateData.humanOwnerMemberId = body.humanOwnerMemberId ? parseInt(body.humanOwnerMemberId) : null
+    updateData.humanOwnerMemberId = body.humanOwnerMemberId ? parseInt(String(body.humanOwnerMemberId), 10) : null
   }
   if (body.sacCaseState !== undefined) {
     updateData.sacCaseState = body.sacCaseState ? String(body.sacCaseState) : 'aberto'
@@ -102,7 +122,7 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
 
   const [updated] = await db
     .update(recoveryLeads)
-    .set(updateData)
+    .set(updateData as Partial<typeof recoveryLeads.$inferInsert>)
     .where(and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, company.id)))
     .returning()
 
@@ -111,4 +131,27 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
   }
 
   return NextResponse.json({ ok: true, lead: updated })
+}
+
+/** DELETE - somente administrador da empresa; o frontend exige confirmação em dois cliques. */
+export async function DELETE(_req: NextRequest, { params }: Params): Promise<NextResponse> {
+  try {
+    const { leadId } = await params
+    const id = /^[1-9]\d*$/.test(leadId) ? Number(leadId) : 0
+    if (!id) return NextResponse.json({ error: 'ID inválido' }, { status: 400 })
+
+    const { company } = await requireCompanyRole('admin')
+    const [deleted] = await db
+      .delete(recoveryLeads)
+      .where(and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, company.id)))
+      .returning({ id: recoveryLeads.id })
+
+    if (!deleted) return NextResponse.json({ error: 'Lead não encontrado ou não pertence a esta empresa.' }, { status: 404 })
+    return NextResponse.json({ ok: true, deletedLeadId: deleted.id })
+  } catch (error) {
+    if (unauthorized(error)) return NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
+    if (forbidden(error)) return forbiddenResponse()
+    console.error('[Lead DELETE Error]:', error instanceof Error ? error.message : error)
+    return NextResponse.json({ error: 'Não foi possível excluir o lead.' }, { status: 500 })
+  }
 }

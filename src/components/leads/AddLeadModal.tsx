@@ -116,7 +116,19 @@ export function AddLeadModal({ open, onOpenChange, onSuccess }: AddLeadModalProp
         }),
       })
 
-      const data = await res.json()
+      const rawResponse = await res.text()
+      let data: { error?: string; success?: boolean } = {}
+      if (rawResponse.trim()) {
+        try {
+          data = JSON.parse(rawResponse) as typeof data
+        } catch {
+          setError(`O servidor retornou uma resposta inválida (HTTP ${res.status}). Tente novamente.`)
+          return
+        }
+      } else if (!res.ok) {
+        setError(`O servidor não retornou detalhes do erro (HTTP ${res.status}). Tente novamente.`)
+        return
+      }
 
       if (!res.ok) {
         setError(data.error || "Erro ao cadastrar lead.")
