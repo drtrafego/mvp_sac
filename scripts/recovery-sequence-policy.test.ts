@@ -79,6 +79,7 @@ test('boleto imediato aceita parâmetros nomeados reais', () => {
 
 test('cada fluxo da Isabela exige o catálogo exato de templates aprovados', () => {
   const approved = new Map([
+    ['isabela_boas_vindas_grupo_20261201_corrigida', { name: 'isabela_boas_vindas_grupo_20261201_corrigida', category: 'MARKETING', language: 'pt_BR' }],
     ['boas_vindas_despertar_pos_compra', { name: 'boas_vindas_despertar_pos_compra', category: 'UTILITY', language: 'pt_BR' }],
     ['formulario_desafio_d1', { name: 'formulario_desafio_d1', category: 'MARKETING', language: 'pt_BR' }],
     ['acompanhamento_desafio_d10', { name: 'acompanhamento_desafio_d10', category: 'MARKETING', language: 'pt_BR' }],
@@ -86,7 +87,7 @@ test('cada fluxo da Isabela exige o catálogo exato de templates aprovados', () 
   ])
   const named = { customer_name: '{nome}' }
   const purchase = [
-    { order: 1, messageType: 'template', templateName: 'boas_vindas_despertar_pos_compra', templateLanguage: 'pt_BR', templateVariablesMap: named },
+    { order: 1, messageType: 'template', templateName: 'isabela_boas_vindas_grupo_20261201_corrigida', templateLanguage: 'pt_BR', templateVariablesMap: named },
     { order: 2, messageType: 'template', templateName: 'formulario_desafio_d1', templateLanguage: 'pt_BR', templateVariablesMap: named },
     { order: 3, messageType: 'template', templateName: 'acompanhamento_desafio_d10', templateLanguage: 'pt_BR', templateVariablesMap: named },
   ]
@@ -109,14 +110,15 @@ test('opt-out reconhece comandos explícitos sem inferir a partir de texto comum
 
 test('compra aprovada exige os templates NOMEADOS com customer_name; coringa v2 e *_20261031 ficam de fora', () => {
   const approved = new Map([
+    ['isabela_boas_vindas_grupo_20261201_corrigida', { name: 'isabela_boas_vindas_grupo_20261201_corrigida', category: 'MARKETING', language: 'pt_BR' }],
     ['boas_vindas_despertar_pos_compra', { name: 'boas_vindas_despertar_pos_compra', category: 'MARKETING', language: 'pt_BR' }],
     ['formulario_desafio_d1', { name: 'formulario_desafio_d1', category: 'MARKETING', language: 'pt_BR' }],
     ['acompanhamento_desafio_d10', { name: 'acompanhamento_desafio_d10', category: 'UTILITY', language: 'pt_BR' }],
   ])
-  const build = (map: unknown) => ['boas_vindas_despertar_pos_compra', 'formulario_desafio_d1', 'acompanhamento_desafio_d10'].map((templateName, i) => (
+  const build = (map: unknown) => ['isabela_boas_vindas_grupo_20261201_corrigida', 'formulario_desafio_d1', 'acompanhamento_desafio_d10'].map((templateName, i) => (
     { order: i + 1, messageType: 'template', templateName, templateLanguage: 'pt_BR', templateVariablesMap: map }
   ))
-  assert.deepEqual(ISABELA_FLOW_TEMPLATE_NAMES.compra_aprovada, ['boas_vindas_despertar_pos_compra', 'formulario_desafio_d1', 'acompanhamento_desafio_d10'])
+  assert.deepEqual(ISABELA_FLOW_TEMPLATE_NAMES.compra_aprovada, ['isabela_boas_vindas_grupo_20261201_corrigida', 'formulario_desafio_d1', 'acompanhamento_desafio_d10'])
   assert.equal(isConfiguredIsabelaFlow(build({ customer_name: '{nome}' }), 'compra_aprovada', approved), true)
   assert.equal(isConfiguredIsabelaFlow(build({ customer_name: '{primeiro_nome}' }), 'compra_aprovada', approved), true)
   // sem mapa, mapa posicional ou parâmetro com outro nome: a Meta recusaria (template NAMED)
@@ -131,6 +133,8 @@ test('compra aprovada exige os templates NOMEADOS com customer_name; coringa v2 
   assert.equal(isConfiguredIsabelaFlow(velho, 'compra_aprovada', new Map([...approved, ['isabela_formulario_d1_20261031_corrigida', { name: 'isabela_formulario_d1_20261031_corrigida', category: 'MARKETING', language: 'pt_BR' }]])), false)
   assert.equal(ISABELA_APPROVED_TEMPLATE_NAMES.includes('coringa_bela_contexto_atendimento_v2' as never), false)
   assert.equal(ISABELA_APPROVED_TEMPLATE_NAMES.some(name => name.includes('_20261031')), false)
+  const wrongFirstMessage = build({ customer_name: '{nome}' }).map((m, i) => i === 0 ? { ...m, templateName: 'boas_vindas_despertar_pos_compra' } : m)
+  assert.equal(isConfiguredIsabelaFlow(wrongFirstMessage, 'compra_aprovada', approved), false)
 })
 
 test('isenção de opt_in: só os quatro jobTypes de evento da Kiwify; Portal e jobs sem tipo continuam exigindo', () => {

@@ -10,6 +10,7 @@ export const ISABELA_BOLETO_TEMPLATE_NAME = 'boleto_despertar_nao_pago'
 export const ISABELA_BOLETO_JOB_TYPE = 'boleto_followup_immediate'
 
 export const ISABELA_APPROVED_TEMPLATE_NAMES = [
+  'isabela_boas_vindas_grupo_20261201_corrigida',
   'boas_vindas_despertar_pos_compra',
   'formulario_desafio_d1',
   'acompanhamento_desafio_d10',
@@ -31,7 +32,7 @@ export const ISABELA_FLOW_TEMPLATE_NAMES: Readonly<Record<IsabelaFlow, readonly 
   // (inclusive isabela_formulario_d1_20261031_corrigida, POSITIONAL com o
   // literal "[nome ]" no texto) e o coringa v2 ficam fora de propósito.
   compra_aprovada: [
-    'boas_vindas_despertar_pos_compra',
+    'isabela_boas_vindas_grupo_20261201_corrigida',
     'formulario_desafio_d1',
     'acompanhamento_desafio_d10',
   ],
@@ -91,6 +92,7 @@ export type ApprovedIsabelaTemplate = {
  * o parâmetro certo apontando para o nome do comprador.
  */
 const PURCHASE_TEMPLATE_NAMED_PARAMS: Readonly<Record<string, readonly string[]>> = {
+  isabela_boas_vindas_grupo_20261201_corrigida: ['customer_name'],
   boas_vindas_despertar_pos_compra: ['customer_name'],
   formulario_desafio_d1: ['customer_name'],
   acompanhamento_desafio_d10: ['customer_name'],
