@@ -225,6 +225,8 @@ const productionDependencies: AiReplyDependencies = {
   async pauseIfUnchanged(lead, version, reason) {
     const [paused] = await db.update(recoveryLeads).set({
       botPaused: true, botPausedAt: new Date(), botPausedBy: reason,
+      botPausedAll: false,
+      botPausedChannel: lead.channel === 'email' || lead.channel === 'instagram' ? lead.channel : null,
       botControlVersion: sql`coalesce(${recoveryLeads.botControlVersion}, 0) + 1`,
     }).where(and(
       eq(recoveryLeads.id, lead.id), eq(recoveryLeads.companyId, lead.companyId),

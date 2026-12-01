@@ -35,7 +35,11 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 function signatureOk(req: NextRequest, raw: string): boolean {
-  const secret = process.env.BREVO_INBOUND_WEBHOOK_SECRET?.trim()
+  // The signer container still uses the shared WEBHOOK_SECRET while the
+  // dedicated Brevo variable is being rolled out. Accept the dedicated
+  // secret first and the shared secret as a compatibility fallback; both are
+  // server-only values and the comparison remains constant-time.
+  const secret = (process.env.BREVO_INBOUND_WEBHOOK_SECRET || process.env.WEBHOOK_SECRET)?.trim()
   if (!secret) return false
   const provided = req.headers.get('x-hub-signature-256')?.trim() || ''
   const expected = `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`
@@ -142,7 +146,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
   }).catch(error => console.error('[Brevo inbound] audit failed', error))
 
   if (isOptOut(content)) {
-    await db.update(recoveryLeads).set({ botPaused: true, botPausedAt: new Date(), botPausedBy: 'optout_email', updatedAt: new Date() }).where(and(eq(recoveryLeads.id, lead.id), eq(recoveryLeads.companyId, company.id)))
+    await db.update(recoveryLeads).set({ botPaused: true, botPausedAt: new Date(), botPausedBy: 'optout_email', botPausedAll: false, botPausedChannel: 'email', updatedAt: new Date() }).where(and(eq(recoveryLeads.id, lead.id), eq(recoveryLeads.companyId, company.id)))
     await db.insert(sacAuditEvents).values({ companyId: company.id, leadId: lead.id, type: 'email_opted_out', actorType: 'system', actorId: 'brevo_inbound', referenceType: 'whatsapp_message', referenceId: messageId, payload: { channel: 'email' } }).catch(() => {})
     return jsonResponse({ ok: true, optedOut: true })
   }

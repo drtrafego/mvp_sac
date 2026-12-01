@@ -4,6 +4,7 @@ import type { executarAcaoDetectada, AiScheduleState } from './agenda-actions'
 import type { detectarBotDoOutroLado } from './bot-detector'
 import type { sendOutboundForLead } from '@/lib/outbound-send'
 import { extractAudioMediaId } from '@/lib/whatsapp/audio-media'
+import { isLeadPauseBlockingChannel } from '@/lib/bot-pause'
 
 type Lead = typeof recoveryLeads.$inferSelect
 type Config = typeof settings.$inferSelect
@@ -114,9 +115,9 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       const lead = await deps.readLead(leadId)
       if (!lead) return
       auditCompanyId = lead.companyId
-      if (lead.botPaused) {
-        // Handoff still blocks every response/action. Nara may only recover the
-        // transcript so the human can read the audio; this never calls send.
+      if (isLeadPauseBlockingChannel({ ...lead, channel: lead.channel })) {
+        // Handoff blocks the paused channel only. Nara may recover the
+        // transcript while paused; this never calls send.
         if (deps.transcribePausedAudio) {
           await deps.transcribePausedAudio(lead).catch(error => {
             console.error('[AI Reply] transcrição Nara em conversa pausada falhou', { leadId, error })
@@ -136,7 +137,7 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
         if (ownClosure) return current.botPaused === true && current.botPausedBy === ownClosure.reason && (current.botControlVersion ?? 0) === ownClosure.version
         // A chave da empresa pode ter sido ligada depois do início da geração.
         if (deps.isCompanyPaused && await deps.isCompanyPaused(current.companyId, current.channel ?? null)) return false
-        return !current.botPaused && (current.botControlVersion ?? 0) === version
+        return !isLeadPauseBlockingChannel({ ...current, channel: current.channel }) && (current.botControlVersion ?? 0) === version
       }
       const config = await deps.readConfig(lead.companyId)
       if (!config?.aiSystemPrompt) return
