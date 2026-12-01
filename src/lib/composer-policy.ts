@@ -1,4 +1,4 @@
-import { renderMetaTemplate } from '@/lib/meta-template-utils'
+import { hasUnsafeLiteralMetaNamePlaceholder, renderMetaTemplate } from '@/lib/meta-template-utils'
 import { extractTemplateVariableKeys, templateVariableMapKey } from '@/lib/lead-template-variables'
 import type { MetaTemplate } from '@/lib/whatsapp/meta'
 
@@ -9,10 +9,21 @@ export function findApprovedMetaTemplate(
   name: string,
   language: string,
 ): MetaTemplate | null {
+  const bodyText = (template: MetaTemplate): string => {
+    const body = (template.components ?? []).find(component => (
+      component !== null
+        && typeof component === 'object'
+        && !Array.isArray(component)
+        && String((component as { type?: unknown }).type ?? '').toUpperCase() === 'BODY'
+    )) as { text?: unknown } | undefined
+    return typeof body?.text === 'string' ? body.text : ''
+  }
+
   return templates.find(template =>
     template.status === 'APPROVED'
       && template.name === name
       && template.language === language
+      && !hasUnsafeLiteralMetaNamePlaceholder(bodyText(template))
   ) ?? null
 }
 

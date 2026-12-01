@@ -1,5 +1,6 @@
 import { listMetaTemplates, type MetaTemplate } from '@/lib/whatsapp/meta'
 import { extractTemplateVariableKeys } from '@/lib/lead-template-variables'
+import { hasUnsafeLiteralMetaNamePlaceholder, normalizeMetaTemplateText } from '@/lib/meta-template-utils'
 
 export interface MetaTemplateSettings {
   whatsappProvider?: string | null
@@ -35,7 +36,7 @@ function readBodyText(components: unknown[]): string {
     if (!component || typeof component !== 'object') continue
     const entry = component as { type?: unknown; text?: unknown }
     if (String(entry.type ?? '').toUpperCase() === 'BODY' && typeof entry.text === 'string') {
-      return entry.text
+      return normalizeMetaTemplateText(entry.text)
     }
   }
   return ''
@@ -45,6 +46,7 @@ export function toApprovedMetaTemplate(template: MetaTemplate): ApprovedMetaTemp
   if (template.status !== 'APPROVED') return null
 
   const corpo = readBodyText(template.components ?? [])
+  if (hasUnsafeLiteralMetaNamePlaceholder(corpo)) return null
   return {
     id: template.id ?? '',
     nome: template.name,
