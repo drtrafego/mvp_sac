@@ -98,33 +98,52 @@ export function createSafeSnippet(content: string | null | undefined, query: str
 
 export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPage> {
   const limit = Math.min(INBOX_PAGE_SIZE_MAX, Math.max(1, options.limit ?? INBOX_PAGE_SIZE))
-  // A lead can retain an old lastActionAt from its creation or a CRM action.
-  // The inbox must rank by the latest real message first, then fall back to
-  // lead activity for contacts that have no message timestamp.
-  // Keep the outer lead columns qualified inside this correlated expression.
-  // Drizzle renders interpolated columns without their table qualifier in a
-  // SELECT projection; that makes the subquery accidentally correlate to
-  // inbox_activity itself and returns the global newest timestamp. The
-  // qualified identifiers keep SELECT, ORDER BY and cursor predicates on the
-  // same lead row.
-  const leadIdColumn = sql.raw('\"recovery_leads\".\"id\"')
-  const leadPhoneColumn = sql.raw('\"recovery_leads\".\"phone\"')
-  const activityAt = sql<Date>`COALESCE(
-    (
-      SELECT MAX(inbox_activity.created_at)
-      FROM whatsapp_messages inbox_activity
-      WHERE inbox_activity.company_id = ${options.companyId}
-        AND (
-          inbox_activity.lead_id = ${leadIdColumn}
-          OR (
-            inbox_activity.lead_id IS NULL
-            AND regexp_replace(inbox_activity.phone, '\\D', '', 'g') = regexp_replace(${leadPhoneColumn}, '\\D', '', 'g')
-          )
-        )
-    ),
-    ${recoveryLeads.lastActionAt},
-    ${recoveryLeads.updatedAt},
-    ${recoveryLeads.createdAt}
+  // Most writers advance lastActionAt, but historical/import paths can insert
+  // a message without touching the lead in the same request. Aggregate those
+  // messages once per tenant and merge them with the indexed lead activity
+  // key. A scalar MAX() correlated to every lead fixed ordering but repeated
+  // message work before LIMIT and made Gramado's /api/inbox exceed 8s.
+  const latestMessageByLead = db
+    .selectDistinctOn([whatsappMessages.leadId], {
+      leadId: whatsappMessages.leadId,
+      latestAt: whatsappMessages.createdAt,
+    })
+    .from(whatsappMessages)
+    .where(and(
+      eq(whatsappMessages.companyId, options.companyId),
+      sql`${whatsappMessages.leadId} is not null`,
+    ))
+    .orderBy(whatsappMessages.leadId, desc(whatsappMessages.createdAt), desc(whatsappMessages.id))
+    .as('inbox_latest_message_by_lead')
+
+  const normalizedMessagePhoneForActivity = sql<string>`regexp_replace(${whatsappMessages.phone}, '\\D', '', 'g')`
+  const messageChannelForActivity = sql<string>`coalesce(${whatsappMessages.channel}, 'whatsapp')`
+  const latestMessageByPhone = db
+    .selectDistinctOn([normalizedMessagePhoneForActivity, messageChannelForActivity], {
+      normalizedPhone: normalizedMessagePhoneForActivity.as('normalized_phone'),
+      messageChannel: messageChannelForActivity.as('message_channel'),
+      latestAt: whatsappMessages.createdAt,
+    })
+    .from(whatsappMessages)
+    .where(and(
+      eq(whatsappMessages.companyId, options.companyId),
+      isNull(whatsappMessages.leadId),
+      sql`${whatsappMessages.phone} is not null`,
+    ))
+    .orderBy(
+      normalizedMessagePhoneForActivity,
+      messageChannelForActivity,
+      desc(whatsappMessages.createdAt),
+      desc(whatsappMessages.id),
+    )
+    .as('inbox_latest_message_by_phone')
+
+  const normalizedLeadPhoneForActivity = sql<string>`regexp_replace(${recoveryLeads.phone}, '\\D', '', 'g')`
+  const leadActivityAt = sql<Date>`COALESCE(${recoveryLeads.lastActionAt}, ${recoveryLeads.updatedAt}, ${recoveryLeads.createdAt})`
+  const activityAt = sql<Date>`GREATEST(
+    ${leadActivityAt},
+    ${latestMessageByLead.latestAt},
+    ${latestMessageByPhone.latestAt}
   )`
   const sourceFilter = normalizeInboxSourceFilter(options.source)
   const cursor = decodeInboxCursor(options.cursor)
@@ -218,6 +237,14 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
         .mapWith((at: string) => at.replace(/000Z$/, 'Z')),
     })
     .from(recoveryLeads)
+    .leftJoin(latestMessageByLead, eq(latestMessageByLead.leadId, recoveryLeads.id))
+    .leftJoin(
+      latestMessageByPhone,
+      and(
+        eq(latestMessageByPhone.normalizedPhone, normalizedLeadPhoneForActivity),
+        eq(latestMessageByPhone.messageChannel, sql`coalesce(${recoveryLeads.channel}, 'whatsapp')`),
+      ),
+    )
     .where(and(...whereConditions))
     .orderBy(desc(activityAt), desc(recoveryLeads.id))
     .limit(limit + 1)
