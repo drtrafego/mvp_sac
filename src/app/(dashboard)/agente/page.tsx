@@ -13,6 +13,9 @@ import { FollowupCard } from '@/components/followup/followup-card'
 import { getFollowupConfigReal, getFollowupSentStatsReal } from '@/lib/followup-server'
 import { CodexActionConsole } from '@/components/agente/codex-action-console'
 import { AiOperationsPanel } from '@/components/agente/ai-operations-panel'
+import { FollowupActivityList } from '@/components/followup/followup-activity-list'
+import { loadFollowupActivity } from '@/lib/followup-activity-server'
+import { BOT_TOUCH_NOTE_SQL_PATTERN } from '@/lib/followup-activity'
 
 export default async function AgentePage() {
   const company = await requireCompany()
@@ -24,7 +27,7 @@ export default async function AgentePage() {
   const startOfToday = new Date()
   startOfToday.setHours(0, 0, 0, 0)
 
-  const [[sequenceStats], [messageStats], [pendingJobStats], [reminderStats]] = await Promise.all([
+  const [[sequenceStats], [messageStats], [pendingJobStats], [reminderStats], followupActivity] = await Promise.all([
     db
       .select({
         total: sql<number>`cast(count(*) as int)`,
@@ -48,14 +51,21 @@ export default async function AgentePage() {
       })
       .from(messageJobs)
       .innerJoin(recoveryLeads, eq(messageJobs.leadId, recoveryLeads.id))
-      .where(and(eq(recoveryLeads.companyId, company.id), eq(messageJobs.status, 'pending'))),
+      .where(and(eq(recoveryLeads.companyId, company.id), sql`${messageJobs.status} in ('pending', 'processing')`)),
 
     db
       .select({
         total: sql<number>`cast(count(*) as int)`,
       })
       .from(recoveryLeads)
-      .where(and(eq(recoveryLeads.companyId, company.id), gte(recoveryLeads.followUpDate, startOfToday))),
+      .where(and(
+        eq(recoveryLeads.companyId, company.id),
+        gte(recoveryLeads.followUpDate, startOfToday),
+        // O motor do bot grava aqui o último toque JÁ ENVIADO; isso não é retorno agendado.
+        sql`(${recoveryLeads.followUpNote} is null or ${recoveryLeads.followUpNote} not ilike ${BOT_TOUCH_NOTE_SQL_PATTERN})`,
+      )),
+
+    loadFollowupActivity(company.id, agentSlug),
   ])
 
   return (
@@ -122,6 +132,8 @@ export default async function AgentePage() {
             <p className="text-micro text-fg-subtle mt-0.5">Retornos agendados no CRM (a partir de hoje)</p>
           </div>
         </div>
+
+        <FollowupActivityList activity={followupActivity} agentSlug={agentSlug} />
 
         <div className="flex flex-col gap-2 sm:flex-row">
           <Link

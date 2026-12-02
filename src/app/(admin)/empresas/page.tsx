@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { Plus, Pencil, Trash2, LogIn, RefreshCw, Copy, Check, Link2, Bot, Database, Sparkles, CheckCircle2, AlertCircle, ChevronRight, Search } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { cn } from '@/lib/utils'
+import { AdminFollowupOverview } from '@/components/followup/admin-followup-overview'
 
 interface Company {
   id: number
@@ -222,6 +223,8 @@ export default function EmpresasPage() {
           onCancel={() => setShowCreate(false)}
         />
       )}
+
+      <AdminFollowupOverview />
 
       {loading ? (
         <div className="space-y-3">
