@@ -1,10 +1,9 @@
-import { and, desc, eq, inArray, isNull, not, or, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, isNotNull, not, or, sql, type SQL } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { recoveryLeads, whatsappMessages } from '@/lib/db/schema'
 import { channelWhereCondition, normalizePhoneDigits } from '@/lib/inbox-channel-filter'
 import { isDirectOrganicSourceFilter, normalizeInboxSourceFilter } from '@/lib/inbox-source-filter'
 import { getEmailEngagement, type EmailEngagement } from '@/lib/email-engagement'
-import { conversationVisibilityCondition } from '@/lib/inbox-conversation-policy'
 
 export const INBOX_PAGE_SIZE = 75
 export const INBOX_PAGE_SIZE_MAX = 100
@@ -101,28 +100,29 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
   // Most writers advance lastActionAt, but historical/import paths can insert
   // a message without touching the lead in the same request. Aggregate those
   // messages once per tenant and merge them with the indexed lead activity
-  // key. A scalar MAX() correlated to every lead fixed ordering but repeated
-  // message work before LIMIT and made Gramado's /api/inbox exceed 8s.
+  // key. Keep the channel in this relation: the Inbox only exposes a lead in
+  // the channel that actually has message history.
+  const normalizedMessagePhoneForActivity = sql<string>`regexp_replace(${whatsappMessages.phone}, '\\D', '', 'g')`
+  const messageChannelForActivity = sql<string>`coalesce(${whatsappMessages.channel}, 'whatsapp')`
   const latestMessageByLead = db
-    .selectDistinctOn([whatsappMessages.leadId], {
+    .select({
       leadId: whatsappMessages.leadId,
-      latestAt: whatsappMessages.createdAt,
+      messageChannel: messageChannelForActivity.as('lead_message_channel'),
+      latestAt: sql<Date>`max(${whatsappMessages.createdAt})`.as('lead_latest_at'),
     })
     .from(whatsappMessages)
     .where(and(
       eq(whatsappMessages.companyId, options.companyId),
       sql`${whatsappMessages.leadId} is not null`,
     ))
-    .orderBy(whatsappMessages.leadId, desc(whatsappMessages.createdAt), desc(whatsappMessages.id))
+    .groupBy(whatsappMessages.leadId, messageChannelForActivity)
     .as('inbox_latest_message_by_lead')
 
-  const normalizedMessagePhoneForActivity = sql<string>`regexp_replace(${whatsappMessages.phone}, '\\D', '', 'g')`
-  const messageChannelForActivity = sql<string>`coalesce(${whatsappMessages.channel}, 'whatsapp')`
   const latestMessageByPhone = db
-    .selectDistinctOn([normalizedMessagePhoneForActivity, messageChannelForActivity], {
-      normalizedPhone: normalizedMessagePhoneForActivity.as('normalized_phone'),
-      messageChannel: messageChannelForActivity.as('message_channel'),
-      latestAt: whatsappMessages.createdAt,
+    .select({
+      normalizedPhone: normalizedMessagePhoneForActivity.as('phone_normalized'),
+      messageChannel: messageChannelForActivity.as('phone_message_channel'),
+      latestAt: sql<Date>`max(${whatsappMessages.createdAt})`.as('phone_latest_at'),
     })
     .from(whatsappMessages)
     .where(and(
@@ -130,12 +130,7 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
       isNull(whatsappMessages.leadId),
       sql`${whatsappMessages.phone} is not null`,
     ))
-    .orderBy(
-      normalizedMessagePhoneForActivity,
-      messageChannelForActivity,
-      desc(whatsappMessages.createdAt),
-      desc(whatsappMessages.id),
-    )
+    .groupBy(normalizedMessagePhoneForActivity, messageChannelForActivity)
     .as('inbox_latest_message_by_phone')
 
   const normalizedLeadPhoneForActivity = sql<string>`regexp_replace(${recoveryLeads.phone}, '\\D', '', 'g')`
@@ -151,9 +146,6 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
 
   const channelCondition = channelWhereCondition(options.channel)
   if (channelCondition) whereConditions.push(channelCondition)
-  // recovery_leads also stores reservations and CRM contacts. Only a lead
-  // with real message history is a conversation in this Inbox.
-  whereConditions.push(conversationVisibilityCondition(options.companyId))
   // A área dedicada sempre passa channel=instagram_direct e não é afetada.
   if (!options.channel && options.includeInstagramInGeneral === false) {
     const instagramDirectCondition = channelWhereCondition('instagram_direct')
@@ -237,7 +229,13 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
         .mapWith((at: string) => at.replace(/000Z$/, 'Z')),
     })
     .from(recoveryLeads)
-    .leftJoin(latestMessageByLead, eq(latestMessageByLead.leadId, recoveryLeads.id))
+    .leftJoin(
+      latestMessageByLead,
+      and(
+        eq(latestMessageByLead.leadId, recoveryLeads.id),
+        eq(latestMessageByLead.messageChannel, sql`coalesce(${recoveryLeads.channel}, 'whatsapp')`),
+      ),
+    )
     .leftJoin(
       latestMessageByPhone,
       and(
@@ -245,7 +243,10 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
         eq(latestMessageByPhone.messageChannel, sql`coalesce(${recoveryLeads.channel}, 'whatsapp')`),
       ),
     )
-    .where(and(...whereConditions))
+    .where(and(
+      ...whereConditions,
+      or(isNotNull(latestMessageByLead.leadId), isNotNull(latestMessageByPhone.normalizedPhone))!,
+    ))
     .orderBy(desc(activityAt), desc(recoveryLeads.id))
     .limit(limit + 1)
 
