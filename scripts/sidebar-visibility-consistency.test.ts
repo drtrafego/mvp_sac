@@ -268,7 +268,7 @@ test('Mais respeita cada filtro da empresa e não deixa grupo vazio', () => {
 test('principal renderizado mantém ordem, capacidades e filtros de empresa', () => {
   for (const isAdmin of [false, true]) {
     reset()
-    const tree = draw({ isAdmin, activeConnections: allConnections })
+    const tree = draw({ isAdmin, activeConnections: allConnections, sidebarConfig: { showApiOficial: true } })
     const links = all(tree).filter(el => el.props.href && el.props.href !== '/empresas')
     assert.deepEqual(links.slice(0, 9).map(el => el.props.title), [
       'Visão geral', 'Atender agora', 'Conversas', 'CRM', 'Leads', 'Comentário → DM',
@@ -287,6 +287,9 @@ test('principal renderizado mantém ordem, capacidades e filtros de empresa', ()
   }
   reset()
   const noConnection = hrefs(draw({ sidebarConfig: { showApiOficial: true } }))
+  const omittedConfig = hrefs(draw({ activeConnections: allConnections, sidebarConfig: {} }))
+  assert.ok(!omittedConfig.includes("/disparo-em-massa"))
+  assert.ok(!omittedConfig.includes("/api-modelos"))
   assert.ok(!noConnection.includes('/disparo-em-massa'))
   assert.ok(!noConnection.includes('/comentarios-instagram'))
 

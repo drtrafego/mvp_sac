@@ -475,7 +475,14 @@ export function SidebarNavContent({
   const visibleMineracaoNav = getVisibleChannelNavItems(mineracaoNav, showMineracao)
 
   const visibleAtendimentoNav = filterAvailableNavItems(atendimentoNav, activeConnections)
-    .filter(item => !item.configKey || sidebarConfig?.[item.configKey] !== false)
+    .filter(item => {
+      if (!item.configKey) return true
+      // Disparo em massa belongs to the opt-in API Oficial capability. The
+      // settings UI treats an omitted key as unchecked, so it must not leak
+      // into Principal while the API Oficial group is hidden.
+      if (item.configKey === "showApiOficial") return visibility.apiOficial
+      return sidebarConfig?.[item.configKey] !== false
+    })
   const visibleInstagramNav = filterAvailableNavItems(instagramNav, activeConnections)
 
   const showWebhooksLog = sidebarConfig?.showWebhooksLog !== undefined ? sidebarConfig.showWebhooksLog : true
