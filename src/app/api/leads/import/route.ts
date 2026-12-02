@@ -4,6 +4,8 @@ import { db } from '@/lib/db'
 import { leadTags, massDispatchBatches, massDispatchRecipients, messageJobs, recoveryLeads, settings } from '@/lib/db/schema'
 import { desc, eq, and, sql } from 'drizzle-orm'
 import { requireCompany } from '@/lib/auth'
+import { requireMassDispatchAdmin } from '@/lib/mass-dispatch-admin'
+import { hasMassDispatchIntent, hasMetaMassDispatchConfig } from '@/lib/mass-dispatch-access'
 import { isLeadChannel, MAX_TAG_LENGTH, normalizeTag, PESSOA_TAG, type LeadChannel } from '@/lib/lead-tags'
 import { pauseBotForPessoaTag } from '@/lib/pessoa-tag-pause'
 import { formatBrazilianPhone } from '@/lib/phone'
@@ -63,7 +65,15 @@ function mergeImportedRawPayload(existing: unknown, imported: ImportedMetadata) 
 }
 
 export async function GET(): Promise<NextResponse> {
-  const company = await requireCompany()
+  const auth = await requireMassDispatchAdmin()
+  if ('response' in auth && auth.response) return auth.response
+  const { company } = auth.access
+  const [config] = await db.select({
+    whatsappProvider: settings.whatsappProvider,
+    metaWabaId: settings.metaWabaId,
+    metaPhoneNumberId: settings.metaPhoneNumberId,
+    metaAccessToken: settings.metaAccessToken,
+  }).from(settings).where(eq(settings.companyId, company.id)).limit(1)
   const batches = await db
     .select({
       id: massDispatchBatches.id,
@@ -107,6 +117,7 @@ export async function GET(): Promise<NextResponse> {
   }
 
   return NextResponse.json({
+    canUseMassDispatch: hasMetaMassDispatchConfig(config),
     batches: batches.map(batch => ({
       ...batch,
       status: deriveMassDispatchDisplayStatus(jobsByBatch.get(batch.id) ?? [], batch.status),
@@ -116,8 +127,11 @@ export async function GET(): Promise<NextResponse> {
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  const company = await requireCompany()
   const body = await req.json()
+  const intent = hasMassDispatchIntent(body, req.nextUrl.searchParams)
+  const auth = intent ? await requireMassDispatchAdmin() : { access: { company: await requireCompany() } }
+  if ('response' in auth && auth.response) return auth.response
+  const { company } = auth.access
 
   const {
     items,

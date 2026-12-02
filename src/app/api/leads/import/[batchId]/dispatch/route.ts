@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { and, eq, sql } from 'drizzle-orm'
-import { requireCompany } from '@/lib/auth'
+import { requireMassDispatchAdmin } from '@/lib/mass-dispatch-admin'
 import { db } from '@/lib/db'
 import {
   massDispatchBatches,
@@ -151,7 +151,9 @@ async function loadPreview(batchId: number, companyId: number) {
 }
 
 export async function GET(_req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const company = await requireCompany()
+  const auth = await requireMassDispatchAdmin()
+  if ('response' in auth && auth.response) return auth.response
+  const { company } = auth.access
   const id = Number.parseInt((await params).batchId, 10)
   if (!Number.isInteger(id)) return NextResponse.json({ error: 'Lote inválido' }, { status: 400 })
   const preview = await loadPreview(id, company.id)
@@ -160,7 +162,9 @@ export async function GET(_req: NextRequest, { params }: Params): Promise<NextRe
 }
 
 export async function POST(req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const company = await requireCompany()
+  const auth = await requireMassDispatchAdmin()
+  if ('response' in auth && auth.response) return auth.response
+  const { company } = auth.access
   const id = Number.parseInt((await params).batchId, 10)
   if (!Number.isInteger(id)) return NextResponse.json({ error: 'Lote inválido' }, { status: 400 })
   const body = await req.json().catch(() => ({}))

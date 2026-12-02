@@ -6,6 +6,20 @@ export type InboxClientErrorCode =
   | 'invalid-response'
   | 'request-failed'
 
+export type InboxCounts = {
+  all: number
+  whatsapp: number
+  instagram: number
+  email: number
+  mineracao: number
+  mineracaoEmail: number
+  mineracaoWhatsapp: number
+  mineracaoInstagram: number
+  anuncio: number
+  anuncioMetaAds: number
+  anuncioGoogleAds: number
+}
+
 export class InboxClientError extends Error {
   readonly code: InboxClientErrorCode
 
@@ -75,6 +89,41 @@ export async function readInboxResponse(response: Response): Promise<InboxPage> 
   }
 
   return data as InboxPage
+}
+
+const INBOX_COUNT_KEYS: Array<keyof InboxCounts> = [
+  'all', 'whatsapp', 'instagram', 'email', 'mineracao',
+  'mineracaoEmail', 'mineracaoWhatsapp', 'mineracaoInstagram',
+  'anuncio', 'anuncioMetaAds', 'anuncioGoogleAds',
+]
+
+export async function readInboxCountsResponse(response: Response): Promise<InboxCounts> {
+  if (response.status === 401) {
+    throw new InboxClientError(
+      'unauthorized',
+      'Sua sessão expirou ou não está autenticada. Entre novamente para carregar as contagens.',
+    )
+  }
+  if (!response.ok) {
+    throw new InboxClientError('request-failed', `O servidor não conseguiu carregar as contagens (HTTP ${response.status}).`)
+  }
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
+  if (!contentType.includes('application/json')) {
+    throw new InboxClientError('invalid-response', 'O servidor devolveu uma resposta inválida para as contagens.')
+  }
+  let data: unknown
+  try {
+    data = await response.json()
+  } catch {
+    throw new InboxClientError('invalid-response', 'O servidor devolveu um JSON inválido para as contagens.')
+  }
+  if (!data || typeof data !== 'object' || INBOX_COUNT_KEYS.some(key => {
+    const value = (data as Record<string, unknown>)[key]
+    return !Number.isSafeInteger(value) || (value as number) < 0
+  })) {
+    throw new InboxClientError('invalid-response', 'O servidor devolveu contagens incompletas.')
+  }
+  return data as InboxCounts
 }
 
 export function inboxClientErrorMessage(error: unknown): string {
