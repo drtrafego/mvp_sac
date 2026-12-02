@@ -173,6 +173,7 @@ export async function proxy(request: NextRequest) {
           displayName,
           isAdmin: true,
           companyId,
+          scope: 'platform',
         }, AGENT_SESSION_TTL_MS)
       } catch {
         return NextResponse.json({ error: 'Login de agente desativado.' }, { status: 503 })

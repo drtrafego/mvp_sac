@@ -61,11 +61,16 @@ export async function getCurrentUser() {
     if (agentSession) {
       const verified = await verifyAgentSessionCookie(agentSession)
       if (verified) {
+        // Sessões antigas não carregam scope. Só preservamos nelas o acesso
+        // global quando o e-mail assinado também é um administrador de
+        // plataforma conhecido; uma sessão de tenant nunca herda esse poder.
+        const isPlatformAgent = verified.scope === 'platform'
+          || (verified.scope === undefined && verified.isAdmin && checkIsAdmin(verified.primaryEmail))
         return {
           id: verified.id,
           primaryEmail: verified.primaryEmail,
           displayName: verified.displayName,
-          isAdmin: verified.isAdmin,
+          isAdmin: isPlatformAgent,
           primaryEmailVerified: true,
           companyId: verified.companyId,
         }
@@ -90,10 +95,6 @@ export async function getCurrentCompany() {
   if (!user) return null
 
   const agentCompanyId = explicitAgentCompanyId(user)
-  if (agentCompanyId !== null) {
-    const [company] = await db.select().from(companies).where(eq(companies.id, agentCompanyId)).limit(1)
-    return company ?? null
-  }
 
   const isAdmin = user.isAdmin || (user.primaryEmailVerified && checkIsAdmin(user.primaryEmail))
 
@@ -136,7 +137,22 @@ export async function getCurrentCompany() {
         if (memberCompany) return memberCompany
       }
     }
+
+    // Uma sessão global pode chegar sem tenant_viewing no primeiro
+    // carregamento. Preserve apenas o tenant inicial assinado; a seleção
+    // explícita acima continua tendo precedência.
+    if (agentCompanyId !== null) {
+      const [company] = await db.select().from(companies).where(eq(companies.id, agentCompanyId)).limit(1)
+      if (company) return company
+    }
     return null
+  }
+
+  // Sessão de agente vinculada a um tenant: o companyId assinado é o único
+  // contexto que ela pode usar. Ela não entra no ramo de seleção global.
+  if (agentCompanyId !== null) {
+    const [company] = await db.select().from(companies).where(eq(companies.id, agentCompanyId)).limit(1)
+    return company ?? null
   }
 
   const cookieStore = await cookies()
