@@ -130,23 +130,38 @@ export async function loadFollowupActivity(
     source: 'sac',
   }))
 
-  const localSent = await db
-    .select({
-      leadId: recoveryLeads.id,
-      name: recoveryLeads.name,
-      phone: recoveryLeads.phone,
-      at: followupSent.sentAt,
-      stepIndex: followupSent.stepIndex,
-    })
-    .from(followupSent)
-    .innerJoin(recoveryLeads, eq(followupSent.leadId, recoveryLeads.id))
-    .where(and(
-      eq(followupSent.companyId, companyId),
-      eq(followupSent.status, 'sent'),
-      gte(followupSent.sentAt, weekAgo),
-    ))
-    .orderBy(desc(followupSent.sentAt))
-    .limit(LIMIT)
+  // `followup_sent` is an optional local audit table. Some production
+  // databases predate this table; its absence must not hide the authoritative
+  // SAC/CRM, Hermes, or worker activity already read above.
+  let localSent: Array<{
+    leadId: number
+    name: string | null
+    phone: string | null
+    at: Date | string | null
+    stepIndex: number | null
+  }> = []
+  try {
+    localSent = await db
+      .select({
+        leadId: recoveryLeads.id,
+        name: recoveryLeads.name,
+        phone: recoveryLeads.phone,
+        at: followupSent.sentAt,
+        stepIndex: followupSent.stepIndex,
+      })
+      .from(followupSent)
+      .innerJoin(recoveryLeads, eq(followupSent.leadId, recoveryLeads.id))
+      .where(and(
+        eq(followupSent.companyId, companyId),
+        eq(followupSent.status, 'sent'),
+        gte(followupSent.sentAt, weekAgo),
+      ))
+      .orderBy(desc(followupSent.sentAt))
+      .limit(LIMIT)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    console.error('[Followup activity] local sent history unavailable:', message.slice(0, 240))
+  }
 
   for (const r of localSent) {
     enviados.push({
