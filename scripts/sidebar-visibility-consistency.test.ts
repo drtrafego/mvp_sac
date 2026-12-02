@@ -141,7 +141,7 @@ test('configuração visual explícita torna os canais descobríveis sem criar c
   )
 
   assert.deepEqual(visibility, {
-    apiOficial: true,
+    apiOficial: false,
     hotmart: true,
     kiwify: true,
     greenn: true,

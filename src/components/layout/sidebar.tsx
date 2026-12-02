@@ -86,7 +86,10 @@ export function resolveSidebarVisibility(
   }
 
   return {
-    apiOficial: showWhenConfigured(activeConnections?.whatsappOfficial === true, sidebarConfig?.showApiOficial, DEFAULT_MENU_VISIBILITY.apiOficial),
+    // API Oficial is opt-in in Configurações. An omitted legacy key renders as
+    // an unchecked toggle, so an active credential must not make this group
+    // visible by default (including for the global admin session).
+    apiOficial: activeConnections?.whatsappOfficial === true && sidebarConfig?.showApiOficial === true,
     hotmart: showWhenConfigured(activeConnections?.hotmart === true, sidebarConfig?.showHotmart, DEFAULT_MENU_VISIBILITY.hotmart),
     kiwify: showWhenConfigured(activeConnections?.kiwify === true, sidebarConfig?.showKiwify, DEFAULT_MENU_VISIBILITY.kiwify),
     greenn: showWhenConfigured(activeConnections?.greenn === true, sidebarConfig?.showGreenn, DEFAULT_MENU_VISIBILITY.greenn),
