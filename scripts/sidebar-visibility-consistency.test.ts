@@ -92,12 +92,12 @@ test('desktop e menu móvel recebem a mesma configuração de sidebar', async ()
   assert.match(layout, /<MobileTabBar activeConnections=\{activeConnections\} sidebarConfig=\{sidebarConfig\} \/>/)
 })
 
-test('Instagram só aparece com conexão operacional e a configuração apenas oculta', () => {
+test('configuração explícita controla a visibilidade do menu sem alterar a capacidade operacional', () => {
   const withoutConnection = resolveSidebarVisibility(
     { instagram: false },
     { showInstagram: true },
   )
-  assert.equal(withoutConnection.instagram, false)
+  assert.equal(withoutConnection.instagram, true)
 
   const visible = resolveSidebarVisibility(
     { instagram: true },
@@ -112,7 +112,7 @@ test('Instagram só aparece com conexão operacional e a configuração apenas o
   assert.equal(hidden.instagram, false)
 })
 
-test('configuração visual não cria canais nem reativa Mensagens sem capacidade real', () => {
+test('configuração visual explícita torna os canais descobríveis sem criar capacidade real', () => {
   const visibility = resolveSidebarVisibility(
     {
       whatsappOfficial: false,
@@ -141,14 +141,14 @@ test('configuração visual não cria canais nem reativa Mensagens sem capacidad
   )
 
   assert.deepEqual(visibility, {
-    apiOficial: false,
-    hotmart: false,
-    kiwify: false,
-    greenn: false,
-    zouti: false,
-    instagram: false,
-    email: false,
-    mineracao: false,
+    apiOficial: true,
+    hotmart: true,
+    kiwify: true,
+    greenn: true,
+    zouti: true,
+    instagram: true,
+    email: true,
+    mineracao: true,
   })
 })
 
@@ -289,11 +289,32 @@ test('principal renderizado mantém ordem, capacidades e filtros de empresa', ()
   const noConnection = hrefs(draw({ sidebarConfig: { showApiOficial: true } }))
   assert.ok(!noConnection.includes('/disparo-em-massa'))
   assert.ok(!noConnection.includes('/comentarios-instagram'))
+
+  const noOperationalConnections = hrefs(draw({
+    activeConnections: {
+      whatsappOfficial: false,
+      instagram: false,
+      email: false,
+      mineracao: false,
+      instagramCommentAutomation: false,
+    },
+    sidebarConfig: {
+      showApiOficial: true,
+      showInstagram: true,
+      showEmail: true,
+      showMineracao: true,
+    },
+  }))
+  assert.ok(!noOperationalConnections.includes('/disparo-em-massa'))
+  assert.ok(!noOperationalConnections.includes('/instagram'))
+  assert.ok(!noOperationalConnections.includes('/inbox?channel=mineracao'))
+  assert.ok(!noOperationalConnections.includes('/inbox?channel=email'))
+  assert.ok(noOperationalConnections.includes('/carrinho?platform=hotmart'))
   reset()
   assert.ok(!hrefs(draw({ activeConnections: { instagram: true, instagramCommentAutomation: false } })).includes('/comentarios-instagram'))
 })
 
-test('cada plataforma só renderiza suas seis entradas com integração ativa e configuração permitida', () => {
+test('cada plataforma segue o toggle visual, inclusive quando a chave legada está ausente', () => {
   const cases = [
     ['hotmart', 'showHotmart'], ['kiwify', 'showKiwify'],
     ['greenn', 'showGreenn'], ['zouti', 'showZouti'],
@@ -304,8 +325,17 @@ test('cada plataforma só renderiza suas seis entradas com integração ativa e 
         for (const configured of [undefined, false, true]) {
           reset()
           const activeConnections: ActiveConnections = { [platform]: connected }
-          const sidebarConfig: SidebarMenuConfig = { [key]: configured }
-          const visible = connected === true && configured !== false
+          const sidebarConfig: SidebarMenuConfig = {
+            showHotmart: false,
+            showKiwify: false,
+            showGreenn: false,
+            showZouti: false,
+            [key]: configured,
+          }
+          // A tela de Configurações renderiza undefined como marcado para as
+          // plataformas. A sidebar precisa usar o mesmo contrato; a conexão
+          // continua sendo um gate operacional separado.
+          const visible = configured !== false
           assert.equal(resolveSidebarVisibility(activeConnections, sidebarConfig)[platform], visible)
           const links = hrefs(draw({ isAdmin, activeConnections, sidebarConfig }))
           assert.equal(links.filter(href => href.endsWith(`=${platform}`)).length, visible ? 6 : 0)
@@ -316,6 +346,23 @@ test('cada plataforma só renderiza suas seis entradas com integração ativa e 
       }
     }
   }
+})
+
+test('configuração esparsa reproduz o perfil marcado sem esconder grupos da lateral', () => {
+  const visibility = resolveSidebarVisibility(
+    { hotmart: false, kiwify: false, greenn: false, zouti: false, instagram: false, mineracao: false },
+    { showWebhooksLog: true },
+  )
+  assert.deepEqual(visibility, {
+    apiOficial: false,
+    hotmart: true,
+    kiwify: true,
+    greenn: true,
+    zouti: true,
+    instagram: true,
+    email: false,
+    mineracao: true,
+  })
 })
 
 test('preferência antiga de Ajustes não expande Mais; navegar para recurso auxiliar abre Mais', () => {

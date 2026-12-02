@@ -28,7 +28,13 @@ import {
 import { matchesInboxSourceFilter } from '@/lib/inbox-source-filter'
 import { isInstagramDelivery } from '@/lib/lead-delivery-channel'
 import type { ConversationSummary, InboxPage } from '@/lib/inbox-conversations'
-import { inboxClientErrorMessage, mergeInboxPage, readInboxResponse } from '@/lib/inbox-client'
+import {
+  inboxClientErrorMessage,
+  mergeInboxPage,
+  readInboxCountsResponse,
+  readInboxResponse,
+  type InboxCounts,
+} from '@/lib/inbox-client'
 import type { ActiveConnections } from '@/components/layout/sidebar'
 export type { ConversationSummary } from '@/lib/inbox-conversations'
 
@@ -309,61 +315,39 @@ export function ConversationList({
     }
   }, [fetchPage])
 
-  // Contagem por aba: vem de /api/inbox/counts (COUNT real no banco, empresa
-  // inteira). O cálculo local abaixo é só o palpite inicial antes do fetch
-  // responder (evita "0" piscando na primeira renderização); depois disso
-  // quem manda é sempre a resposta do endpoint, nunca o array já cortado em
-  // 200 e filtrado por canal, que mostraria só o total daquele canal e
-  // zeraria os outros.
-  const [counts, setCounts] = useState(() => {
-    const initialCounts = {
-      all: initial.length,
-      whatsapp: 0,
-      instagram: 0,
-      email: 0,
-      mineracao: 0,
-      mineracaoEmail: 0,
-      mineracaoWhatsapp: 0,
-      mineracaoInstagram: 0,
-      anuncio: 0,
-      anuncioMetaAds: 0,
-      anuncioGoogleAds: 0,
-    }
-    initial.forEach(c => {
-      const { isInstagram, isEmail, isMineracao, isAnuncio, isWhatsapp } = classifyChannel(c)
-      if (isInstagram) initialCounts.instagram++
-      else if (isEmail) initialCounts.email++
-      else if (isMineracao) {
-        initialCounts.mineracao++
-        const sub = classifyMineracaoSubchannel(c)
-        if (sub === 'email') initialCounts.mineracaoEmail++
-        else if (sub === 'instagram') initialCounts.mineracaoInstagram++
-        else initialCounts.mineracaoWhatsapp++
-      } else if (isAnuncio) {
-        initialCounts.anuncio++
-        const sub = classifyAnuncioSubcategory(c)
-        if (sub === 'google_ads') initialCounts.anuncioGoogleAds++
-        else initialCounts.anuncioMetaAds++
-      } else if (isWhatsapp) initialCounts.whatsapp++
-    })
-    return initialCounts
-  })
+  // A contagem é uma consulta auxiliar de toda a empresa, não uma projeção da
+  // página (que é limitada a 75). Até ela responder, ou quando falhar, o
+  // badge fica neutro (—); nunca mostramos um palpite parcial como se fosse o
+  // total real e nunca deixamos a lista depender desta requisição.
+  const [counts, setCounts] = useState<InboxCounts | null>(null)
+  const countsAbort = useRef<AbortController | null>(null)
+  const countsRequest = useRef(0)
+  const countsContext = useRef(sourceFilter)
 
   const fetchCounts = useCallback(async () => {
+    if (countsContext.current !== sourceFilter) {
+      countsContext.current = sourceFilter
+      setCounts(null)
+    }
+    const requestId = ++countsRequest.current
+    countsAbort.current?.abort()
+    const controller = new AbortController()
+    countsAbort.current = controller
+    const timeout = setTimeout(() => controller.abort(), 8_000)
     try {
       const qs = sourceFilter ? `?source=${encodeURIComponent(sourceFilter)}` : ''
-      const res = await fetch(`/api/inbox/counts${qs}`, { cache: 'no-store' })
-      if (res.ok) {
-        const data = await res.json()
-        setCounts(data)
-      }
+      const res = await fetch(`/api/inbox/counts${qs}`, { cache: 'no-store', signal: controller.signal })
+      const data = await readInboxCountsResponse(res)
+      if (requestId === countsRequest.current) setCounts(data)
     } catch {
-      // mantém a última contagem conhecida (calculada localmente na primeira carga)
+      if (requestId === countsRequest.current) setCounts(null)
+    } finally {
+      clearTimeout(timeout)
     }
   }, [sourceFilter])
 
   useEffect(() => {
-    fetchCounts() // eslint-disable-line react-hooks/set-state-in-effect -- fetch assíncrono, setState só corre depois do await, não durante o corpo do effect
+    fetchCounts() // eslint-disable-line react-hooks/set-state-in-effect -- the response arrives asynchronously; the callback also owns timeout/abort cleanup
     let timer: NodeJS.Timeout | null = null
 
     const startPolling = () => {
@@ -387,11 +371,14 @@ export function ConversationList({
     }
     return () => {
       if (timer) clearInterval(timer)
+      countsAbort.current?.abort()
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibility)
       }
     }
   }, [fetchCounts])
+
+  const count = (key: keyof InboxCounts) => counts?.[key] ?? '—'
 
   // Troca de aba principal: sair de "Mineração" limpa o sub-filtro de canal
   // real (senão o usuário voltaria pra "WhatsApp", por exemplo, com um
@@ -514,12 +501,12 @@ export function ConversationList({
             {!fixedChannel && (
               <label>Canal da conversa
                 <select aria-label="Canal da conversa" value={channelFilter} onChange={e => selectChannelFilter(e.target.value as ChannelFilter)}>
-                  <option value="all">Todos ({counts.all})</option>
-                  {isInboxChannelAvailable('whatsapp', activeConnections) && <option value="whatsapp">WhatsApp ({counts.whatsapp})</option>}
-                  {isInboxChannelAvailable('email', activeConnections) && <option value="email">E-mail ({counts.email})</option>}
-                  {isInboxChannelAvailable('instagram', activeConnections) && <option value="instagram">Instagram ({counts.instagram})</option>}
-                  {isInboxChannelAvailable('mineracao', activeConnections) && <option value="mineracao">Mineração ({counts.mineracao})</option>}
-                  <option value="anuncio">Anúncio ({counts.anuncio})</option>
+                  <option value="all">Todos ({count('all')})</option>
+                  {isInboxChannelAvailable('whatsapp', activeConnections) && <option value="whatsapp">WhatsApp ({count('whatsapp')})</option>}
+                  {isInboxChannelAvailable('email', activeConnections) && <option value="email">E-mail ({count('email')})</option>}
+                  {isInboxChannelAvailable('instagram', activeConnections) && <option value="instagram">Instagram ({count('instagram')})</option>}
+                  {isInboxChannelAvailable('mineracao', activeConnections) && <option value="mineracao">Mineração ({count('mineracao')})</option>}
+                  <option value="anuncio">Anúncio ({count('anuncio')})</option>
                 </select>
               </label>
             )}
@@ -535,9 +522,9 @@ export function ConversationList({
               <label>Contato minerado
                 <select aria-label="Contato minerado" value={mineracaoSubFilter} onChange={e => setMineracaoSubFilter(e.target.value as MineracaoSubFilter)}>
                   <option value="all">Todos</option>
-                  <option value="whatsapp">WhatsApp ({counts.mineracaoWhatsapp})</option>
-                  <option value="email">E-mail ({counts.mineracaoEmail})</option>
-                  {(mineracaoSubFilter === 'instagram' || counts.mineracaoInstagram > 0) && <option value="instagram">Instagram ({counts.mineracaoInstagram})</option>}
+                  <option value="whatsapp">WhatsApp ({count('mineracaoWhatsapp')})</option>
+                  <option value="email">E-mail ({count('mineracaoEmail')})</option>
+                  {(mineracaoSubFilter === 'instagram' || (counts?.mineracaoInstagram ?? 0) > 0) && <option value="instagram">Instagram ({count('mineracaoInstagram')})</option>}
                 </select>
               </label>
             )}
@@ -545,8 +532,8 @@ export function ConversationList({
               <label>Origem paga
                 <select aria-label="Origem paga" value={anuncioSubFilter} onChange={e => setAnuncioSubFilter(e.target.value as AnuncioSubFilter)}>
                   <option value="all">Todos</option>
-                  <option value="meta_ads">Meta Ads ({counts.anuncioMetaAds})</option>
-                  <option value="google_ads">Google Ads ({counts.anuncioGoogleAds})</option>
+                  <option value="meta_ads">Meta Ads ({count('anuncioMetaAds')})</option>
+                  <option value="google_ads">Google Ads ({count('anuncioGoogleAds')})</option>
                 </select>
               </label>
             )}

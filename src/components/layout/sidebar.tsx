@@ -41,32 +41,59 @@ export interface ActiveConnections {
   mineracao?: boolean
 }
 
+// These defaults match the controls shown in Configurações. They control
+// discoverability only; activeConnections remains the operational capability
+// gate used by Inbox filters and by the routes themselves.
+const DEFAULT_MENU_VISIBILITY = {
+  apiOficial: false,
+  hotmart: true,
+  kiwify: true,
+  greenn: true,
+  zouti: true,
+  instagram: true,
+  email: false,
+  mineracao: true,
+} as const
+
 type NavigationRequirement = 'instagramCommentAutomation' | 'whatsappOfficial'
 
 interface ConditionalNavigationItem {
   requires?: NavigationRequirement
+  configKey?: keyof SidebarMenuConfig
 }
 
 export function filterAvailableNavItems<T extends ConditionalNavigationItem>(
   items: readonly T[],
   activeConnections?: ActiveConnections,
 ): T[] {
-  return items.filter(item => !item.requires || activeConnections?.[item.requires] === true)
+  return items.filter(item => {
+    if (!item.requires) return true
+    // A visual preference cannot release an operational route or a route that
+    // redirects when its credential/capability is absent. Safe checkout setup
+    // uses resolveSidebarVisibility separately.
+    return activeConnections?.[item.requires] === true
+  })
 }
 
 export function resolveSidebarVisibility(
   activeConnections: ActiveConnections | undefined,
   sidebarConfig: SidebarMenuConfig | null | undefined,
 ) {
+  const showWhenConfigured = (connected: boolean, configured: boolean | undefined, defaultVisible: boolean) => {
+    if (configured === false) return false
+    if (configured === true) return true
+    return defaultVisible || connected
+  }
+
   return {
-    apiOficial: activeConnections?.whatsappOfficial === true && sidebarConfig?.showApiOficial !== false,
-    hotmart: activeConnections?.hotmart === true && sidebarConfig?.showHotmart !== false,
-    kiwify: activeConnections?.kiwify === true && sidebarConfig?.showKiwify !== false,
-    greenn: activeConnections?.greenn === true && sidebarConfig?.showGreenn !== false,
-    zouti: activeConnections?.zouti === true && sidebarConfig?.showZouti !== false,
-    instagram: !!activeConnections?.instagram && sidebarConfig?.showInstagram !== false,
-    email: !!activeConnections?.email && sidebarConfig?.showEmail !== false,
-    mineracao: activeConnections?.mineracao === true && sidebarConfig?.showMineracao !== false,
+    apiOficial: showWhenConfigured(activeConnections?.whatsappOfficial === true, sidebarConfig?.showApiOficial, DEFAULT_MENU_VISIBILITY.apiOficial),
+    hotmart: showWhenConfigured(activeConnections?.hotmart === true, sidebarConfig?.showHotmart, DEFAULT_MENU_VISIBILITY.hotmart),
+    kiwify: showWhenConfigured(activeConnections?.kiwify === true, sidebarConfig?.showKiwify, DEFAULT_MENU_VISIBILITY.kiwify),
+    greenn: showWhenConfigured(activeConnections?.greenn === true, sidebarConfig?.showGreenn, DEFAULT_MENU_VISIBILITY.greenn),
+    zouti: showWhenConfigured(activeConnections?.zouti === true, sidebarConfig?.showZouti, DEFAULT_MENU_VISIBILITY.zouti),
+    instagram: showWhenConfigured(!!activeConnections?.instagram, sidebarConfig?.showInstagram, DEFAULT_MENU_VISIBILITY.instagram),
+    email: showWhenConfigured(!!activeConnections?.email, sidebarConfig?.showEmail, DEFAULT_MENU_VISIBILITY.email),
+    mineracao: showWhenConfigured(activeConnections?.mineracao === true, sidebarConfig?.showMineracao, DEFAULT_MENU_VISIBILITY.mineracao),
   }
 }
 
@@ -428,14 +455,17 @@ export function SidebarNavContent({
 
   // Filtragem de seções baseada em sidebarConfig ou conexões ativas
   const visibility = resolveSidebarVisibility(activeConnections, sidebarConfig)
-  const showApiOficial = visibility.apiOficial
+  // Checkout pages are safe setup surfaces and may be discovered by the
+  // visual toggle. Operational/credential-gated sections must still require
+  // the live capability, even when their toggle is marked.
+  const showApiOficial = visibility.apiOficial && activeConnections?.whatsappOfficial === true
   const showHotmart = visibility.hotmart
   const showKiwify = visibility.kiwify
   const showGreenn = visibility.greenn
   const showZouti = visibility.zouti
-  const showInstagram = visibility.instagram
-  const showEmail = visibility.email
-  const showMineracao = visibility.mineracao
+  const showInstagram = visibility.instagram && activeConnections?.instagram === true
+  const showEmail = visibility.email && activeConnections?.email === true
+  const showMineracao = visibility.mineracao && activeConnections?.mineracao === true
   const visibleHotmartNav = getVisibleChannelNavItems(hotmartNav, showHotmart)
   const visibleGreennNav = getVisibleChannelNavItems(greennNav, showGreenn)
   const visibleZoutiNav = getVisibleChannelNavItems(zoutiNav, showZouti)

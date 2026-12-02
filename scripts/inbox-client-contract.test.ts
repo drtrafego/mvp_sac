@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { InboxClientError, readInboxResponse } from '../src/lib/inbox-client'
+import { InboxClientError, readInboxCountsResponse, readInboxResponse } from '../src/lib/inbox-client'
 
 const page = { conversations: [], nextCursor: null, hasMore: false }
+const counts = {
+  all: 75, whatsapp: 60, instagram: 5, email: 2, mineracao: 3,
+  mineracaoEmail: 1, mineracaoWhatsapp: 2, mineracaoInstagram: 0,
+  anuncio: 5, anuncioMetaAds: 4, anuncioGoogleAds: 1,
+}
 
 test('Inbox aceita somente a resposta JSON paginada esperada', async () => {
   const response = new Response(JSON.stringify(page), {
@@ -43,6 +48,25 @@ test('Inbox rejeita payload de API incompleto', async () => {
   })
   await assert.rejects(
     () => readInboxResponse(response),
+    (error: unknown) => error instanceof InboxClientError && error.code === 'invalid-response',
+  )
+})
+
+test('contagens aceitam somente números inteiros não negativos completos', async () => {
+  const response = new Response(JSON.stringify(counts), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+  assert.deepEqual(await readInboxCountsResponse(response), counts)
+})
+
+test('contagens inválidas falham sem permitir que a UI trate erro como zero', async () => {
+  const response = new Response(JSON.stringify({ ...counts, all: -1 }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+  await assert.rejects(
+    () => readInboxCountsResponse(response),
     (error: unknown) => error instanceof InboxClientError && error.code === 'invalid-response',
   )
 })

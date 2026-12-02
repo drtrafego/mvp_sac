@@ -65,6 +65,7 @@ export default function DisparoEmMassaPage() {
   const [dispatchConfirmed, setDispatchConfirmed] = useState(false)
   const [startingDispatch, setStartingDispatch] = useState(false)
   const [dispatchResult, setDispatchResult] = useState<string | null>(null)
+  const [canUseMassDispatch, setCanUseMassDispatch] = useState<boolean | null>(null)
 
   const selectedBatchId = Number.parseInt(searchParams.get('batchId') ?? '', 10)
   const hasSelectedBatch = Number.isInteger(selectedBatchId) && selectedBatchId > 0
@@ -77,6 +78,7 @@ export default function DisparoEmMassaPage() {
       const payload = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(payload.error || 'Não foi possível carregar o histórico.')
       setBatches(payload.batches ?? [])
+      setCanUseMassDispatch(payload.canUseMassDispatch === true)
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : 'Não foi possível carregar o histórico.')
     } finally {
@@ -159,10 +161,20 @@ export default function DisparoEmMassaPage() {
             <p className="mt-1 max-w-2xl text-micro text-fg-muted">Selecione o arquivo, confira telefone e demais colunas, escolha a sequência e revise o preview antes de enfileirar.</p>
           </div>
         </div>
-        <button onClick={() => setImportOpen(true)} className="btn btn-primary shrink-0 px-5 py-2.5 font-bold">
-          Importar CSV
+        <button
+          onClick={() => setImportOpen(true)}
+          disabled={canUseMassDispatch !== true}
+          className="btn btn-primary shrink-0 px-5 py-2.5 font-bold disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {canUseMassDispatch === false ? 'Configure a Meta para importar' : 'Importar CSV'}
         </button>
       </section>
+
+      {canUseMassDispatch === false && (
+        <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-micro text-amber-200">
+          A preparação de um lote exige a conexão oficial da Meta nesta empresa. O botão permanece desabilitado até que ela esteja configurada.
+        </p>
+      )}
 
       <section className="card rounded-2xl border border-line-subtle bg-surface-raised p-6">
         <div className="mb-4 flex items-center justify-between gap-3">
