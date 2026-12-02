@@ -85,7 +85,7 @@ export default async function ApiModelosPage() {
 
             {/* Prévia do Balão WhatsApp */}
             <div className="bg-[#0b141a] border border-[#1f2c34] p-3.5 rounded-xl text-body text-[#e9edef] space-y-2">
-              <p className="text-micro leading-relaxed">{m.corpo || 'Template aprovado sem prévia de corpo retornada pela Meta.'}</p>
+              <p className="text-micro leading-relaxed whitespace-pre-line">{m.corpo || 'Template aprovado sem prévia de corpo retornada pela Meta.'}</p>
               <div className="flex items-center justify-end text-[10px] text-[#8696a0] gap-1">
                 <span>12:00</span>
                 <span className="text-brand-ink">✓✓</span>
