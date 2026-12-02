@@ -60,6 +60,7 @@ async function loginWithToken(request: NextRequest, token: string | null, redire
         displayName,
         isAdmin: true,
         companyId,
+        scope: 'platform',
       },
       AGENT_SESSION_TTL_MS
     )

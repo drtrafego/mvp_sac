@@ -10,6 +10,9 @@ export interface AgentSessionPayload {
   displayName: string
   companyId?: number
   isAdmin: boolean
+  // A sessão global da plataforma pode alternar tenants; uma sessão
+  // vinculada a uma empresa nunca deve ganhar esse poder via tenant_viewing.
+  scope?: 'platform' | 'tenant'
   exp: number // epoch ms
 }
 

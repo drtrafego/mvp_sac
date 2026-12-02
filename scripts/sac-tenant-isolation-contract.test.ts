@@ -35,3 +35,25 @@ test('contexto de navegador falha fechado e respostas de inbox não podem ser ca
   assert.match(inbox, /Cache-Control.*no-store/)
   assert.match(counts, /Cache-Control.*no-store/)
 })
+
+test('sessão global consulta a seleção antes do tenant inicial', () => {
+  const auth = fs.readFileSync(new URL('../src/lib/auth.ts', import.meta.url), 'utf8')
+  const adminBranch = auth.indexOf('const isAdmin = user.isAdmin')
+  const explicitAgentCompany = auth.indexOf('if (agentCompanyId !== null)')
+
+  assert.ok(adminBranch >= 0)
+  assert.ok(explicitAgentCompany > adminBranch)
+  assert.match(auth, /verifyTenantSelectionCookie\(cookieStore\.get\('tenant_viewing'\)/)
+})
+
+test('sessão vinculada a tenant não herda poder global', () => {
+  const auth = fs.readFileSync(new URL('../src/lib/auth.ts', import.meta.url), 'utf8')
+  const selectedTenant = auth.indexOf("verifyTenantSelectionCookie(cookieStore.get('tenant_viewing')")
+  const tenantFallback = auth.indexOf('// Sessão de agente vinculada a um tenant')
+  const session = fs.readFileSync(new URL('../src/lib/agent-session.ts', import.meta.url), 'utf8')
+
+  assert.ok(selectedTenant >= 0)
+  assert.ok(tenantFallback > selectedTenant)
+  assert.match(auth, /verified\.scope === undefined && verified\.isAdmin && checkIsAdmin\(verified\.primaryEmail\)/)
+  assert.match(session, /scope\?: 'platform' \| 'tenant'/)
+})

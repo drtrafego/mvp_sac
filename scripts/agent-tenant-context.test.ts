@@ -21,9 +21,9 @@ mockModule('next/headers', {
 mockModule('@/lib/agent-session', {
   verifyAgentSessionCookie: async () => ({
     id: 'agent',
-    primaryEmail: 'agent@example.test',
+    primaryEmail: null,
     displayName: 'Agente',
-    isAdmin: true,
+    isAdmin: false,
     companyId: 42,
     exp: Date.now() + 60_000,
   }),
