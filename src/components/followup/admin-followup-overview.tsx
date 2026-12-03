@@ -109,6 +109,9 @@ export function AdminFollowupOverview() {
           const active = [...row.activity.fila, ...row.activity.retornos]
           const history = row.activity.enviados
           const legacyHistory = row.activity.historico
+          const legacySummary = row.agentSlug && row.activity.legacyOk === false
+            ? 'legado indisponível'
+            : `legado ${row.activity.totals.historico}`
           return (
             <details key={row.company.id} className="rounded-xl border border-line-subtle bg-surface-inset px-3 open:bg-surface-panel">
               <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 py-3 text-body">
@@ -116,7 +119,7 @@ export function AdminFollowupOverview() {
                 <span className="font-mono text-micro text-fg-subtle">/{row.company.slug}</span>
                 <span className="text-micro text-fg-muted">bot: {row.agentSlug || 'sem motor mapeado'}</span>
                 <span className={row.enabled ? 'text-micro text-emerald-300' : 'text-micro text-amber-200'}>{row.enabled ? 'ativo' : 'pausado/inativo'}</span>
-                <span className="ml-auto text-micro text-fg-muted">SAC/CRM ativos {active.length} · enviados 7d {row.activity.totals.enviados7d} · legado {row.activity.totals.historico}</span>
+                <span className="ml-auto text-micro text-fg-muted">SAC/CRM ativos {active.length} · enviados 7d {row.activity.totals.enviados7d} · {legacySummary}</span>
               </summary>
               <div className="pb-3">
                 {!row.isSharedDbConnected && row.agentSlug && <p className="mb-2 text-micro text-amber-200">Banco central indisponível nesta leitura; não converter isso em zero.</p>}
