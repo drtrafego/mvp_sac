@@ -3,6 +3,7 @@ import { and, desc, eq, sql } from 'drizzle-orm'
 import { Activity, AudioLines, CheckCircle2, ChevronRight, CircleAlert, Eye, LockKeyhole, ShieldCheck, Sparkles } from 'lucide-react'
 import { db } from '@/lib/db'
 import { sacAuditEvents } from '@/lib/db/schema'
+import { isHermesTranscriberConfigured } from '@/lib/hermes-transcriber'
 
 export async function AiOperationsPanel({ companyId }: { companyId: number }) {
   const [recentEvents, [interpreted], [blocked], [audio]] = await Promise.all([
@@ -16,7 +17,7 @@ export async function AiOperationsPanel({ companyId }: { companyId: number }) {
     db.select({ total: sql<number>`cast(count(*) as int)` }).from(sacAuditEvents).where(and(eq(sacAuditEvents.companyId, companyId), eq(sacAuditEvents.type, 'ai_audio_transcription_blocked'))),
   ])
   const bridgeConfigured = Boolean(process.env.AI_BRIDGE_URL?.trim() && process.env.AI_BRIDGE_TOKEN?.trim())
-  const transcriberConfigured = Boolean(process.env.HERMES_TRANSCRIBE_URL?.trim() && process.env.HERMES_TRANSCRIBE_SHARED_DIR?.trim())
+  const transcriberConfigured = isHermesTranscriberConfigured()
   const eventLabel = (type: string) => type === 'ai_conversation_interpreted' ? 'interpretação registrada' : type === 'ai_audio_transcription_blocked' ? 'transcrição bloqueada' : 'ação/IA bloqueada'
   const eventIntent = (payload: unknown) => {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return 'estado registrado'
