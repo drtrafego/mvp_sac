@@ -1199,6 +1199,14 @@ export function ensureSchema(client: any): Promise<void> {
             ON sac_approved_replies (company_id, shortcut)
             WHERE shortcut IS NOT NULL
           `
+          // drizzle/0035: chave de idempotência por tenant. O schema.ts já a seleciona;
+          // sem a coluna, GET/POST /api/approved-replies devolvem 500.
+          await client`ALTER TABLE sac_approved_replies ADD COLUMN IF NOT EXISTS idempotency_key TEXT`
+          await client`
+            CREATE UNIQUE INDEX IF NOT EXISTS sac_approved_replies_company_idempotency_unique
+            ON sac_approved_replies (company_id, idempotency_key)
+            WHERE idempotency_key IS NOT NULL
+          `
 
           await client`
             CREATE TABLE IF NOT EXISTS sac_pending_items (
