@@ -20,7 +20,52 @@ export type FollowupActivityRow = {
   /** Quando vai sair (fila/retorno) ou quando saiu (enviado). */
   at: string | null
   label: string
-  source: 'sac' | 'central'
+  source: 'sac' | 'central' | 'legacy'
+  /** ID estável da fonte histórica, quando o registro vem do Hermes legado. */
+  eventId?: string
+}
+
+export type FollowupHistoryCursor = {
+  eventAt: string
+  eventId: string
+}
+
+export function encodeFollowupHistoryCursor(cursor: FollowupHistoryCursor): string {
+  return encodeURIComponent(JSON.stringify(cursor))
+}
+
+export function decodeFollowupHistoryCursor(value: string | null | undefined): FollowupHistoryCursor | null {
+  if (!value) return null
+  try {
+    const parsed = JSON.parse(decodeURIComponent(value)) as Partial<FollowupHistoryCursor>
+    if (typeof parsed.eventAt !== 'string' || typeof parsed.eventId !== 'string' || !parsed.eventId) return null
+    if (Number.isNaN(new Date(parsed.eventAt).getTime())) return null
+    return { eventAt: parsed.eventAt, eventId: parsed.eventId }
+  } catch {
+    return null
+  }
+}
+
+/** Paginação determinística para QA local e para mesclar páginas sem duplicatas. */
+export function paginateFollowupHistory<T extends { at: string | null; eventId?: string }>(
+  rows: T[],
+  cursor: FollowupHistoryCursor | null,
+  limit = 200,
+): { rows: T[]; nextCursor: string | null } {
+  const ordered = [...rows].sort((a, b) => {
+    const dateOrder = (b.at ?? '').localeCompare(a.at ?? '')
+    return dateOrder || (b.eventId ?? '').localeCompare(a.eventId ?? '')
+  })
+  const start = cursor
+    ? ordered.findIndex((row) => row.at === cursor.eventAt && row.eventId === cursor.eventId) + 1
+    : 0
+  const safeStart = start < 0 ? 0 : start
+  const page = ordered.slice(safeStart, safeStart + limit)
+  const last = page[page.length - 1]
+  const nextCursor = last && safeStart + page.length < ordered.length && last.eventId
+    ? encodeFollowupHistoryCursor({ eventAt: last.at || '', eventId: last.eventId })
+    : null
+  return { rows: page, nextCursor }
 }
 
 const BOT_TOUCH_NOTE = /^follow-?up\b[^\n]*\benviado\s*$/i

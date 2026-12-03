@@ -1,3 +1,6 @@
+'use client'
+
+import { useState } from 'react'
 import type { FollowupActivity } from '@/lib/followup-activity-server'
 import type { FollowupActivityRow } from '@/lib/followup-activity'
 import { followupStateLabel } from '@/lib/followup-activity'
@@ -44,7 +47,44 @@ function Block({ title, hint, total, rows, empty }: {
   )
 }
 
-export function FollowupActivityList({ activity, agentSlug }: { activity: FollowupActivity; agentSlug: string | null }) {
+function rowKey(row: FollowupActivityRow): string {
+  return row.eventId || `${row.kind}-${row.phone || ''}-${row.at || ''}-${row.label}`
+}
+
+function mergeHistory(previous: FollowupActivityRow[], next: FollowupActivityRow[]): FollowupActivityRow[] {
+  const byKey = new Map(previous.map((row) => [rowKey(row), row]))
+  for (const row of next) byKey.set(rowKey(row), row)
+  return [...byKey.values()]
+}
+
+export function FollowupActivityList({ activity: initialActivity, agentSlug }: {
+  activity: FollowupActivity
+  agentSlug: string | null
+}) {
+  const [activity, setActivity] = useState(initialActivity)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+
+  async function loadMoreHistory() {
+    if (!activity.historicoNextCursor || loadingMore) return
+    setLoadingMore(true)
+    setLoadError(null)
+    try {
+      const query = new URLSearchParams({ legacyCursor: activity.historicoNextCursor })
+      const response = await fetch(`/api/followup-activity?${query.toString()}`, { cache: 'no-store' })
+      const data = await response.json()
+      if (!response.ok || !data.activity) throw new Error(data.error || 'Não foi possível carregar o histórico.')
+      setActivity((current) => ({
+        ...data.activity,
+        historico: mergeHistory(current.historico, data.activity.historico),
+      }))
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : 'Não foi possível carregar o histórico.')
+    } finally {
+      setLoadingMore(false)
+    }
+  }
+
   return (
     <div className="space-y-3">
       <div className="grid gap-3 lg:grid-cols-3">
@@ -70,6 +110,34 @@ export function FollowupActivityList({ activity, agentSlug }: { activity: Follow
           empty="Nenhum toque enviado nos últimos 7 dias."
         />
       </div>
+      {agentSlug && activity.legacyOk === false && (
+        <p className="rounded-[var(--r-md)] border border-amber-500/30 bg-amber-500/10 p-3 text-body text-fg-muted">
+          O histórico legado tipado da Nina ainda não está disponível nesta fonte. O painel não converte essa
+          ausência em zero; os envios recentes acima continuam separados.
+        </p>
+      )}
+      {agentSlug && activity.legacyOk === true && (
+        <div className="space-y-2">
+          <Block
+            title="Histórico legado"
+            hint="Follow-ups antigos registrados pelo motor legado; registrado como enviado não significa entregue."
+            total={activity.totals.historico}
+            rows={activity.historico}
+            empty="Nenhum follow-up legado encontrado."
+          />
+          {activity.historicoNextCursor && (
+            <button
+              type="button"
+              onClick={() => void loadMoreHistory()}
+              disabled={loadingMore}
+              className="focus-ring rounded-lg border border-line-default px-3 py-2 text-micro text-fg-muted hover:text-fg disabled:opacity-50"
+            >
+              {loadingMore ? 'Carregando histórico...' : `Carregar mais histórico (${activity.historico.length} de ${activity.totals.historico})`}
+            </button>
+          )}
+          {loadError && <p role="alert" className="text-micro text-rose-200">{loadError}</p>}
+        </div>
+      )}
       {agentSlug && activity.centralOk === false && (
         <p className="rounded-[var(--r-md)] border border-amber-500/30 bg-amber-500/10 p-3 text-body text-fg-muted">
           Não consegui ler o histórico de envios do banco central dos agentes agora. O número de toques

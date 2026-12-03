@@ -6,6 +6,8 @@ import { queryAgentsDb } from '@/lib/db/agents-db'
 import {
   BOT_TOUCH_NOTE_SQL_PATTERN,
   centralStepLabel,
+  decodeFollowupHistoryCursor,
+  encodeFollowupHistoryCursor,
   followupJobLabel,
   toIso,
   type FollowupActivityRow,
@@ -15,9 +17,13 @@ export type FollowupActivity = {
   fila: FollowupActivityRow[]
   retornos: FollowupActivityRow[]
   enviados: FollowupActivityRow[]
-  totals: { fila: number; retornos: number; enviados7d: number }
+  historico: FollowupActivityRow[]
+  totals: { fila: number; retornos: number; enviados7d: number; historico: number }
+  historicoNextCursor: string | null
   /** false quando o banco central dos agentes não respondeu: o painel avisa em vez de mostrar zero. */
   centralOk: boolean | null
+  /** false quando a tabela de legado ainda não existe ou não respondeu. */
+  legacyOk: boolean | null
 }
 
 const LIMIT = 200
@@ -26,6 +32,7 @@ export async function loadFollowupActivity(
   companyId: number,
   agentSlug: string | null,
   now: Date = new Date(),
+  options: { legacyCursor?: string | null } = {},
 ): Promise<FollowupActivity> {
   const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
 
@@ -178,6 +185,10 @@ export async function loadFollowupActivity(
 
   let centralOk: boolean | null = null
   let central7d = 0
+  let legacyOk: boolean | null = null
+  let legacyRows: FollowupActivityRow[] = []
+  let legacyTotal = 0
+  let historicoNextCursor: string | null = null
   if (agentSlug) {
     const rows = await queryAgentsDb<{ chat_id: string | null; step_index: number | null; sent_at: string | Date | null }>(
       `SELECT chat_id, step_index, sent_at
@@ -201,6 +212,50 @@ export async function loadFollowupActivity(
         source: 'central',
       })
     }
+
+    const cursor = decodeFollowupHistoryCursor(options.legacyCursor)
+    const cursorClause = cursor
+      ? ` AND (event_at < $2::timestamptz OR (event_at = $2::timestamptz AND event_id < $3))`
+      : ''
+    const cursorParams = cursor ? [agentSlug, cursor.eventAt, cursor.eventId] : [agentSlug]
+    const [oldRows, oldTotals] = await Promise.all([
+      queryAgentsDb<{ event_id: string; chat_id: string | null; event_at: string | Date | null }>(
+        `SELECT event_id, chat_id, event_at
+           FROM public.followup_legacy_events
+          WHERE agent_slug = $1${cursorClause}
+          ORDER BY event_at DESC, event_id DESC
+          LIMIT ${LIMIT + 1}`,
+        cursorParams,
+      ),
+      queryAgentsDb<{ total: number | string }>(
+        `SELECT count(*)::int AS total
+           FROM public.followup_legacy_events
+          WHERE agent_slug = $1`,
+        [agentSlug],
+      ),
+    ])
+    const oldTotal = oldTotals?.[0]
+    legacyOk = oldRows !== null && oldTotals !== null
+    legacyTotal = Number(oldTotal?.total || 0)
+    const pageRows = (oldRows ?? []).slice(0, LIMIT)
+    const last = pageRows[pageRows.length - 1]
+    if ((oldRows?.length ?? 0) > LIMIT && last?.event_at && last.event_id) {
+      historicoNextCursor = encodeFollowupHistoryCursor({
+        eventAt: toIso(last.event_at) || new Date(last.event_at).toISOString(),
+        eventId: last.event_id,
+      })
+    }
+    legacyRows = pageRows.map((r) => ({
+      kind: 'enviado',
+      state: 'sent',
+      leadId: null,
+      name: null,
+      phone: r.chat_id,
+      at: toIso(r.event_at),
+      label: 'Follow-up legado da Nina',
+      source: 'legacy',
+      eventId: r.event_id,
+    }))
   }
 
   enviados.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))
@@ -209,11 +264,15 @@ export async function loadFollowupActivity(
     fila,
     retornos,
     enviados: enviados.slice(0, LIMIT),
+    historico: legacyRows,
     totals: {
       fila: jobTotal?.total ?? 0,
       retornos: returnTotal?.total ?? 0,
       enviados7d: (stampTotal?.total ?? 0) + central7d,
+      historico: legacyTotal,
     },
+    historicoNextCursor,
     centralOk,
+    legacyOk,
   }
 }
