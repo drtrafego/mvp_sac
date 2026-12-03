@@ -43,7 +43,7 @@ test('API de Leads só enfileira na ação start e retorna lote/jobs/contagem', 
 test('contrato global preserva tenant, telefone, opt-out, pausa e idempotência', () => {
   assert.match(dispatchRoute, /eq\(recoveryLeads\.companyId, company\.id\)/)
   assert.match(dispatchRoute, /recoveryLeads\.phone} IS NOT NULL AND .*recoveryLeads\.phone} != ''/)
-  assert.match(queueSource, /l\.whatsapp_consent_status = 'opted_in'/)
+  assert.match(queueSource, /l\.whatsapp_consent_status <> 'opted_out'/)
   assert.doesNotMatch(queueSource, /l\.bot_paused\s*(=|IS|IN)/)
   assert.match(queueSource, /pg_advisory_xact_lock/)
   assert.match(queueSource, /ON CONFLICT \(mass_dispatch_batch_id, lead_id\)/)

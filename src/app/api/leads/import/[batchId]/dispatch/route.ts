@@ -37,7 +37,7 @@ async function loadPreview(batchId: number, companyId: number) {
       FROM mass_dispatch_recipients r
       JOIN recovery_leads l ON l.id = r.lead_id AND l.company_id = ${companyId}
       WHERE r.batch_id = ${batchId}
-        AND l.whatsapp_consent_status = 'opted_in'
+        AND l.whatsapp_consent_status <> 'opted_out'
         AND l.phone IS NOT NULL
         AND btrim(l.phone) <> ''
         AND NOT EXISTS (
@@ -104,7 +104,7 @@ async function loadPreview(batchId: number, companyId: number) {
       JOIN sequence_messages sm ON sm.sequence_id = rs.id AND sm.is_active = true
       WHERE b.id = ${batchId}
         AND b.company_id = ${companyId}
-        AND l.whatsapp_consent_status = 'opted_in'
+        AND l.whatsapp_consent_status <> 'opted_out'
         AND l.phone IS NOT NULL
         AND btrim(l.phone) <> ''
         AND NOT EXISTS (

@@ -157,9 +157,9 @@ test('preview e enfileiramento mantêm leads pausados; lote manual respeita opt-
   assert.doesNotMatch(importRouteSource, /pauseState\?\.botPaused/)
   assert.doesNotMatch(directRouteSource, /sem telefone ou pausados/)
   assert.match(directRouteSource, /opt-out explícito/)
-  assert.match(routeSource, /l\.whatsapp_consent_status = 'opted_in'/)
+  assert.match(routeSource, /l\.whatsapp_consent_status <> 'opted_out'/)
   assert.match(queueSource, /l\.whatsapp_consent_status <> 'opted_out'/)
-  assert.match(readFileSync(resolve(process.cwd(), 'src/app/api/cron/route.ts'), 'utf8'), /massDispatchSource !== 'direct_template'/)
+  assert.match(readFileSync(resolve(process.cwd(), 'src/app/api/cron/route.ts'), 'utf8'), /massDispatchOptedOut = job\.massDispatchBatchId != null && lead\.whatsappConsentStatus === 'opted_out'/)
 })
 
 test('cron mantém a pausa no gate da IA e não usa botPaused para bloquear lote', () => {

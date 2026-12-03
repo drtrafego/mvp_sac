@@ -258,7 +258,6 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
         availabilitySchedule: settings.availabilitySchedule,
         availabilityScheduleManual: settings.availabilityScheduleManual,
         nativeAvailabilitySchedule: nativeAvailabilitySchedules.schedule,
-        massDispatchSource: massDispatchBatches.dispatchSource,
         leadPhone: recoveryLeads.phone,
         leadCreatedAt: recoveryLeads.createdAt,
         leadPriority: recoveryLeads.priority,
@@ -426,7 +425,7 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
   let hasDispatchedAny = false
   const cooldownsByPhone = new Map<string, Date>()
 
-  for (const { job, companyId, companySlug, metaPhoneNumberId, whatsappProvider, availabilitySchedule, availabilityScheduleManual, nativeAvailabilitySchedule, massDispatchSource, leadPhone, leadCreatedAt, checkBeforeSend } of runnableJobs) {
+  for (const { job, companyId, companySlug, metaPhoneNumberId, whatsappProvider, availabilitySchedule, availabilityScheduleManual, nativeAvailabilitySchedule, leadPhone, leadCreatedAt, checkBeforeSend } of runnableJobs) {
     let providerAccepted = false
     try {
       // O webhook de compra pode cancelar um job depois da seleção do cron.
@@ -510,7 +509,7 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
         .limit(1)
       if (currentJob?.status !== 'processing') continue
 
-      // Barreira de defesa do disparo em massa: uma alteração de consentimento
+      // Barreira de defesa do disparo em massa: um opt-out registrado
       // entre a seleção e o envio cancela apenas o job atual e deixa auditoria.
       let quizExceptionAuthorized = false
       if (authorizedQuizException && companySlug === 'isabela-fanini' && job.idempotencyKey) {
@@ -528,14 +527,14 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
         quizExceptionAuthorized = Boolean(authorization)
       }
 
-      const massDispatchRequiresOptIn = job.massDispatchBatchId != null && massDispatchSource !== 'direct_template'
-      if ((massDispatchRequiresOptIn && lead.whatsappConsentStatus !== 'opted_in')
+      const massDispatchOptedOut = job.massDispatchBatchId != null && lead.whatsappConsentStatus === 'opted_out'
+      if (massDispatchOptedOut
         || (authorizedQuizException && !quizExceptionAuthorized)) {
         await db.update(messageJobs).set({
           status: 'cancelled',
           error: authorizedQuizException
             ? 'Exceção do Quiz Isabella sem autorização auditada'
-            : 'Disparo em massa bloqueado: consentimento de WhatsApp não está opted_in neste fluxo automático/importado',
+            : 'Disparo em massa bloqueado: contato solicitou opt-out de WhatsApp',
           processingStartedAt: null,
         }).where(eq(messageJobs.id, job.id))
         await db.insert(schema.sacAuditEvents).values({
@@ -543,12 +542,12 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
           leadId: lead.id,
           type: authorizedQuizException ? 'mass_dispatch_exception_blocked' : 'mass_dispatch_blocked',
           actorType: 'system',
-          actorId: authorizedQuizException ? 'quiz_isabella_exception_gate' : 'mass_dispatch_consent_gate',
+          actorId: authorizedQuizException ? 'quiz_isabella_exception_gate' : 'mass_dispatch_opt_out_gate',
           actorName: 'SAC disparo em massa',
           referenceType: 'message_job',
           referenceId: String(job.id),
           payload: {
-            reason: authorizedQuizException ? 'missing_audited_exception' : 'whatsapp_consent_not_opted_in',
+            reason: authorizedQuizException ? 'missing_audited_exception' : 'whatsapp_opted_out',
             consentStatus: lead.whatsappConsentStatus,
           },
         }).catch(() => {})

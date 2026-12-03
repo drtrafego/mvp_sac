@@ -225,7 +225,7 @@ export async function queueMassDispatchBatch(
         FROM target_batch b
         JOIN mass_dispatch_recipients r ON r.batch_id = b.id
         JOIN recovery_leads l ON l.id = r.lead_id AND l.company_id = b.company_id
-        WHERE l.whatsapp_consent_status = 'opted_in'
+        WHERE l.whatsapp_consent_status <> 'opted_out'
           AND l.phone IS NOT NULL
           AND btrim(l.phone) <> ''
           AND NOT EXISTS (

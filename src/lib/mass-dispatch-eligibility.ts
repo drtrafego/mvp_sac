@@ -31,7 +31,7 @@ export function hasDispatchPhone(row: DispatchEligibilityRow): boolean {
  *
  * A confirmação explícita do operador autoriza o disparo manual para leads
  * cujo consentimento ainda é `unknown`; `opted_out` continua sempre bloqueado.
- * O `opted_in` estrito permanece exigido pelos fluxos automáticos/importados.
+ * Fluxos automáticos/importados também respeitam o opt-out explícito.
  */
 export function selectUniqueManualDispatchRows<T extends DispatchEligibilityRow>(rows: T[]): T[] {
   const seenPhones = new Set<string>()
