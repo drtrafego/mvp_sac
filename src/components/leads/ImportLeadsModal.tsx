@@ -1113,7 +1113,7 @@ export function ImportLeadsModal({ open, onOpenChange, onSuccess }: ImportLeadsM
               </Button>
               <Button
                 onClick={createMassDispatch ? continueToTemplate : handleImport}
-                disabled={!phoneCol || isProcessing}
+                disabled={!phoneCol || phoneImportIssues.length > 0 || isProcessing}
                 className={cn(CONTROL_H, 'px-6 bg-cyan-500 hover:bg-cyan-400 text-black font-bold')}
               >
                 {createMassDispatch ? 'Continuar para mensagem' : `Importar ${importStats.phoneRows} Contato${importStats.phoneRows === 1 ? '' : 's'}`}
@@ -1198,7 +1198,7 @@ export function ImportLeadsModal({ open, onOpenChange, onSuccess }: ImportLeadsM
 
             <div className="flex justify-between gap-2 pt-3 border-t border-line-subtle">
               <Button variant="ghost" onClick={() => setStep('mapping')} className={cn(CONTROL_H, 'px-4')}><ArrowLeft size={14} className="mr-1.5" /> Voltar</Button>
-              <Button onClick={handleImport} disabled={!selectedTemplate || !hasCompleteTemplateSelection || templateHasUnsupportedComponents || rowsWithEmptyTemplateVariables > 0 || isProcessing} className={cn(CONTROL_H, 'px-5 bg-cyan-500 hover:bg-cyan-400 text-black font-bold')}>
+              <Button onClick={handleImport} disabled={!selectedTemplate || !hasCompleteTemplateSelection || templateHasUnsupportedComponents || rowsWithEmptyTemplateVariables > 0 || phoneImportIssues.length > 0 || isProcessing} className={cn(CONTROL_H, 'px-5 bg-cyan-500 hover:bg-cyan-400 text-black font-bold')}>
                 Importar e Preparar Disparo
               </Button>
             </div>
