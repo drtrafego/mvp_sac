@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import { cleanMessage } from '@/lib/clean-content'
 import { audioPlayerUrl } from '@/lib/whatsapp/audio-media'
 import { ChannelIcon } from './ChannelBadge'
+import { brevoHistoryStateLabel } from '@/lib/email/brevo-history'
 
 export interface InboxMessage {
   id: number
@@ -82,6 +83,7 @@ export function MessageBubble({
     : isBot
       ? agentName?.trim() || 'Bot IA'
       : 'Atendente Humano'
+  const brevoStateLabel = message.channel === 'email' && !isInbound ? brevoHistoryStateLabel(message.sendState) : null
 
   const [copiedTranscription, setCopiedTranscription] = useState(false)
   const [audioUnavailable, setAudioUnavailable] = useState(false)
@@ -266,6 +268,16 @@ export function MessageBubble({
         {message.sendState === 'pending' && (
           <div className="mt-1 flex items-center gap-1 text-[10px] text-amber-400 font-medium">
             <span>⏳ Envio em processamento...</span>
+          </div>
+        )}
+        {brevoStateLabel && (
+          <div className={cn(
+            'mt-1.5 flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded border',
+            message.sendState === 'hard_bounced' || message.sendState === 'soft_bounced' || message.sendState === 'unsubscribed'
+              ? 'text-amber-400 bg-amber-500/10 border-amber-500/20'
+              : 'text-emerald-500 bg-emerald-500/10 border-emerald-500/20'
+          )}>
+            <span>✉️ {brevoStateLabel}</span>
           </div>
         )}
 
