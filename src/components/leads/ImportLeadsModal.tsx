@@ -27,6 +27,7 @@ import { extractBodyPlaceholders, hasDocumentHeader, hasUnsupportedDynamicCompon
 import { SUPPORTED_VARIABLES, interpolateVariable } from '@/lib/lead-template-variables'
 import { MassDispatchTemplateSelection } from '@/lib/validations/mass-dispatch'
 import { validateTemplateHeaderDocument } from '@/lib/dispatch-document-form'
+import { normalizeImportedPhone } from '@/lib/import-phone'
 import { TemplateVariableMapping } from './TemplateVariableMapping'
 
 interface ImportLeadsModalProps {
@@ -237,6 +238,18 @@ export function ImportLeadsModal({ open, onOpenChange, onSuccess }: ImportLeadsM
     }
   }, [parsedData.headers, parsedData.rows, phoneCol, phoneFallbackCol, sourceCol, tagsCol])
 
+  const phoneImportIssues = useMemo(() => {
+    const phoneIdx = phoneCol ? parsedData.headers.indexOf(phoneCol) : -1
+    const phoneFallbackIdx = phoneFallbackCol ? parsedData.headers.indexOf(phoneFallbackCol) : -1
+
+    return parsedData.rows.flatMap((row, index) => {
+      const rawPhone = row[phoneIdx] || (phoneFallbackIdx >= 0 ? row[phoneFallbackIdx] : '') || ''
+      if (!rawPhone.trim()) return []
+      const normalized = normalizeImportedPhone(rawPhone)
+      return normalized.ok ? [] : [{ line: index + 2, error: normalized.error }]
+    })
+  }, [parsedData.headers, parsedData.rows, phoneCol, phoneFallbackCol])
+
   const selectedTemplate = useMemo(() => metaTemplates.find(template =>
     metaTemplateKey(template.name, template.language) === metaTemplateKey(selectedTemplateName, selectedTemplateLanguage)
   ) ?? null, [metaTemplates, selectedTemplateName, selectedTemplateLanguage])
@@ -300,6 +313,10 @@ export function ImportLeadsModal({ open, onOpenChange, onSuccess }: ImportLeadsM
       alert('Por favor, selecione a coluna correspondente ao Telefone / WhatsApp.')
       return
     }
+    if (phoneImportIssues.length > 0) {
+      alert('Corrija as linhas de telefone destacadas antes de importar. Números internacionais devem usar +DDI.')
+      return
+    }
     if (recordType === 'closed_sale') {
       alert('Venda fechada não entra em disparo de recuperação. Desmarque o disparo em massa para continuar.')
       return
@@ -342,6 +359,10 @@ export function ImportLeadsModal({ open, onOpenChange, onSuccess }: ImportLeadsM
   const handleImport = async () => {
     if (!phoneCol) {
       alert('Por favor, selecione a coluna correspondente ao Telefone / WhatsApp.')
+      return
+    }
+    if (phoneImportIssues.length > 0) {
+      alert('Corrija as linhas de telefone destacadas antes de importar. Números internacionais devem usar +DDI.')
       return
     }
     if (createMassDispatch && (!selectedTemplate || !hasCompleteTemplateSelection || templateHasUnsupportedComponents)) {
@@ -568,7 +589,7 @@ export function ImportLeadsModal({ open, onOpenChange, onSuccess }: ImportLeadsM
             <div className="rounded-[var(--r-md)] border border-line-subtle bg-surface-panel p-4 space-y-1.5 text-micro text-fg-muted">
               <span className="font-bold text-fg block text-label uppercase">Formato Recomendado:</span>
               <p>• A primeira linha deve conter o cabeçalho das colunas (ex: <code>Nome, Telefone, Email, Produto</code>).</p>
-              <p>• Os telefones serão automaticamente normalizados com código do país (+55) e DDD.</p>
+              <p>• Números brasileiros sem DDI recebem +55 e são normalizados com o DDD. Para outros países, informe o número com +DDI (ex.: +351...).</p>
               <p>• Contatos duplicados são tratados automaticamente sem gerar cobrança duplicada.</p>
             </div>
           </div>
@@ -613,6 +634,17 @@ export function ImportLeadsModal({ open, onOpenChange, onSuccess }: ImportLeadsM
             {importStats.withoutPhone > 0 && (
               <div className="rounded-[var(--r-md)] border border-amber-500/40 bg-amber-500/10 p-3 text-micro text-amber-600 dark:text-amber-400">
                 {importStats.withoutPhone} linha(s) não têm telefone nas colunas selecionadas e serão ignoradas. Confira o fallback antes de importar.
+              </div>
+            )}
+
+            {phoneImportIssues.length > 0 && (
+              <div role="alert" className="rounded-[var(--r-md)] border border-rose-500/40 bg-rose-500/10 p-3 text-micro text-rose-300">
+                <p className="font-semibold">{phoneImportIssues.length} linha(s) precisam de correção antes da importação.</p>
+                <p className="mt-1">Brasileiros podem vir com DDD sem +55. Números internacionais devem usar +DDI; linhas ambíguas não recebem +55 automaticamente.</p>
+                <ul className="mt-1 list-disc pl-5">
+                  {phoneImportIssues.slice(0, 5).map(issue => <li key={issue.line}>Linha {issue.line}: {issue.error}</li>)}
+                </ul>
+                {phoneImportIssues.length > 5 && <p className="mt-1">Mais {phoneImportIssues.length - 5} linha(s) precisam de correção.</p>}
               </div>
             )}
 

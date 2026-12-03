@@ -372,7 +372,7 @@ async function main() {
       assert.equal(imported.status, 200)
       assert.equal(result.skipped, 1)
       assert.equal(result.recipientCount, 0)
-      assert.match(result.errors[0], /Telefone inválido/)
+      assert.match(result.errors[0], /Linha 2: Telefone inválido/)
 
       phase = 'empty-preview'
       const rejected = await confirmDispatch(jsonRequest('https://sac.test/api/leads/import/2/dispatch', {

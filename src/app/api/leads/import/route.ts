@@ -8,11 +8,11 @@ import { requireMassDispatchAdmin } from '@/lib/mass-dispatch-admin'
 import { hasMassDispatchIntent, hasMetaMassDispatchConfig } from '@/lib/mass-dispatch-access'
 import { isLeadChannel, MAX_TAG_LENGTH, normalizeTag, PESSOA_TAG, type LeadChannel } from '@/lib/lead-tags'
 import { pauseBotForPessoaTag } from '@/lib/pessoa-tag-pause'
-import { formatBrazilianPhone } from '@/lib/phone'
 import { listMetaTemplates } from '@/lib/whatsapp/meta'
 import { buildCanonicalSnapshot, extractBodyPlaceholders, hasDocumentHeader, hasUnsupportedDynamicComponents, metaTemplateKey } from '@/lib/meta-template-utils'
 import { MassDispatchTemplateSelection } from '@/lib/validations/mass-dispatch'
 import { deriveMassDispatchDisplayStatus } from '@/lib/mass-dispatch'
+import { normalizeImportedPhone } from '@/lib/import-phone'
 
 function parseValueToCents(raw: string | number | null | undefined): number {
   if (raw == null) return 0
@@ -270,19 +270,20 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: 'Não foi possível criar o lote de disparo em massa' }, { status: 500 })
   }
 
-  for (const item of items as ImportItem[]) {
+  for (const [itemIndex, item] of (items as ImportItem[]).entries()) {
     try {
       if (!item.phone || typeof item.phone !== 'string') {
         skipped++
         continue
       }
 
-      const phone = formatBrazilianPhone(item.phone)
-      if (phone.length < 10) {
+      const normalizedPhone = normalizeImportedPhone(item.phone)
+      if (!normalizedPhone.ok) {
         skipped++
-        errors.push(`Telefone inválido: "${item.phone}"`)
+        errors.push(`Linha ${itemIndex + 2}: ${normalizedPhone.error}`)
         continue
       }
+      const phone = normalizedPhone.phone
 
       const name = item.name?.trim() || null
       const email = item.email?.trim() || null
