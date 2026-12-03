@@ -18,10 +18,7 @@ import { verifyMetaSignature } from '@/lib/meta-signature'
 import { generateAndSendAiReply } from '@/lib/ai-reply'
 import { isInboundMessageAlreadyProcessed, isUniqueViolation } from '@/lib/webhook-dedup'
 import { isWhatsAppOptOutButtonLabel, isWhatsAppOptOutExactText, isWhatsAppOptOutText, isWhatsAppPossibleOptOutText } from '@/lib/recovery-sequence-policy'
-
-function normalizePhone(raw: string): string {
-  return raw.replace(/[@+\s\-().]/g, '').replace(/@.*$/, '').replace(/^0+/, '')
-}
+import { normalizeUazapiJid, normalizeWhatsAppPhone } from '@/lib/whatsapp/jid'
 
 // Extrai o phone_number_id cedo, só pra resolver qual empresa validar o
 // segredo, ANTES de qualquer outro processamento do payload.
@@ -118,7 +115,7 @@ function extractMeta(body: Record<string, unknown>) {
         }
         const contacts = (value.contacts as Record<string, unknown>[]) ?? []
         const name = contacts[0] ? (contacts[0].profile as Record<string, string>)?.name ?? null : null
-        return { phone: normalizePhone(from), name, content, mediaUrl, messageType, externalId: msg.id as string | null, phoneNumberId, optOutRequested, referral: extractAdReferral(msg), provider: 'meta' as const }
+        return { phone: normalizeWhatsAppPhone(from), name, content, mediaUrl, messageType, externalId: msg.id as string | null, phoneNumberId, optOutRequested, referral: extractAdReferral(msg), provider: 'meta' as const }
       }
     }
   }
@@ -134,7 +131,7 @@ function extractUazapi(body: Record<string, unknown>) {
   const remoteJid = key.remoteJid as string | undefined
   if (!remoteJid) return null
 
-  const phone = normalizePhone(remoteJid)
+  const { phone } = normalizeUazapiJid(remoteJid)
   const name = (data.pushName as string) || null
   const msgObj = data.message as Record<string, unknown> | undefined
   const msgType = (data.messageType as string) || 'conversation'
