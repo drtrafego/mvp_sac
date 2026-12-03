@@ -5,6 +5,7 @@ import { db } from '@/lib/db'
 import { companies, settings } from '@/lib/db/schema'
 import { authenticateAgentRequest } from '@/lib/agent-auth'
 import { eq } from 'drizzle-orm'
+import { maskSettingsRow } from '@/lib/settings-mask'
 
 type Params = { params: Promise<{ idOrSlug: string }> }
 
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
   return NextResponse.json({
     ok: true,
     company: context.company,
-    settings: companySettings || null,
+    settings: companySettings ? maskSettingsRow(companySettings) : null,
   })
 }
 
