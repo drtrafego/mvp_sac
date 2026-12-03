@@ -8,6 +8,7 @@ import { authenticateAgentRequest } from '@/lib/agent-auth'
 import { sendOutboundForLead } from '@/lib/outbound-send'
 import { eq, and, asc, or, sql } from 'drizzle-orm'
 import { resolveLeadForContact, type ResolvedLeadForContact } from '@/lib/contact-resolution'
+import { BREVO_HISTORY_STATES, deriveBrevoHistoryState, normalizeBrevoEvents } from '@/lib/email/brevo-history'
 
 type Params = { params: Promise<{ idOrSlug: string; contact: string }> }
 
@@ -89,7 +90,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
     if (body.recordOnly != null && typeof body.recordOnly !== 'boolean') {
       return NextResponse.json({ error: 'O campo recordOnly deve ser booleano.' }, { status: 400 })
     }
-    for (const key of ['content', 'mediaUrl', 'messageType', 'clientRequestId', 'subject', 'senderName', 'channel', ...(body.recordOnly === true ? ['externalId', 'sendState', 'createdAt'] : [])]) {
+    for (const key of ['content', 'mediaUrl', 'messageType', 'clientRequestId', 'subject', 'senderName', 'leadName', 'channel', ...(body.recordOnly === true ? ['externalId', 'sendState', 'createdAt', 'providerEvents'] : [])]) {
       if (body[key] != null && typeof body[key] !== 'string') {
         return NextResponse.json({ error: `O campo ${key} deve ser texto.` }, { status: 400 })
       }
@@ -99,6 +100,150 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
     }
     const { content, messageType = 'text', mediaUrl, channel: requestedChannel = 'whatsapp' } = body
     const recordOnly = body.recordOnly === true
+
+    // Brevo can be called by an external runner. This branch records the
+    // provider result in the tenant Inbox without invoking any transport,
+    // follow-up, AI reply, or outbound bookkeeping. The explicit email:
+    // identifier prevents an e-mail address from being interpreted as a
+    // WhatsApp contact by the legacy path below.
+    if (recordOnly && requestedChannel === 'email') {
+      if (messageType !== 'text') return NextResponse.json({ error: 'Histórico Brevo aceita somente messageType text.' }, { status: 400 })
+      if (mediaUrl) return NextResponse.json({ error: 'Histórico Brevo não aceita mídia.' }, { status: 400 })
+      if (typeof content !== 'string' || !content.trim()) return NextResponse.json({ error: 'content é obrigatório para histórico Brevo.' }, { status: 400 })
+      if (!contact.trim().toLowerCase().startsWith('email:')) return NextResponse.json({ error: 'Histórico Brevo exige contato no formato email:<endereço>.' }, { status: 400 })
+
+      const email = contact.trim().slice('email:'.length).trim().toLowerCase()
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 320) {
+        return NextResponse.json({ error: 'Endereço de e-mail inválido.' }, { status: 400 })
+      }
+      const externalId = typeof body.externalId === 'string' ? body.externalId.trim() : ''
+      if (!externalId || externalId.length > 998 || /[\r\n]/.test(externalId)) {
+        return NextResponse.json({ error: 'externalId Brevo é obrigatório e inválido.' }, { status: 400 })
+      }
+      const clientRequestId = typeof body.clientRequestId === 'string' ? body.clientRequestId.trim() : ''
+      if (!clientRequestId || clientRequestId.length > 200) return NextResponse.json({ error: 'clientRequestId é obrigatório para histórico Brevo.' }, { status: 400 })
+      const createdAt = typeof body.createdAt === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(body.createdAt) ? new Date(body.createdAt) : null
+      if (!createdAt || Number.isNaN(createdAt.getTime()) || createdAt.toISOString().slice(0, 19) !== body.createdAt!.slice(0, 19)) {
+        return NextResponse.json({ error: 'createdAt é obrigatório e deve ser ISO UTC canônico.' }, { status: 400 })
+      }
+      if (createdAt.getTime() < Date.UTC(2026, 0, 1) || createdAt.getTime() > Date.now() + 5 * 60_000) {
+        return NextResponse.json({ error: 'createdAt fora da janela permitida.' }, { status: 400 })
+      }
+
+      let providerEvents: string[] = []
+      if (body.providerEvents) {
+        try {
+          const parsed = JSON.parse(body.providerEvents)
+          if (!Array.isArray(parsed) || parsed.some(event => typeof event !== 'string')) throw new Error('invalid')
+          providerEvents = normalizeBrevoEvents(parsed)
+        } catch {
+          return NextResponse.json({ error: 'providerEvents deve ser um JSON de eventos Brevo.' }, { status: 400 })
+        }
+      }
+      const requestedState = typeof body.sendState === 'string' ? body.sendState.trim() : ''
+      // When provider events are present they are authoritative; callers
+      // cannot downgrade a delivered/bounced/opted-out result to "accepted".
+      const sendState = providerEvents.length > 0 ? deriveBrevoHistoryState(providerEvents) : (requestedState || 'accepted')
+      if (!(BREVO_HISTORY_STATES as readonly string[]).includes(sendState)) {
+        return NextResponse.json({ error: 'sendState Brevo inválido.' }, { status: 400 })
+      }
+
+      const existingByExternal = await db.select({ id: whatsappMessages.id, leadId: whatsappMessages.leadId, clientRequestId: whatsappMessages.clientRequestId })
+        .from(whatsappMessages)
+        .where(and(
+          eq(whatsappMessages.companyId, context.company.id),
+          eq(whatsappMessages.channel, 'email'),
+          eq(whatsappMessages.direction, 'outbound'),
+          eq(whatsappMessages.externalId, externalId),
+        )).limit(1)
+      if (existingByExternal[0] && existingByExternal[0].clientRequestId !== clientRequestId) {
+        return NextResponse.json({ error: 'Este messageId Brevo já está registrado com outra chave.' }, { status: 409 })
+      }
+
+      const emailLeads = await db.select().from(recoveryLeads)
+        .where(and(eq(recoveryLeads.companyId, context.company.id), eq(recoveryLeads.email, email), eq(recoveryLeads.channel, 'email')))
+        .limit(2)
+      if (emailLeads.length > 1) return NextResponse.json({ error: 'E-mail ambíguo: existem vários leads de e-mail neste tenant.' }, { status: 409 })
+      const lead = emailLeads[0]
+      if (lead?.id && existingByExternal[0]?.leadId && existingByExternal[0].leadId !== lead.id) {
+        return NextResponse.json({ error: 'messageId Brevo e e-mail apontam para leads diferentes.' }, { status: 409 })
+      }
+      const leadName = typeof body.leadName === 'string' && body.leadName.trim() ? body.leadName.trim().slice(0, 200) : 'Contato por e-mail'
+      const details = JSON.stringify({ provider: 'brevo', status: sendState, events: providerEvents })
+      const senderName = typeof body.senderName === 'string' ? body.senderName.trim().slice(0, 200) : context.agentName
+
+      // neon-http does not implement db.transaction(). Keep lead creation and
+      // message creation in one SQL statement: PostgreSQL executes the whole
+      // statement atomically, so a failure after the lead CTE rolls back both
+      // writes. The INSERT ... SELECT also lets a replay use the same lead
+      // without a second transport or a partial write between requests.
+      const recordResult = await db.execute(sql`
+        WITH matching_lead AS (
+          SELECT id, phone
+          FROM recovery_leads
+          WHERE company_id = ${context.company.id}
+            AND email = ${email}
+            AND channel = 'email'
+        ), inserted_lead AS (
+          INSERT INTO recovery_leads (
+            company_id, phone, name, email, channel, platform, event_type,
+            status, tracking_source, created_at, updated_at
+          )
+          SELECT ${context.company.id}, ${`email:${email}`}, ${leadName}, ${email},
+            'email', 'sac', 'email_outbound_history', 'pending',
+            'brevo_external_history', ${createdAt}, ${createdAt}
+          WHERE NOT EXISTS (SELECT 1 FROM matching_lead)
+          ON CONFLICT (company_id, phone)
+            WHERE platform IN ('instagram', 'sac', 'hermes', 'import_planilha')
+            DO UPDATE SET phone = EXCLUDED.phone
+          RETURNING id, phone
+        ), resolved_lead AS (
+          SELECT id, phone FROM matching_lead
+          UNION ALL
+          SELECT id, phone FROM inserted_lead
+        ), inserted_message AS (
+          INSERT INTO whatsapp_messages (
+            company_id, lead_id, phone, channel, direction, content,
+            message_type, sent_by, sender_name, external_id, send_state,
+            client_request_id, reasoning, created_at
+          )
+          SELECT ${context.company.id}, lead.id, lead.phone, 'email', 'outbound',
+            ${content}, 'text', 'system', ${senderName}, ${externalId},
+            ${sendState}, ${clientRequestId}, ${details}, ${createdAt}
+          FROM resolved_lead AS lead
+          ON CONFLICT (company_id, client_request_id)
+            WHERE client_request_id IS NOT NULL
+            DO NOTHING
+          RETURNING id AS "messageId", lead_id AS "leadId", external_id AS "externalId",
+            content, send_state AS "sendState"
+        )
+        SELECT "messageId", "leadId", "externalId", content, "sendState", TRUE AS inserted
+        FROM inserted_message
+        UNION ALL
+        SELECT id AS "messageId", lead_id AS "leadId", external_id AS "externalId",
+          content, send_state AS "sendState", FALSE AS inserted
+        FROM whatsapp_messages
+        WHERE company_id = ${context.company.id}
+          AND client_request_id = ${clientRequestId}
+        LIMIT 1
+      `)
+      const recordRows = Array.isArray(recordResult)
+        ? recordResult as Array<Record<string, unknown>>
+        : (recordResult && typeof recordResult === 'object' && Array.isArray((recordResult as { rows?: unknown }).rows)
+          ? (recordResult as { rows: Array<Record<string, unknown>> }).rows
+          : [])
+      const recordRow = recordRows[0]
+      if (!recordRow) return NextResponse.json({ error: 'Não foi possível registrar o histórico Brevo atomicamente.' }, { status: 500 })
+      const inserted = recordRow.inserted === true || recordRow.inserted === 't'
+      const recorded = (await db.select().from(whatsappMessages)
+        .where(and(eq(whatsappMessages.companyId, context.company.id), eq(whatsappMessages.clientRequestId, clientRequestId))).limit(1))[0]
+      if (!recorded) return NextResponse.json({ error: 'Não foi possível recuperar o registro idempotente.' }, { status: 500 })
+      const expectedLeadId = lead?.id ?? Number(recordRow.leadId)
+      if (recorded.leadId !== expectedLeadId || recorded.externalId !== externalId || recorded.content !== content || recorded.sendState !== sendState) {
+        return NextResponse.json({ error: 'Esta chave pertence a outro histórico Brevo.' }, { status: 409 })
+      }
+      return NextResponse.json({ ok: true, message: inserted ? 'Histórico Brevo registrado sem envio.' : 'Histórico Brevo já existente.', idempotentReplay: !inserted, sentMessage: recorded }, { status: inserted ? 201 : 200 })
+    }
 
     if (!recordOnly && !content?.trim() && !mediaUrl) {
       return NextResponse.json({ error: 'Conteúdo da mensagem ou mediaUrl é obrigatório' }, { status: 400 })
