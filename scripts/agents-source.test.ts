@@ -78,3 +78,28 @@ test('recusa URL canônica inválida sem tentar fallback', () => {
   assert.equal(resolved.status, 'invalid_canonical_url')
   assert.equal(resolved.url, null)
 })
+
+test('aceita também o banco hermes_central dentro do compute do SAC (corte planejado)', () => {
+  for (const host of [
+    'ep-little-shadow-admis2yo-pooler.c-2.us-east-1.aws.neon.tech',
+    'ep-little-shadow-admis2yo.c-2.us-east-1.aws.neon.tech',
+  ]) {
+    const resolved = resolveAgentsDbSource({
+      AGENTS_DATABASE_URL: `postgresql://hermes_owner:secret-value@${host}/hermes_central?sslmode=require`,
+    })
+    assert.equal(resolved.status, 'configured')
+    assert.equal(resolved.host, host)
+    assert.equal(resolved.database, 'hermes_central')
+  }
+})
+
+test('recusa o banco do SAC (neondb) no host do SAC e hermes_central em host desconhecido', () => {
+  const sacOperational = resolveAgentsDbSource({
+    AGENTS_DATABASE_URL: 'postgresql://x:secret-value@ep-little-shadow-admis2yo-pooler.c-2.us-east-1.aws.neon.tech/neondb',
+  })
+  assert.equal(sacOperational.status, 'wrong_central_host')
+  const unknownHost = resolveAgentsDbSource({
+    AGENTS_DATABASE_URL: 'postgresql://x:secret-value@ep-outro-host-pooler.c-2.us-east-1.aws.neon.tech/hermes_central',
+  })
+  assert.equal(unknownHost.status, 'wrong_central_host')
+})

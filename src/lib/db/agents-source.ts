@@ -12,6 +12,18 @@ export const CENTRAL_AGENTS_DB_HOST = 'ep-hidden-dust-acu81nrx-pooler.sa-east-1.
 export const CENTRAL_AGENTS_DB_PORT = '5432'
 export const CENTRAL_AGENTS_DB_NAME = 'neondb'
 
+/**
+ * Destinos aceitos para a fonte central. O primeiro é o Neon do Hermes (atual).
+ * Os dois seguintes são o banco `hermes_central` dentro do compute do SAC,
+ * usado na junção dos dois projetos Neon (corte planejado, runbook em
+ * renato/entregas/2026-12-03_neon-unir-hermes-no-sac). Só a env na Vercel decide qual vale.
+ */
+const ACCEPTED_CENTRAL_DESTINATIONS: ReadonlyArray<{ host: string; database: string }> = [
+  { host: CENTRAL_AGENTS_DB_HOST, database: CENTRAL_AGENTS_DB_NAME },
+  { host: 'ep-little-shadow-admis2yo-pooler.c-2.us-east-1.aws.neon.tech', database: 'hermes_central' },
+  { host: 'ep-little-shadow-admis2yo.c-2.us-east-1.aws.neon.tech', database: 'hermes_central' },
+]
+
 const LEGACY_DATABASE_ENVS = ['CRM_DATABASE_URL', 'SUPABASE_DATABASE_URL'] as const
 
 export type AgentsDbSourceStatus =
@@ -94,7 +106,11 @@ export function resolveAgentsDbSource(
   }
 
   const effectivePort = parsed.port || CENTRAL_AGENTS_DB_PORT
-  if (normalizedHostname !== CENTRAL_AGENTS_DB_HOST || effectivePort !== CENTRAL_AGENTS_DB_PORT || safeDatabaseName(parsed) !== CENTRAL_AGENTS_DB_NAME) {
+  const databaseName = safeDatabaseName(parsed)
+  const acceptedDestination = ACCEPTED_CENTRAL_DESTINATIONS.some(
+    (destination) => destination.host === normalizedHostname && destination.database === databaseName,
+  )
+  if (!acceptedDestination || effectivePort !== CENTRAL_AGENTS_DB_PORT) {
     return {
       status: 'wrong_central_host',
       source: null,
