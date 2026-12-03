@@ -1,6 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isBotTouchStamp, followupJobLabel, centralStepLabel, followupStateLabel, toIso } from '../src/lib/followup-activity'
+import {
+  decodeFollowupHistoryCursor,
+  encodeFollowupHistoryCursor,
+  isBotTouchStamp,
+  followupJobLabel,
+  centralStepLabel,
+  followupStateLabel,
+  paginateFollowupHistory,
+  toIso,
+} from '../src/lib/followup-activity'
 
 test('toque enviado pelo bot não é retorno agendado', () => {
   assert.equal(isBotTouchStamp('Follow-up Gramado: 60min enviado'), true)
@@ -27,4 +36,28 @@ test('estado exibido não confunde fila, agendamento e envio', () => {
   assert.equal(followupStateLabel('processing'), 'processando')
   assert.equal(followupStateLabel('scheduled'), 'agendado')
   assert.equal(followupStateLabel('sent'), 'registrado como enviado')
+})
+
+test('paginação percorre 732 históricos sem duplicar, omitir ou misturar cursor', () => {
+  const rows = Array.from({ length: 732 }, (_, index) => ({
+    at: new Date(Date.UTC(2026, 7, 25, 21, 5, 3 + index)).toISOString(),
+    eventId: `event-${String(index).padStart(4, '0')}`,
+  }))
+  const seen: string[] = []
+  let cursor: string | null = null
+  let pages = 0
+  do {
+    const currentCursor = decodeFollowupHistoryCursor(cursor)
+    const page = paginateFollowupHistory<{ at: string; eventId: string }>(rows, currentCursor, 200)
+    seen.push(...page.rows.map((row) => row.eventId))
+    cursor = page.nextCursor
+    pages += 1
+  } while (cursor)
+
+  assert.equal(pages, 4)
+  assert.equal(seen.length, 732)
+  assert.equal(new Set(seen).size, 732)
+  assert.deepEqual(new Set(seen), new Set(rows.map((row) => row.eventId)))
+  assert.equal(decodeFollowupHistoryCursor(encodeFollowupHistoryCursor({ eventAt: rows[0].at, eventId: rows[0].eventId }))?.eventId, rows[0].eventId)
+  assert.equal(decodeFollowupHistoryCursor('cursor-inválido'), null)
 })
