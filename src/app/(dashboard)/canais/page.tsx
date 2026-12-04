@@ -9,6 +9,7 @@ import { Radio, MessageSquare, Settings, Mail } from 'lucide-react'
 import Link from 'next/link'
 import { aggregateChannelSendMetrics } from '@/lib/channel-send-metrics'
 import { hasInstagramCredentials } from '@/lib/company-sidebar'
+import { UazapiContactsImport } from '@/components/canais/UazapiContactsImport'
 import { getUazApiConnectionStatus, type UazApiConnectionStatus } from '@/lib/whatsapp/uazapi'
 
 function InstagramIcon({ size = 18, className = '' }: { size?: number; className?: string }) {
@@ -160,6 +161,7 @@ export default async function CanaisPage() {
           )
         })}
       </div>
+      {uazapiConnection?.state === 'connected' && <UazapiContactsImport />}
       {unclassified > 0 && <p className="text-micro text-fg-muted">{unclassified} intentos sem canal identificado não entram nos indicadores acima.</p>}
     </div>
   )

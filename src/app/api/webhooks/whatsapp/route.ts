@@ -18,7 +18,8 @@ import { verifyMetaSignature } from '@/lib/meta-signature'
 import { generateAndSendAiReply } from '@/lib/ai-reply'
 import { isInboundMessageAlreadyProcessed, isUniqueViolation } from '@/lib/webhook-dedup'
 import { isWhatsAppOptOutButtonLabel, isWhatsAppOptOutExactText, isWhatsAppOptOutText, isWhatsAppPossibleOptOutText } from '@/lib/recovery-sequence-policy'
-import { normalizeUazapiJid, normalizeWhatsAppPhone } from '@/lib/whatsapp/jid'
+import { normalizeWhatsAppPhone } from '@/lib/whatsapp/jid'
+import { extractUazapi, readUazapiInstanceToken } from '@/lib/whatsapp/uazapi-webhook'
 
 // Extrai o phone_number_id cedo, só pra resolver qual empresa validar o
 // segredo, ANTES de qualquer outro processamento do payload.
@@ -122,37 +123,6 @@ function extractMeta(body: Record<string, unknown>) {
   return null
 }
 
-// ─── UazAPI ───────────────────────────────────────────────────────────────────
-function extractUazapi(body: Record<string, unknown>) {
-  const data = body.data as Record<string, unknown> | undefined
-  if (!data) return null
-  const key = data.key as Record<string, unknown> | undefined
-  if (!key || key.fromMe === true) return null
-  const remoteJid = key.remoteJid as string | undefined
-  if (!remoteJid) return null
-
-  const { phone } = normalizeUazapiJid(remoteJid)
-  const name = (data.pushName as string) || null
-  const msgObj = data.message as Record<string, unknown> | undefined
-  const msgType = (data.messageType as string) || 'conversation'
-  const instanceToken = (body.instanceToken as string) || null
-
-  let content: string | null = null
-  let messageType = 'text'
-
-  if (msgType === 'conversation' || msgType === 'extendedTextMessage') {
-    content = (msgObj?.conversation as string) || (msgObj?.extendedTextMessage as Record<string, string>)?.text || null
-  } else if (msgType === 'imageMessage') {
-    messageType = 'image'
-  } else if (msgType === 'audioMessage') {
-    messageType = 'audio'
-  } else if (msgType === 'videoMessage') {
-    messageType = 'video'
-  }
-
-  return { phone, name, content, mediaUrl: null, messageType, externalId: key.id as string | null, instanceToken, optOutRequested: false, provider: 'uazapi' as const }
-}
-
 // ─── GET: verificação de webhook Meta ─────────────────────────────────────────
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const { searchParams } = new URL(req.url)
@@ -215,7 +185,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       }
     } else {
       // UazAPI ou Webhook genérico
-      const instanceToken = (body.instanceToken as string) || (body.instance as string) || null
+      const instanceToken = readUazapiInstanceToken(body)
       if (instanceToken) {
         const cleanToken = instanceToken.trim()
         if (!cleanToken) {
