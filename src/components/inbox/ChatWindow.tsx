@@ -407,10 +407,19 @@ export function ChatWindow({
   useEffect(() => {
     if (historyMode) return
     const firstRefresh = setTimeout(() => refresh(true), 0)
-    const t = setInterval(() => refresh(true), ACTIVE_CHAT_POLL_MS)
+    // Aba escondida (ex.: fixada no navegador durante a noite) não consulta o banco;
+    // ao voltar a ficar visível, atualiza na hora.
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') refresh(true)
+    }, ACTIVE_CHAT_POLL_MS)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refresh(true)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     return () => {
       clearTimeout(firstRefresh)
       clearInterval(t)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [refresh, historyMode])
 
