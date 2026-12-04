@@ -9,6 +9,7 @@ import { Radio, MessageSquare, Settings, Mail } from 'lucide-react'
 import Link from 'next/link'
 import { aggregateChannelSendMetrics } from '@/lib/channel-send-metrics'
 import { hasInstagramCredentials } from '@/lib/company-sidebar'
+import { getUazApiConnectionStatus, type UazApiConnectionStatus } from '@/lib/whatsapp/uazapi'
 
 function InstagramIcon({ size = 18, className = '' }: { size?: number; className?: string }) {
   return (
@@ -43,6 +44,11 @@ export default async function CanaisPage() {
   const hasInstagram = hasInstagramCredentials(companySettings)
   const hasBrevo = !!(companySettings?.brevoApiKey && companySettings?.brevoSenderEmail)
   const whatsappConfigured = companySettings?.whatsappProvider === 'meta' ? hasMeta : companySettings?.whatsappProvider === 'uazapi' ? hasUazapi : false
+  // Conexão real da instância UazAPI, lida na hora em que a tela abre (sem polling).
+  const uazapiConnection: UazApiConnectionStatus | null =
+    companySettings?.whatsappProvider === 'uazapi' && hasUazapi
+      ? await getUazApiConnectionStatus({ baseUrl: companySettings.uazapiBaseUrl!, instanceToken: companySettings.uazapiInstanceToken! })
+      : null
   const canais = [
     { id: 'whatsapp', name: 'WhatsApp', icon: MessageSquare, iconColor: 'text-emerald-400',
       isConfigured: whatsappConfigured, provider: companySettings?.whatsappProvider === 'meta' ? 'Meta Cloud API' : companySettings?.whatsappProvider === 'uazapi' ? 'UazAPI' : 'Provedor não configurado' },
@@ -51,8 +57,17 @@ export default async function CanaisPage() {
     { id: 'email', name: 'E-mail', icon: Mail, iconColor: 'text-indigo-400',
       isConfigured: hasBrevo, provider: 'Brevo' },
   ].map(channel => ({ ...channel,
-    status: channel.isConfigured ? 'Configurado · conexão não verificada' : 'Não configurado',
-    bgColor: 'bg-surface-inset border-line-subtle', badgeColor: 'text-fg-muted border-line-subtle bg-surface-inset',
+    status: channel.id === 'whatsapp' && uazapiConnection
+      ? uazapiConnection.state === 'connected' ? 'Conectado'
+        : uazapiConnection.state === 'connecting' ? 'Conectando…'
+        : uazapiConnection.state === 'disconnected' ? 'Desconectado · reconectar no painel da UazAPI'
+        : 'Configurado · não consegui verificar a conexão'
+      : channel.isConfigured ? 'Configurado · conexão não verificada' : 'Não configurado',
+    bgColor: 'bg-surface-inset border-line-subtle',
+    badgeColor: channel.id === 'whatsapp' && uazapiConnection?.state === 'connected' ? 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10'
+      : channel.id === 'whatsapp' && uazapiConnection?.state === 'disconnected' ? 'text-red-400 border-red-500/30 bg-red-500/10'
+      : channel.id === 'whatsapp' && uazapiConnection?.state === 'connecting' ? 'text-amber-400 border-amber-500/30 bg-amber-500/10'
+      : 'text-fg-muted border-line-subtle bg-surface-inset',
     conversas: leadCounts.get(channel.id) ?? 0,
     metric: metrics.get(channel.id) || { total: 0, accepted: 0, failed: 0, pending: 0, uncertain: 0, unknown: 0 },
   }))

@@ -57,3 +57,41 @@ export async function sendUazApiButtons(
   })
   if (!res.ok) throw new Error(`UazAPI sendButtons erro ${res.status}`)
 }
+
+export type UazApiConnectionState = 'connected' | 'connecting' | 'disconnected' | 'unknown'
+
+export interface UazApiConnectionStatus {
+  state: UazApiConnectionState
+  lastDisconnect: string | null
+}
+
+// Consulta somente leitura (GET /instance/status): não envia mensagem nem muda a instância.
+// Qualquer falha de rede, token inválido ou resposta inesperada vira 'unknown' (nunca "conectado").
+export async function getUazApiConnectionStatus(config: UazApiConfig, timeoutMs = 4000): Promise<UazApiConnectionStatus> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(`${base(config)}/instance/status`, {
+      headers: { token: config.instanceToken },
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+    if (!res.ok) return { state: 'unknown', lastDisconnect: null }
+    const body = await res.json() as {
+      instance?: { status?: unknown; lastDisconnect?: unknown }
+      status?: { connected?: unknown }
+    }
+    const raw = typeof body.instance?.status === 'string' ? body.instance.status.toLowerCase() : ''
+    const lastDisconnect = typeof body.instance?.lastDisconnect === 'string' && body.instance.lastDisconnect
+      ? body.instance.lastDisconnect
+      : null
+    if (raw === 'connected' && body.status?.connected === true) return { state: 'connected', lastDisconnect }
+    if (raw === 'connecting') return { state: 'connecting', lastDisconnect }
+    if (raw === 'disconnected') return { state: 'disconnected', lastDisconnect }
+    return { state: 'unknown', lastDisconnect }
+  } catch {
+    return { state: 'unknown', lastDisconnect: null }
+  } finally {
+    clearTimeout(timer)
+  }
+}
