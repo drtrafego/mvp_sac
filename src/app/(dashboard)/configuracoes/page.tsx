@@ -503,9 +503,30 @@ function PausarTudoSection({ slug }: { slug: string }) {
   }, [slug])
 
   useEffect(() => {
+    // Só consulta os contadores com a aba visível e a pessoa ativa nos últimos 10 min.
+    // Uma aba esquecida aberta consultava o banco a cada 15 s a noite toda e impedia o
+    // Neon de suspender (medido em 04/12/2026: ~1.650 chamadas entre 02h e 05h UTC).
+    const IDLE_MS = 10 * 60_000
+    let lastActivity = Date.now()
+    const visible = () => document.visibilityState === 'visible'
+    const onActivity = () => {
+      const estavaParada = Date.now() - lastActivity >= IDLE_MS
+      lastActivity = Date.now()
+      if (estavaParada && visible()) void fetchCounts()
+    }
+    const onVisibility = () => { if (visible()) onActivity() }
     fetchCounts()
-    const interval = setInterval(fetchCounts, 15000)
-    return () => clearInterval(interval)
+    const interval = setInterval(() => {
+      if (visible() && Date.now() - lastActivity < IDLE_MS) void fetchCounts()
+    }, 15000)
+    const eventos = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'mousemove'] as const
+    eventos.forEach((ev) => window.addEventListener(ev, onActivity, { passive: true }))
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearInterval(interval)
+      eventos.forEach((ev) => window.removeEventListener(ev, onActivity))
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [fetchCounts])
 
   function openConfirm(target: 'all' | 'whatsapp' | 'instagram', action: 'pause' | 'unpause') {

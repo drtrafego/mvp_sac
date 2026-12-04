@@ -85,7 +85,8 @@ export function HealthFeaturesSection() {
 
   useEffect(() => {
     const initialLoad = window.setTimeout(() => void load(), 0)
-    const timer = window.setInterval(() => void load(), 60_000)
+    // aba escondida não consulta: mantém o Neon livre para suspender de madrugada
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load() }, 60_000)
     return () => {
       window.clearTimeout(initialLoad)
       window.clearInterval(timer)
