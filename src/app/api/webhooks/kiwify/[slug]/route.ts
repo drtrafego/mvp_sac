@@ -4,6 +4,7 @@ import crypto from 'node:crypto'
 import { companies, settings, recoverySequences, sequenceMessages, recoveryLeads, messageJobs, webhookReceived, metaMessageTemplates, sacAuditEvents } from '@/lib/db/schema'
 import { db } from '@/lib/db'
 import { eq, and, inArray, desc, sql } from 'drizzle-orm'
+import { phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
 import { sendWhatsAppMessage, formatBrazilianPhone } from '@/lib/whatsapp'
 import { selectRecoverySequence } from '@/lib/recovery-sequence'
 import { buildIsabelaBoletoIdempotencyKey, buildIsabelaFlowIdempotencyKey, canScheduleAutomaticRecoverySequence, hasExplicitWhatsAppConsent, isApprovedImmediateIsabelaBoletoSequence, isConfiguredIsabelaFlow, ISABELA_APPROVED_TEMPLATE_NAMES, ISABELA_BOLETO_JOB_TYPE, ISABELA_BOLETO_TEMPLATE_NAME } from '@/lib/recovery-sequence-policy'
@@ -886,7 +887,8 @@ export async function POST(
     const consentRows = isIsabela
       ? await db.select({ whatsappConsentStatus: recoveryLeads.whatsappConsentStatus })
         .from(recoveryLeads)
-        .where(and(eq(recoveryLeads.companyId, company.id), eq(recoveryLeads.phone, draft.phone)))
+        // O mesmo celular pode estar gravado com ou sem o 9: o opt-out vale para as duas formas.
+        .where(and(eq(recoveryLeads.companyId, company.id), inArray(recoveryLeads.phone, phoneLookupVariants(draft.phone))))
       : []
     const payloadConsent = hasExplicitWhatsAppConsent(item)
     const hasStoredOptOut = consentRows.some(row => row.whatsappConsentStatus === 'opted_out')

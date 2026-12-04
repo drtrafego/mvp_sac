@@ -198,6 +198,8 @@ test('telefone canônico: celular antigo sem o 9, fixo e estrangeiro', () => {
   assert.equal(canonicalUazapiPhone('abc'), null)
   assert.deepEqual(phoneLookupVariants('5531988887777'), ['5531988887777', '553188887777'])
   assert.deepEqual(phoneLookupVariants('351912345678'), ['351912345678'])
+  assert.deepEqual(phoneLookupVariants('553188887777'), ['553188887777', '5531988887777'])
+  assert.deepEqual(phoneLookupVariants('551133334444'), ['551133334444'])
 })
 
 test('webhook atual: JID de 12 dígitos grava o mesmo número que a importação', () => {

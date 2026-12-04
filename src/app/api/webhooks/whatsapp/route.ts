@@ -11,7 +11,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
 import { db } from '@/lib/db'
 import { whatsappMessages, recoveryLeads, settings, messageJobs, sacAuditEvents, companies, leadTags } from '@/lib/db/schema'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { checkWebhookToken } from '@/lib/webhook-auth'
 import { markLeadContacted } from '@/lib/leads'
 import { verifyMetaSignature } from '@/lib/meta-signature'
@@ -20,6 +20,7 @@ import { isInboundMessageAlreadyProcessed, isUniqueViolation } from '@/lib/webho
 import { isWhatsAppOptOutButtonLabel, isWhatsAppOptOutExactText, isWhatsAppOptOutText, isWhatsAppPossibleOptOutText } from '@/lib/recovery-sequence-policy'
 import { normalizeWhatsAppPhone } from '@/lib/whatsapp/jid'
 import { extractUazapi, readUazapiInstanceToken } from '@/lib/whatsapp/uazapi-webhook'
+import { phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
 
 // Extrai o phone_number_id cedo, só pra resolver qual empresa validar o
 // segredo, ANTES de qualquer outro processamento do payload.
@@ -340,6 +341,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const textOptOut = companyForOptOut?.slug === 'isabela-fanini'
       ? isWhatsAppOptOutText(content)
       : isWhatsAppOptOutExactText(content)
+    // O mesmo celular pode estar gravado com ou sem o 9: o pedido de parar vale para as duas formas.
+    const phoneForms = phoneLookupVariants(phone)
+    const phoneFormsSql = sql.join(phoneForms.map(form => sql`${form}`), sql`, `)
     if (optOutRequested || textOptOut) {
       // Opt-out é persistente por telefone/empresa. A atualização cobre todos
       // os eventos de checkout do mesmo contato e cancela a fila antes de
@@ -348,7 +352,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         .from(recoveryLeads)
         .where(and(
           eq(recoveryLeads.companyId, companyId),
-          sql`regexp_replace(${recoveryLeads.phone}, '[^0-9]', '', 'g') = ${phone}`,
+          sql`regexp_replace(${recoveryLeads.phone}, '[^0-9]', '', 'g') IN (${phoneFormsSql})`,
         ))
       const matchingLeadIds = matchingLeads.map(row => row.id)
       await db.update(recoveryLeads).set({
@@ -361,7 +365,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         updatedAt: new Date(),
       }).where(and(
         eq(recoveryLeads.companyId, companyId),
-        sql`regexp_replace(${recoveryLeads.phone}, '[^0-9]', '', 'g') = ${phone}`,
+        sql`regexp_replace(${recoveryLeads.phone}, '[^0-9]', '', 'g') IN (${phoneFormsSql})`,
       ))
       if (matchingLeadIds.length > 0) {
         await db.insert(leadTags).values(matchingLeadIds.map(leadId => ({
@@ -378,7 +382,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         WHERE lead_id IN (
           SELECT id FROM recovery_leads
           WHERE company_id = ${companyId}
-            AND regexp_replace(phone, '[^0-9]', '', 'g') = ${phone}
+            AND regexp_replace(phone, '[^0-9]', '', 'g') IN (${phoneFormsSql})
         )
           AND status IN ('pending', 'processing')
       `)
@@ -407,7 +411,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         botPausedBy: 'revisao_possivel_optout',
         botControlVersion: sql`coalesce(${recoveryLeads.botControlVersion}, 0) + 1`,
         updatedAt: new Date(),
-      }).where(and(eq(recoveryLeads.companyId, companyId), eq(recoveryLeads.phone, phone)))
+      }).where(and(eq(recoveryLeads.companyId, companyId), inArray(recoveryLeads.phone, phoneForms)))
       await db.execute(sql`
         UPDATE message_jobs
         SET status = 'cancelled',
@@ -415,7 +419,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
             processing_started_at = NULL
         WHERE lead_id IN (
           SELECT id FROM recovery_leads
-          WHERE company_id = ${companyId} AND phone = ${phone}
+          WHERE company_id = ${companyId} AND phone IN (${phoneFormsSql})
         )
           AND status = 'pending'
       `)
