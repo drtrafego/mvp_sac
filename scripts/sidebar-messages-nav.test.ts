@@ -47,16 +47,13 @@ test('setor sem capacidade operacional não expõe nem Mensagens nem inbox', () 
   }
 })
 
-// Ordem do Gastão em 16/11/2026, SAC E: ordem fixa e um único atalho de disparo.
+// Ordens do Gastão (16/11 e 04/12/2026, SAC E): ordem fixa; o disparo em massa é só um log e vive em Mais, num único atalho.
 test('menu principal vendável tem a ordem e os rótulos aprovados', () => {
   assert.deepEqual(sidebar.atendimentoNav.map(({ label, href }) => ({ label, href })), [
     { label: 'Visão geral', href: '/' },
-    { label: 'Atender agora', href: '/atender-agora' },
     { label: 'Conversas', href: '/inbox' },
     { label: 'CRM', href: '/pipeline' },
     { label: 'Leads', href: '/leads' },
-    { label: 'Comentário → DM', href: '/comentarios-instagram' },
-    { label: 'Disparo em massa', href: '/disparo-em-massa' },
     { label: 'Agente', href: '/agente' },
     { label: 'Configuração', href: '/configuracoes' },
   ])
@@ -69,6 +66,7 @@ test('menu principal vendável tem a ordem e os rótulos aprovados', () => {
   assert.deepEqual(sidebar.maisNav.map(({ label, href }) => ({ label, href })), [
     { label: 'Documentação API', href: '/api-docs' },
     { label: 'Webhooks Log', href: '/webhooks-log' },
+    { label: 'Disparo em massa', href: '/disparo-em-massa' },
     { label: 'Biblioteca', href: '/biblioteca' },
     { label: 'Aprenda a Usar', href: '/aprenda-a-usar' },
   ])

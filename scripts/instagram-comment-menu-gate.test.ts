@@ -109,7 +109,7 @@ async function main() {
       filterAvailableNavItems,
     } = await import('../src/components/layout/sidebar')
 
-    await test('empresa sem automação esconde Comentário → DM nas duas seções', async () => {
+    await test('empresa sem automação esconde Comentário → DM no submenu Instagram', async () => {
       const { activeConnections } = await getCompanySidebarData(301)
       assert.equal(activeConnections.instagram, true, 'pré-condição: Instagram Direct está configurado')
       assert.equal(activeConnections.instagramCommentAutomation, false)
@@ -117,14 +117,14 @@ async function main() {
       assert.equal(hasCommentToDmItem(filterAvailableNavItems(instagramNav, activeConnections)), false)
     })
 
-    await test('empresa com automação ativa mantém Comentário → DM visível nas duas seções', async () => {
+    await test('empresa com automação ativa mantém Comentário → DM visível só no submenu Instagram', async () => {
       const { activeConnections } = await getCompanySidebarData(302)
       assert.equal(activeConnections.instagramCommentAutomation, true)
-      assert.equal(hasCommentToDmItem(filterAvailableNavItems(atendimentoNav, activeConnections)), true)
+      assert.equal(hasCommentToDmItem(filterAvailableNavItems(atendimentoNav, activeConnections)), false, 'Comentário → DM não fica no menu principal (ordem de 04/12/2026)')
       assert.equal(hasCommentToDmItem(filterAvailableNavItems(instagramNav, activeConnections)), true)
     })
 
-    await test('empresa com automação pausada esconde Comentário → DM nas duas seções', async () => {
+    await test('empresa com automação pausada esconde Comentário → DM no submenu Instagram', async () => {
       const { activeConnections } = await getCompanySidebarData(303)
       assert.equal(activeConnections.instagramCommentAutomation, false)
       assert.equal(hasCommentToDmItem(filterAvailableNavItems(atendimentoNav, activeConnections)), false)

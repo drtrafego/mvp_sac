@@ -21,9 +21,7 @@ import {
   ChevronRight,
   Bot,
   Code2,
-  MessageCircle,
   Mail,
-  ListTodo,
   PlayCircle,
 } from 'lucide-react'
 import { useUser } from '@stackframe/stack'
@@ -179,18 +177,10 @@ export const atendimentoNav: Array<{
   configKey?: keyof SidebarMenuConfig
 }> = [
   { label: 'Visão geral', href: '/', icon: Activity, configKey: 'showVisaoGeral' },
-  { label: 'Atender agora', href: '/atender-agora', icon: ListTodo },
   { label: 'Conversas', href: '/inbox', icon: MessageSquare, configKey: 'showConversas' },
   { label: 'CRM', href: '/pipeline', icon: Columns3, configKey: 'showPipeline' },
   { label: 'Leads', href: '/leads', icon: Users, configKey: 'showLeads' },
-  {
-    label: 'Comentário → DM',
-    href: '/comentarios-instagram',
-    icon: MessageCircle,
-    requires: 'instagramCommentAutomation',
-  },
-  // Ordem do Gastão em 16/11/2026: atalho único no principal, com o filtro da API oficial.
-  { label: 'Disparo em massa', href: '/disparo-em-massa', icon: Send, requires: 'whatsappOfficial', configKey: 'showApiOficial' },
+  // Ordem do Gastão em 04/12/2026: Comentário → DM fica só dentro do submenu Instagram, não no principal.
   { label: 'Agente', href: '/agente', icon: Bot, configKey: 'showAgente' },
   { label: 'Configuração', href: '/configuracoes', icon: Settings, configKey: 'showConfiguracoes' },
 ]
@@ -277,6 +267,8 @@ export const emailNav = [
 export const maisNav = [
   { label: 'Documentação API', href: '/api-docs', icon: Code2, key: 'apiDocs' },
   { label: 'Webhooks Log', href: '/webhooks-log', icon: Webhook, key: 'webhooks' },
+  // Ordem do Gastão em 04/12/2026: o disparo em massa é só um log, então fica em Mais, ao lado dos logs, e não no principal.
+  { label: 'Disparo em massa', href: '/disparo-em-massa', icon: Send, key: 'disparo' },
   { label: 'Biblioteca', href: '/biblioteca', icon: BookOpen, key: 'biblioteca' },
   { label: 'Aprenda a Usar', href: '/aprenda-a-usar', icon: PlayCircle, key: 'aprenda' },
 ]
@@ -493,6 +485,8 @@ export function SidebarNavContent({
   const visibleMaisNav = maisNav.filter(item => {
     if (item.key === 'apiDocs') return showApiDocs
     if (item.key === 'webhooks') return showWebhooksLog
+    // Mesma regra de antes: capacidade da API oficial ativa e grupo API Oficial visível.
+    if (item.key === 'disparo') return visibility.apiOficial && activeConnections?.whatsappOfficial === true
     if (item.key === 'biblioteca') return showBiblioteca
     if (item.key === 'aprenda') return showAprenda
     return true

@@ -9,7 +9,7 @@ import { isInboxChannelAvailable } from '../src/components/inbox/ConversationLis
 let slots: unknown[] = []
 let cursor = 0
 let effects: Array<() => void> = []
-let pathname = '/atender-agora'
+let pathname = '/inbox'
 const reactExports = Object.fromEntries(Object.entries(React).filter(([key]) => key !== 'default'))
 mock.module('react', { defaultExport: reactExports, namedExports: { ...reactExports,
   useState: (initial: unknown) => {
@@ -43,7 +43,7 @@ function draw(props: Parameters<typeof SidebarNavContent>[0] = {}) {
   effects = []
   return SidebarNavContent(props)
 }
-function reset() { slots = []; cursor = 0; effects = []; pathname = '/atender-agora' }
+function reset() { slots = []; cursor = 0; effects = []; pathname = '/inbox' }
 function hrefs(tree: React.ReactNode) { return all(tree).flatMap(el => el.props.href ? [el.props.href] : []) }
 function moreButton(tree: React.ReactNode) { return all(tree).find(el => el.type === 'button' && el.props['aria-label'] === 'Mais') }
 const allConnections: ActiveConnections = {
@@ -61,9 +61,9 @@ test('cabeçalho Principal substitui Atendimento e continua recolhendo o menu pr
     assert.ok(header, 'o cabeçalho visível deve ser Principal')
     assert.ok(!all(tree).some(el => el.props.children === 'Atendimento'))
     header.props.onClick!()
-    assert.ok(!hrefs(draw({ isAdmin })).includes('/atender-agora'))
+    assert.ok(!hrefs(draw({ isAdmin })).includes('/inbox'))
     header.props.onClick!()
-    assert.ok(hrefs(draw({ isAdmin })).includes('/atender-agora'))
+    assert.ok(hrefs(draw({ isAdmin })).includes('/inbox'))
   }
 })
 
@@ -270,11 +270,12 @@ test('principal renderizado mantém ordem, capacidades e filtros de empresa', ()
     reset()
     const tree = draw({ isAdmin, activeConnections: allConnections, sidebarConfig: { showApiOficial: true } })
     const links = all(tree).filter(el => el.props.href && el.props.href !== '/empresas')
-    assert.deepEqual(links.slice(0, 9).map(el => el.props.title), [
-      'Visão geral', 'Atender agora', 'Conversas', 'CRM', 'Leads', 'Comentário → DM',
-      'Disparo em massa', 'Agente', 'Configuração',
+    assert.deepEqual(links.slice(0, 6).map(el => el.props.title), [
+      'Visão geral', 'Conversas', 'CRM', 'Leads',
+      'Agente', 'Configuração',
     ])
-    assert.equal(hrefs(tree).filter(href => href === '/disparo-em-massa').length, 1)
+    // Disparo em massa saiu do principal (04/12/2026): vive em Mais, só para admin e recolhido.
+    assert.equal(hrefs(tree).filter(href => href === '/disparo-em-massa').length, 0)
     assert.ok(hrefs(tree).every(href => !/^\/(analytics-vendas|recuperador-admin|origens|operacao|canais)(?:\?|$)/.test(href)))
   }
   for (const [key, href] of [
@@ -396,4 +397,18 @@ test('preferência antiga de Ajustes não expande Mais; navegar para recurso aux
     if (oldStorage) Object.defineProperty(globalThis, 'localStorage', oldStorage)
     else Reflect.deleteProperty(globalThis, 'localStorage')
   }
+})
+
+// Ordem do Gastão em 04/12/2026: Disparo em massa vive em Mais (logs), só para admin, com a mesma regra de antes.
+test('Disparo em massa aparece em Mais só para admin com API oficial ativa e grupo visível', () => {
+  const open = (props: Parameters<typeof SidebarNavContent>[0]) => {
+    reset()
+    draw(props)
+    moreButton(draw(props))!.props.onClick!()
+    return hrefs(draw(props))
+  }
+  assert.ok(open({ isAdmin: true, activeConnections: allConnections, sidebarConfig: { showApiOficial: true } }).includes('/disparo-em-massa'))
+  assert.ok(!open({ isAdmin: true, activeConnections: { ...allConnections, whatsappOfficial: false }, sidebarConfig: { showApiOficial: true } }).includes('/disparo-em-massa'))
+  assert.ok(!open({ isAdmin: true, activeConnections: allConnections, sidebarConfig: { showApiOficial: false } }).includes('/disparo-em-massa'))
+  assert.ok(!open({ isAdmin: true, activeConnections: allConnections, sidebarConfig: {} }).includes('/disparo-em-massa'))
 })
