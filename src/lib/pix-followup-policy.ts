@@ -55,6 +55,9 @@ function nonEmpty(value: string | null | undefined): boolean {
 
 export function isRealPendingPix(
   lead: PixFollowupLead,
+  // consentNotRequired ficou sem efeito (não há mais exigência de opt-in); o parâmetro
+  // continua aceito para não quebrar quem ainda o envia.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   options: { ignoreSwitchPause?: boolean; consentNotRequired?: boolean } = {},
 ): PixFollowupGateResult {
   if (lead.eventType !== 'pix' || lead.paymentType !== 'pix') {
@@ -80,14 +83,10 @@ export function isRealPendingPix(
   if (isOptOutPause(lead)) {
     return { eligible: false, reason: 'lead pausado por pedido de parar mensagens' }
   }
-  // Pix não pago da Kiwify da Isabela é aviso da própria compra e dispensa
-  // opt_in (decisão do Gastão, 12/11/2026); quem chama prova isso com a lista de
-  // permissão. Opt-out explícito bloqueia em qualquer caso.
-  if (
-    lead.whatsappConsentStatus !== 'opted_in'
-    && !(options.consentNotRequired === true && lead.whatsappConsentStatus !== 'opted_out')
-  ) {
-    return { eligible: false, reason: 'consentimento WhatsApp não confirmado' }
+  // Sem exigência de aceite (opt-in): ordem do Gastão em 04/12/2026. Só quem
+  // pediu para parar (opt-out) fica de fora.
+  if (lead.whatsappConsentStatus === 'opted_out') {
+    return { eligible: false, reason: 'contato pediu para não receber mensagens' }
   }
   return { eligible: true }
 }

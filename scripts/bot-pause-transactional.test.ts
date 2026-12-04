@@ -351,7 +351,8 @@ async function main() {
         await mk({ ...SWITCH_PAUSE, botPausedBy: 'optout_whatsapp', whatsappConsentStatus: 'opted_out' }, 'o1'),
         await mk({ ...SWITCH_PAUSE, botPausedBy: 'revisao_possivel_optout' }, 'o2'),
         await mk({ whatsappConsentStatus: 'opted_out' }, 'o3'),
-        // O convite do Portal nasce da conversa e continua exigindo opt_in.
+        // O convite do Portal nasce da conversa e não é evento de checkout: continua cancelado pelo gate de
+        // template do Portal (categoria), não por consentimento (o opt-in deixou de ser exigido em 04/12/2026).
         await mk({ whatsappConsentStatus: 'unknown' }, 'o5', 'isabela_portal_after_challenge', portalMsg.id),
       ]
       const exempt = await mk({ whatsappConsentStatus: 'unknown' }, 'o4')

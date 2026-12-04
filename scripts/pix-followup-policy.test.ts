@@ -22,9 +22,10 @@ const baseLead = {
   whatsappConsentStatus: 'opted_in',
 }
 
-test('Pix real pendente só passa com código, validade e consentimento explícito', () => {
+test('Pix real pendente passa com código e validade, sem exigir aceite; opt-out barra', () => {
   assert.deepEqual(isRealPendingPix(baseLead), { eligible: true })
-  assert.equal(isRealPendingPix({ ...baseLead, whatsappConsentStatus: 'unknown' }).eligible, false)
+  assert.deepEqual(isRealPendingPix({ ...baseLead, whatsappConsentStatus: 'unknown' }), { eligible: true })
+  assert.equal(isRealPendingPix({ ...baseLead, whatsappConsentStatus: 'opted_out' }).eligible, false)
   assert.equal(isRealPendingPix({ ...baseLead, pixCode: null }).eligible, false)
   assert.equal(isRealPendingPix({ ...baseLead, approvedDate: new Date() }).eligible, false)
 })
@@ -80,10 +81,11 @@ test('template aprovado precisa ser UTILITY e a chave é estável por pedido', (
   assert.equal(buildPixFollowupIdempotencyKey(292, 'pedido-interno-1'), 'pix_followup_60m:292:pedido-interno-1')
 })
 
-test('Pix da Isabela dispensa opt_in só quando quem chama prova a lista de permissão; opt-out segue barrando', () => {
+test('Pix não exige opt_in (ordem do Gastão, 04/12/2026); só o opt-out barra', () => {
   const unknown = { ...baseLead, whatsappConsentStatus: 'unknown' }
-  assert.equal(isRealPendingPix(unknown).eligible, false, 'sem a prova: gate de antes')
+  assert.deepEqual(isRealPendingPix(unknown), { eligible: true }, 'sem aceite: passa')
   assert.deepEqual(isRealPendingPix(unknown, { consentNotRequired: true }), { eligible: true })
+  assert.equal(isRealPendingPix({ ...baseLead, whatsappConsentStatus: 'opted_out' }).eligible, false)
   assert.equal(isRealPendingPix({ ...baseLead, whatsappConsentStatus: 'opted_out' }, { consentNotRequired: true }).eligible, false)
   assert.equal(isRealPendingPix({ ...unknown, botPaused: true, botPausedBy: 'Atendente Maria' }, { consentNotRequired: true, ignoreSwitchPause: true }).eligible, true)
   assert.equal(isRealPendingPix({ ...unknown, botPaused: true, botPausedBy: 'optout_whatsapp' }, { consentNotRequired: true, ignoreSwitchPause: true }).eligible, false)

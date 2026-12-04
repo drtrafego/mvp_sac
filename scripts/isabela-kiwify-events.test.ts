@@ -305,7 +305,7 @@ async function main() {
       assert.equal(sent.length, 0)
     })
 
-    await test('convite do Portal (não é evento Kiwify): o corte de data NÃO se aplica; resultado idêntico ao baseline (opt-in segue exigido)', async () => {
+    await test('convite do Portal (não é evento Kiwify): o corte de data NÃO se aplica; sem exigência de opt-in (só o opt-out bloqueia)', async () => {
       await reset()
       await setPauseSwitch({ companyId: isabela.id, scope: 'all', active: false, by: 'teste' })
       try {
@@ -331,11 +331,11 @@ async function main() {
         // Nenhum dos dois é cancelado pelo corte (comprou em 01/11, antes do corte).
         assert.doesNotMatch(a.error ?? '', /corte/)
         assert.doesNotMatch(b.error ?? '', /corte/)
-        // Baseline (origin/main, medido): o comprador com opted_in passa pelo gate de consentimento e é cancelado
-        // só pelo gate de template do Portal (categoryOk UTILITY x portalCategoryOk MARKETING, contradição que já
-        // existe no baseline e fica fora do escopo); sem opt_in segue cancelado por consentimento.
+        // O opt-in deixou de ser exigido (ordem do Gastão, 04/12/2026): os dois compradores passam pelo gate de
+        // consentimento e são cancelados só pelo gate de template do Portal (categoryOk UTILITY x portalCategoryOk
+        // MARKETING, contradição que já existia e fica fora do escopo).
         assert.match(a.error ?? '', /Template explícito/)
-        assert.match(b.error ?? '', /opted_in/)
+        assert.match(b.error ?? '', /Template explícito/)
       } finally {
         await setPauseSwitch({ companyId: isabela.id, scope: 'all', active: true, by: 'teste' })
       }
@@ -388,7 +388,7 @@ async function main() {
       assert.equal(lastParams(sent[0]).order_reference, '0a1b2c3d')
     })
 
-    await test('pausa geral continua bloqueando o que está fora da lista: job sem jobType, upsell e Portal sem opt_in', async () => {
+    await test('pausa geral continua bloqueando o que está fora da lista: job sem jobType, upsell e Portal', async () => {
       await reset()
       const [lead] = await db.insert(schema.recoveryLeads).values({
         companyId: isabela.id, platform: 'kiwify', eventType: 'compra_aprovada', phone: '5565999990012', name: 'Maria', status: 'pending',
@@ -407,7 +407,7 @@ async function main() {
       assert.equal(sent.length, 0)
     })
 
-    await test('outras empresas: jobType da Isabela em outro tenant sem opt_in segue cancelado; evento Kiwify de outro tenant não passa pelo corte nem pela isenção', async () => {
+    await test('outras empresas: Pix de outro tenant sem o template Pix aprovado é cancelado (a regra da Isabela não vale para ele); evento Kiwify de outro tenant não passa pelo corte nem pela isenção', async () => {
       await reset()
       const [lead] = await db.insert(schema.recoveryLeads).values({
         companyId: generic.id, platform: 'kiwify', eventType: 'pix', phone: '5551999990013', name: 'Outro', status: 'pending',
@@ -421,7 +421,7 @@ async function main() {
       assert.equal((await runCron()).sent, 0)
       const [after] = await db.select().from(schema.messageJobs).where(eq(schema.messageJobs.id, job.id))
       assert.equal(after.status, 'cancelled')
-      assert.match(after.error ?? '', /consentimento|opted_in/)
+      assert.match(after.error ?? '', /[Tt]emplate/)
 
       // Boleto antigo de outra empresa não sofre o corte da Isabela: o job é criado como antes.
       const gBoleto = (await db.insert(schema.recoverySequences).values({ companyId: generic.id, eventType: 'boleto', name: 'Boleto G', isActive: true }).returning())[0]

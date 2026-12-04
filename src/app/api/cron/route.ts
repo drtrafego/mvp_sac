@@ -10,7 +10,7 @@ import { agendaBlockedDates, companies, massDispatchBatches, massDispatchPhoneCo
 import { eq, lte, and, gt, desc, inArray, or, sql } from 'drizzle-orm'
 import { sendWhatsAppMessage } from '@/lib/whatsapp'
 import { markLeadContacted } from '@/lib/leads'
-import { isOptOutPause, isPauseBypassAllowed } from '@/lib/message-job-class'
+import { isOptOutPause } from '@/lib/message-job-class'
 import { MAX_JOBS_PER_RUN, checkMetaWindowForJob, calculateDispatchSpacingMs } from '@/lib/message-jobs-policy'
 import { executeAndRecordDispatch, type DispatchOutcome, type MessageSnapshot } from '@/lib/mass-dispatch'
 import { releaseCronDispatchLock, tryAcquireCronDispatchLock } from '@/lib/cron-advisory-lock'
@@ -645,34 +645,12 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
         continue
       }
 
-      // Eventos da Kiwify da Isabela (compra, boleto, Pix, cartão recusado) são
-      // avisos da própria compra e dispensam opt_in (decisão do Gastão,
-      // 12/11/2026); o opt-out acima já bloqueou quem pediu para parar. Qualquer
-      // outro job da Isabela (ex.: convite do Portal) segue exigindo opt_in.
-      const consentNotRequired = isabelaEventJob && isConsentExemptKiwifyEventJob(job.jobType)
-        && isPauseBypassAllowed(job, lead, companySlug)
-      if (isIsabelaJobType(job.jobType) && !consentNotRequired && lead.whatsappConsentStatus !== 'opted_in') {
-        await db.update(messageJobs).set({
-          status: 'cancelled',
-          error: 'Fluxo da Isabela cancelado: consentimento de WhatsApp não está opted_in',
-          processingStartedAt: null,
-        }).where(eq(messageJobs.id, job.id))
-        await db.insert(schema.sacAuditEvents).values({
-          companyId,
-          leadId: lead.id,
-          type: 'isabela_dispatch_blocked',
-          actorType: 'system',
-          actorId: 'isabela_flow_cron',
-          actorName: 'SAC Isabela',
-          referenceType: 'message_job',
-          referenceId: String(job.id),
-          payload: { reason: 'whatsapp_consent_not_opted_in', jobType: job.jobType },
-        }).catch(() => {})
-        continue
-      }
+      // Sem exigência de aceite (opt-in) de WhatsApp: ordem do Gastão em 04/12/2026
+      // ("tira esse opt-in, só deixa o opt-out para quando a pessoa não quiser").
+      // Só o opt-out, tratado acima, bloqueia o envio.
 
       if (job.jobType === PIX_FOLLOWUP_JOB_TYPE) {
-        const pixGate = isRealPendingPix(lead, { ignoreSwitchPause: true, consentNotRequired })
+        const pixGate = isRealPendingPix(lead, { ignoreSwitchPause: true })
         if (!pixGate.eligible) {
           await db.update(messageJobs).set({
             status: 'cancelled',

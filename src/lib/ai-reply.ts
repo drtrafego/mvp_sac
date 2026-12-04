@@ -44,8 +44,9 @@ async function scheduleIsabelaPortalTemplate(lead: typeof recoveryLeads.$inferSe
     }).catch(() => {})
   }
 
-  if (lead.whatsappConsentStatus !== 'opted_in') {
-    await auditBlock('consentimento_whatsapp_nao_confirmado')
+  // Só o opt-out bloqueia (ordem do Gastão, 04/12/2026: sem exigência de aceite).
+  if (lead.whatsappConsentStatus === 'opted_out') {
+    await auditBlock('contato_pediu_para_nao_receber')
     return
   }
 
