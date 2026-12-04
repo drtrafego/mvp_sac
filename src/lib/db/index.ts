@@ -240,6 +240,20 @@ export function ensureSchema(client: any): Promise<void> {
         await client`CREATE UNIQUE INDEX IF NOT EXISTS sac_audio_assets_company_idempotency_unique ON sac_audio_assets (company_id, idempotency_key)`
         await client`CREATE INDEX IF NOT EXISTS sac_audio_assets_company_lead_created_idx ON sac_audio_assets (company_id, lead_id, created_at)`
 
+        await client`
+          CREATE TABLE IF NOT EXISTS checkout_products (
+            id SERIAL PRIMARY KEY,
+            company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            platform TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            name TEXT,
+            variables JSONB NOT NULL DEFAULT '{}'::jsonb,
+            first_seen_at TIMESTAMP NOT NULL DEFAULT NOW(),
+            last_seen_at TIMESTAMP NOT NULL DEFAULT NOW()
+          )
+        `
+        await client`CREATE UNIQUE INDEX IF NOT EXISTS checkout_products_company_platform_external_unique ON checkout_products (company_id, platform, external_id)`
+
         await Promise.allSettled([
           // recovery_leads
           client`ALTER TABLE recovery_leads ADD COLUMN IF NOT EXISTS channel text DEFAULT 'whatsapp'`,

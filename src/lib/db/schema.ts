@@ -1178,6 +1178,22 @@ export const sacAudioAssets = pgTable('sac_audio_assets', {
   index('sac_audio_assets_company_lead_created_idx').on(table.companyId, table.leadId, table.createdAt),
 ])
 
+// Catálogo de produtos de checkout (Hotmart, Kiwify, Greenn, Zouti) por empresa.
+// Preenchido sozinho a cada evento recebido; `variables` guarda os valores que a
+// pessoa define por produto (link do grupo, área de membros etc.).
+export const checkoutProducts = pgTable('checkout_products', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }).notNull(),
+  platform: text('platform').notNull(),
+  externalId: text('external_id').notNull(),
+  name: text('name'),
+  variables: jsonb('variables').$type<Record<string, string>>().notNull().default({}),
+  firstSeenAt: timestamp('first_seen_at').notNull().defaultNow(),
+  lastSeenAt: timestamp('last_seen_at').notNull().defaultNow(),
+}, table => [
+  uniqueIndex('checkout_products_company_platform_external_unique').on(table.companyId, table.platform, table.externalId),
+])
+
 // Saúde operacional por empresa. A linha atual é atualizada a cada leitura do
 // painel; incidentes ficam separados para preservar o começo e a recuperação
 // de cada falha sem guardar segredos ou payloads de dependências.

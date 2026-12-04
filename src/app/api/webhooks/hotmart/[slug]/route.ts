@@ -2,6 +2,7 @@ import { getInheritedPauseFields } from '@/lib/bot-pause'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { companies, settings, recoverySequences, sequenceMessages, recoveryLeads, messageJobs, webhookReceived } from '@/lib/db/schema'
+import { recordCheckoutProduct } from '@/lib/checkout-products'
 import { eq, and, inArray, desc, sql } from 'drizzle-orm'
 import { sendWhatsAppMessage, formatBrazilianPhone } from '@/lib/whatsapp'
 import { selectRecoverySequence } from '@/lib/recovery-sequence'
@@ -353,6 +354,8 @@ export async function POST(
 
   const productId = data?.product?.ucode ?? data?.product?.id?.toString() ?? null
   const productName = data?.product?.name ?? null
+  // Catálogo de produtos da aba Automações de venda: melhor esforço, nunca derruba o webhook.
+  await recordCheckoutProduct({ companyId: company.id, platform: 'hotmart', externalId: productId, name: productName })
 
   // Busca sequências ativas para este tipo de evento
   const sequences = await db
