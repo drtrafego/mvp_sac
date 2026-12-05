@@ -429,6 +429,8 @@ function CanvasViewportController({
   )
 }
 
+const ignoreNodeClick = () => {}
+
 export interface FlowCanvasProps {
   state: EditorState
   problemas: readonly Problema[]
@@ -709,8 +711,10 @@ export function FlowCanvas({
                 preventScrolling={zoomUnlocked}
                 minZoom={0.6}
                 maxZoom={1.35}
-                // Sem arrastar/selecionar/conectar o React Flow desliga o clique nos blocos (pointer-events: none).
-                className="bg-transparent [&_.react-flow__node]:!pointer-events-auto"
+                // Sem arrastar/selecionar/conectar o React Flow põe pointer-events: none nos blocos; um onNodeClick
+                // (mesmo vazio) faz a biblioteca deixar o clique passar para o conteúdo do bloco.
+                onNodeClick={ignoreNodeClick}
+                className="bg-transparent [&_.react-flow__node]:pointer-events-auto!"
               >
                 <Background
                   variant={BackgroundVariant.Dots}
