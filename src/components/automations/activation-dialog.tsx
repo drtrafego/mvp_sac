@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { ActivationSummary } from './activation-summary'
 import { EngineBanner } from './engine-banner'
+import { GraphSimulationList } from './graph-simulation-list'
 import { PauseBanner } from './pause-banner'
 import { ProblemsList } from './problems-list'
 import { SimulationTable } from './simulation-table'
@@ -154,8 +155,14 @@ export function ActivationDialogBody({
           </section>
 
           <section className="space-y-2.5">
-            <h3 className="text-h3 font-semibold text-fg">Simulação dos próximos 7 dias</h3>
-            <SimulationTable simulacao={previa.simulacao} />
+            <h3 className="text-h3 font-semibold text-fg">
+              {previa.caminhos ? 'Simulação por caminhos' : 'Simulação dos próximos 7 dias'}
+            </h3>
+            {previa.caminhos ? (
+              <GraphSimulationList caminhos={previa.caminhos} />
+            ) : (
+              <SimulationTable simulacao={previa.simulacao} />
+            )}
           </section>
 
           <label

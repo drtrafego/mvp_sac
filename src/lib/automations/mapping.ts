@@ -262,7 +262,9 @@ export function rowsToFlowView(
     throw new RangeError(`No máximo ${MAX_FLOW_STEPS} blocos por automação.`)
   }
 
-  const orderedSteps = sortStepRowsByPosition(steps)
+  // Fatia 12: as linhas de pergunta (message_type 'condition') existem só para o motor de grafo. O fluxo que o resto do sistema lê
+  // (validação, simulação, editor em fila) é o "espelho" sem elas.
+  const orderedSteps = sortStepRowsByPosition(steps).filter(row => row.messageType !== 'condition')
   const relativeDelays = cumulativeToRelativeDelays(orderedSteps.map(step => step.delayMinutes))
   const triggerEvent = normalizeTrigger(rule.triggerEvent)
 

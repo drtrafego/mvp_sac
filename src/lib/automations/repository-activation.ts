@@ -50,7 +50,10 @@ import {
   type SimulationResult,
   type SummaryLine,
 } from './simulation'
-import { validateFlow, type Problema } from './validate'
+import { graphForView } from './graph-view'
+import { simulateGraph, type GraphSimulationResult } from './graph-simulation'
+import { validateGraphFlow } from './graph-validate'
+import { validateFlow, type Problema, type ValidateFlowContext } from './validate'
 
 const DAY_MS = 24 * 60 * 60_000
 const REVISION_CONFLICT_MESSAGE =
@@ -82,6 +85,8 @@ export interface ActivationEvaluation {
   avisos: Problema[]
   resumo: SummaryLine[]
   simulacao: SimulationResult
+  /** Fatia 12: simulação por caminhos (cada pergunta abre Sim e Não). Só em fluxo em grafo. */
+  caminhos?: GraphSimulationResult
   motor: EngineStatus
 }
 
@@ -94,6 +99,7 @@ export interface ActivationPreviewResult {
   avisos: Problema[]
   resumo: SummaryLine[]
   simulacao: SimulationResult
+  caminhos?: GraphSimulationResult
   motor: { estado: EngineStatus }
 }
 
@@ -481,20 +487,22 @@ export async function evaluateActivation(
   const automacao = rowsToFlowView(rule, steps)
   const flow = flowViewToFlowSave(automacao)
 
-  const problemasEditor = validateFlow(
-    flow,
-    {
-      modelos: buildSnapshotsMapFromStepRows(steps),
-      produtos: orderedProducts.map(product => ({
-        id: product.id,
-        platform: product.platform,
-        name: product.name ?? product.externalId,
-        variables: product.variables ?? {},
-      })),
-      whatsappProvider: companySettings.whatsappProvider,
-    },
-    'ativacao',
-  )
+  const validationContext: ValidateFlowContext = {
+    modelos: buildSnapshotsMapFromStepRows(steps),
+    produtos: orderedProducts.map(product => ({
+      id: product.id,
+      platform: product.platform,
+      name: product.name ?? product.externalId,
+      variables: product.variables ?? {},
+    })),
+    whatsappProvider: companySettings.whatsappProvider,
+  }
+  // Fatia 12: fluxo em grafo (flow_schema_version = 2) é validado com as regras do quadro (bloco solto, pergunta sem saída, tag vazia).
+  const quadro = graphForView(rule, automacao.etapas)
+  const problemasEditor =
+    quadro.versao === 2
+      ? validateGraphFlow(quadro.grafo, flow, validationContext, 'ativacao')
+      : validateFlow(flow, validationContext, 'ativacao')
 
   const motor = getEngineStatusForCompany(companyId, companySlug, env)
   const outrasRegrasRefs: ActivationRuleRef[] = otherActiveRules.map(other => ({
@@ -580,6 +588,18 @@ export async function evaluateActivation(
     blockedDates,
     now,
   })
+  const caminhos =
+    quadro.versao === 2
+      ? simulateGraph({
+          grafo: quadro.grafo,
+          fluxo: flow,
+          templateBodies,
+          produto: firstProduct
+            ? { nome: firstProduct.name ?? firstProduct.externalId, variaveis: firstProduct.variables ?? {} }
+            : null,
+          now,
+        })
+      : undefined
 
   const plataformaTemMotor =
     flow.gatilho.plataforma === null ||
@@ -603,6 +623,7 @@ export async function evaluateActivation(
     avisos,
     resumo,
     simulacao,
+    ...(caminhos ? { caminhos } : {}),
     motor,
   }
 }
@@ -624,6 +645,7 @@ export async function getActivationPreview(
     avisos: ev.avisos,
     resumo: ev.resumo,
     simulacao: ev.simulacao,
+    ...(ev.caminhos ? { caminhos: ev.caminhos } : {}),
     motor: { estado: ev.motor },
   }
 }

@@ -60,6 +60,8 @@ export interface BlockPanelProps {
   onNavigateInternal: (href: string) => void
   hideTitleHeader?: boolean
   statusRotulo?: string
+  /** Fatia 12: no quadro a ordem vem das linhas, então os botões de mover para cima e para baixo não existem. */
+  modoGrafo?: boolean
 }
 
 export function getSelectedBlockTitle(state: EditorState): string {
@@ -105,6 +107,7 @@ export function BlockPanel({
   onNavigateInternal,
   hideTitleHeader = false,
   statusRotulo = 'arquivada',
+  modoGrafo = false,
 }: BlockPanelProps) {
   const { selecionado, etapas } = state
   const cumulativeDelays = computeCumulativeDelays(etapas)
@@ -295,7 +298,7 @@ export function BlockPanel({
       {/* Rodapé de ações da etapa (mover / apagar) */}
       {(isMessage || isWait) && selectedStep && !somenteLeitura ? (
         <div className="pt-4 border-t border-line-subtle space-y-2">
-          <div className="grid grid-cols-2 gap-2">
+          <div className={modoGrafo ? 'hidden' : 'grid grid-cols-2 gap-2'}>
             <Button
               type="button"
               variant="outline"

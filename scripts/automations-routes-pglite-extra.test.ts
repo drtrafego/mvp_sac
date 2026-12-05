@@ -262,10 +262,16 @@ async function tryCreatePgliteHarness(): Promise<PgliteHarness | null> {
   const pg = inst.pg as { exec: (s: string) => Promise<unknown>; query: (s: string) => Promise<{ rows: unknown[] }> }
   const migration0051 = fs.readFileSync(new URL('../drizzle/0051_automation_rules.sql', import.meta.url), 'utf8')
   const migration0054 = fs.readFileSync(new URL('../drizzle/0054_automation_verify_step.sql', import.meta.url), 'utf8')
+  const migration0055 = fs.readFileSync(new URL('../drizzle/0055_automation_graph.sql', import.meta.url), 'utf8')
   await pg.exec(BASE_TEST_TABLES_SQL)
   await pg.exec(migration0051)
   // Fatia 11: em produção o ensureSchema troca os CHECKs de automation_steps (tipo 'verify' e posição até 12) logo depois da 0051.
   await pg.exec(migration0054)
+  // Fatia 12: este banco de teste tem um message_jobs mínimo e não tem automation_enrollments, então só entram as partes 1 e 2 da 0055
+  // (colunas do grafo em automation_rules e regra de tipo v3). As partes de message_jobs e o índice de inscrições rodam no harness do motor.
+  const [grafoDaRegra] = migration0055.split('-- 3. message_jobs')
+  assert.ok(grafoDaRegra.includes('flow_graph') && grafoDaRegra.includes('automation_steps_type_check_v2'))
+  await pg.exec(grafoDaRegra)
   return {
     db: inst.db as unknown as Record<string, unknown>,
     execSql: async sqlText => { await pg.exec(sqlText) },

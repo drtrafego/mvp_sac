@@ -29,6 +29,7 @@ import { renderMetaTemplate, renderMetaTemplateBody } from '@/lib/meta-template-
 import { isRecoveryTrigger, type AutomationTrigger } from './catalog'
 import {
   AUTOMATION_STOP_SCOPE,
+  AUTOMATION_CONDITION_STEP_TYPE,
   AUTOMATION_VERIFY_DONE_STATUS,
   AUTOMATION_VERIFY_STEP_TYPE,
   RECOVERY_TRIGGERS,
@@ -43,6 +44,7 @@ import {
   hasPhoneOptOut,
 } from './enroll'
 import { leadRowToTemplateLead } from './example-lead'
+import { advanceGraphAfterDecision, evaluateGraphCondition } from './graph-engine'
 import {
   AutomationJobSnapshotSchema,
   type AutomationJobSnapshot,
@@ -86,6 +88,15 @@ export type AutomationJobDecision =
   | { action: 'cancel'; code: AutomationBlockCode; reason: string; stop?: AutomationStopReason }
   // Fatia 11: etapa "Verificar compra" conferida e a pessoa NÃO comprou. Nada é enviado; o job vira 'checked' e o fluxo segue.
   | { action: 'verified'; enrollmentId: number; ruleId: number; stepPosition?: number }
+  // Fatia 12 (grafo): "Verificar compra" ou pergunta decidida. Nada é enviado; o job vira 'checked' e o avanço cria o bloco da saída escolhida.
+  | {
+      action: 'decided'
+      enrollmentId: number
+      ruleId: number
+      leadId: number
+      nodeKey: string
+      ramo: 'sim' | 'nao'
+    }
 
 export interface EvaluateAutomationJobInput {
   job: typeof messageJobs.$inferSelect
@@ -508,6 +519,19 @@ export async function evaluateAutomationJob(
       `)
 
       if (extractRows<{ found: number }>(paidResult).length > 0) {
+        // Fatia 12: em fluxo em grafo a resposta SIM de "Verificar compra" segue a saída "Sim" (que pode levar a outro bloco ou acabar).
+        // Nada é cancelado aqui. A opção visível "Parar quando a pessoa pagar" (stop_on.pagamento) continua valendo como sempre
+        // para os blocos de mensagem.
+        if (snapshot.graph === true && isVerifyStep) {
+          return {
+            action: 'decided',
+            enrollmentId: enrollment.id,
+            ruleId: rule.id,
+            leadId: lead.id,
+            nodeKey: snapshot.stepKey,
+            ramo: 'sim',
+          }
+        }
         await cancelEnrollmentsOnStop({
           companyId: input.company.id,
           companySlug: input.company.slug,
@@ -591,7 +615,7 @@ export async function evaluateAutomationJob(
 
   // Portões 10 e 11: ordem dos passos e espaçamento mínimo de 5 min em relação a passos anteriores.
   // position é a posição no editor (pode ser 3 com a 2 desligada); comparamos sempre position menor.
-  const siblingsResult = await db.execute<{
+  const siblingsResult = snapshot.graph === true ? [] : await db.execute<{
     id: number
     status: string | null
     step_position: number | null
@@ -697,6 +721,34 @@ export async function evaluateAutomationJob(
         reason: windowDecision.reason,
         retryAt: windowDecision.retryAt,
       }
+    }
+  }
+
+  // Fatia 12 (grafo): chegar aqui significa que nenhuma parada vale e a janela da automação está aberta.
+  //  - "Verificar compra": a pessoa NÃO comprou (portão 7), segue a saída "Não".
+  //  - Pergunta ("respondeu depois do evento?" e "tem a tag?"): uma consulta decide Sim ou Não.
+  // Nada é enviado nem conta no limite por contato. O avanço (graph-engine.ts) cria o bloco da saída escolhida na mesma instrução SQL.
+  if (
+    snapshot.graph === true &&
+    (snapshot.messageType === AUTOMATION_VERIFY_STEP_TYPE || snapshot.messageType === AUTOMATION_CONDITION_STEP_TYPE)
+  ) {
+    const ramo: 'sim' | 'nao' =
+      snapshot.messageType === AUTOMATION_VERIFY_STEP_TYPE || !snapshot.condition
+        ? 'nao'
+        : await evaluateGraphCondition({
+            companyId: input.company.id,
+            leadId: lead.id,
+            condicao: snapshot.condition,
+            phoneVariants,
+            eventIso: eventOccurredAtIso,
+          })
+    return {
+      action: 'decided',
+      enrollmentId: enrollment.id,
+      ruleId: rule.id,
+      leadId: lead.id,
+      nodeKey: snapshot.stepKey,
+      ramo,
     }
   }
 
@@ -1012,6 +1064,23 @@ export async function applyAutomationDecision(
   // Empresa do laço do cron: o fechamento da inscrição só vale dentro dela (nunca cruza empresas).
   companyId: number,
 ): Promise<void> {
+  // Fatia 12 (grafo): pergunta decidida. UMA instrução SQL marca o job como 'checked' (só se ainda 'processing'), cria o bloco da saída
+  // escolhida e, se o caminho acabou, fecha a inscrição. Um cancelamento concorrente (por exemplo "pagou" vindo do webhook) vence.
+  if (decision.action === 'decided') {
+    await advanceGraphAfterDecision({
+      companyId,
+      enrollmentId: decision.enrollmentId,
+      ruleId: decision.ruleId,
+      leadId: decision.leadId,
+      jobId: job.id,
+      nodeKey: decision.nodeKey,
+      ramo: decision.ramo,
+      modo: 'condicao',
+      now,
+    })
+    return
+  }
+
   // Fatia 11: verificação concluída sem compra. Não é envio nem cancelamento: status próprio 'checked'. O UPDATE só vale se o job
   // ainda está em 'processing' (um cancelamento concorrente, por exemplo "pagou" vindo do webhook, vence).
   if (decision.action === 'verified') {
@@ -1162,10 +1231,27 @@ export async function recordAutomationSent(args: {
     )
   await markLeadContacted(decision.lead.id, outcome.sentAt)
 
-  // 3. Fecha a inscrição como 'concluida' quando não restam jobs pendentes/em processamento.
+  // 3. Fila: fecha a inscrição como 'concluida' quando não restam jobs pendentes/em processamento.
+  //    Grafo (fatia 12): o próximo bloco só nasce agora. O avanço cria o seguinte (com a espera contada a partir do envio) ou fecha a
+  //    inscrição se o caminho acabou. Se este passo falhar depois do envio, o job já está 'sent' e o reconciliador do cron refaz o avanço.
   const enrollmentId = job.automationEnrollmentId ?? decision.enrollmentId
+  const graphSnapshot = job.messageSnapshot !== undefined ? parseJobSnapshotForDispatch(job.messageSnapshot) : null
   if (enrollmentId != null) {
-    await finalizeEnrollmentIfDone(enrollmentId, outcome.sentAt, decision.lead.companyId)
+    if (graphSnapshot?.graph === true) {
+      await advanceGraphAfterDecision({
+        companyId: decision.lead.companyId,
+        enrollmentId,
+        ruleId: decision.ruleId,
+        leadId: decision.lead.id,
+        jobId: job.id,
+        nodeKey: graphSnapshot.stepKey,
+        ramo: 'saida',
+        modo: 'envio',
+        now: outcome.sentAt,
+      })
+    } else {
+      await finalizeEnrollmentIfDone(enrollmentId, outcome.sentAt, decision.lead.companyId)
+    }
   }
 
   // 4. Auditoria sem PII (apenas ids, posição da etapa e tipo de mensagem).

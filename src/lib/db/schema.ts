@@ -650,6 +650,9 @@ export const messageJobs = pgTable('message_jobs', {
   automationRuleId: integer('automation_rule_id').references(() => automationRules.id, { onDelete: 'set null' }),
   automationStepId: integer('automation_step_id'),
   automationEnrollmentId: integer('automation_enrollment_id').references(() => automationEnrollments.id, { onDelete: 'set null' }),
+  // Fatia 12 (grafo): de qual bloco o envio nasceu (step_key) e por qual saída a pessoa seguiu ('saida', 'sim' ou 'nao'). Nulos na fila.
+  automationNodeKey: text('automation_node_key'),
+  automationBranch: text('automation_branch'),
   retryCount: integer('retry_count').notNull().default(0),
   processingStartedAt: timestamp('processing_started_at'),
   createdAt: timestamp('created_at').defaultNow(),
@@ -658,6 +661,8 @@ export const messageJobs = pgTable('message_jobs', {
   uniqueIndex('message_jobs_idempotency_key_unique').on(table.idempotencyKey),
   index('message_jobs_automation_enrollment_idx').on(table.automationEnrollmentId).where(sql`${table.automationEnrollmentId} is not null`),
   index('message_jobs_automation_rule_created_idx').on(table.automationRuleId, table.createdAt).where(sql`${table.automationRuleId} is not null`),
+  // Fatia 12: um bloco do grafo nunca nasce duas vezes para a mesma inscrição (idempotência do avanço e do reconciliador).
+  uniqueIndex('message_jobs_automation_node_unique').on(table.automationEnrollmentId, table.automationNodeKey).where(sql`${table.automationNodeKey} is not null`),
 ])
 
 export const massDispatchPhoneCooldowns = pgTable('mass_dispatch_phone_cooldowns', {
@@ -1258,6 +1263,9 @@ export const automationRules = pgTable('automation_rules', {
   maxPerContact24h: integer('max_per_contact_24h').notNull().default(2),
   version: integer('version').notNull().default(1),
   revision: integer('revision').notNull().default(1),
+  // Fatia 12: 1 = fluxo em fila (motor de sempre); 2 = fluxo em grafo (blocos soltos e linhas). flow_graph guarda o desenho e as posições.
+  flowSchemaVersion: integer('flow_schema_version').notNull().default(1),
+  flowGraph: jsonb('flow_graph'),
   createdBy: text('created_by'),
   updatedBy: text('updated_by'),
   activatedBy: text('activated_by'),
@@ -1274,6 +1282,7 @@ export const automationRules = pgTable('automation_rules', {
   check('automation_rules_status_check', sql`${table.status} in ('rascunho','ativa','pausada','arquivada')`),
   check('automation_rules_max_contact_check', sql`${table.maxPerContact24h} between 1 and 5`),
   check('automation_rules_product_ids_array_check', sql`jsonb_typeof(${table.productIds}) = 'array'`),
+  check('automation_rules_flow_version_check', sql`${table.flowSchemaVersion} in (1,2)`),
 ])
 
 // Etapas de uma regra de automação (cada bloco "Esperar + Mensagem" gera uma linha).
@@ -1303,7 +1312,7 @@ export const automationSteps = pgTable('automation_steps', {
   }).onDelete('cascade'),
   index('automation_steps_rule_position_idx').on(table.ruleId, table.position),
   index('automation_steps_company_rule_idx').on(table.companyId, table.ruleId),
-  check('automation_steps_type_check_v2', sql`${table.messageType} in ('template','text','verify')`),
+  check('automation_steps_type_check_v2', sql`${table.messageType} in ('template','text','verify','condition')`),
   check('automation_steps_position_check_v2', sql`${table.position} between 1 and 12`),
   check('automation_steps_delay_check', sql`${table.delayMinutes} between 0 and 43200`),
 ])

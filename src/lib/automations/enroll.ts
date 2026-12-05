@@ -30,6 +30,7 @@ import {
   mapHotmartAutomationEvent,
   type HotmartAutomationEventInput,
 } from './hotmart-triggers'
+import { graphStartSteps } from './graph-engine'
 import { buildJobSnapshot } from './job-snapshot'
 import {
   buildEventKey,
@@ -465,7 +466,7 @@ export async function enrollFromPlatformEvent(
   }
 
   // 8. Etapas ativas da regra, ordenadas por posição.
-  const activeSteps = await db
+  const activeStepRows = await db
     .select()
     .from(automationSteps)
     .where(
@@ -476,6 +477,10 @@ export async function enrollFromPlatformEvent(
       ),
     )
     .orderBy(asc(automationSteps.position))
+  // Fatia 12: em fluxo em grafo (flow_schema_version = 2) só o PRIMEIRO bloco ligado ao gatilho vira envio agora, com a espera até ele
+  // contada desde o evento. Os blocos seguintes nascem quando o anterior for decidido (graph-engine.ts). Em fila nada muda.
+  const activeSteps =
+    rule.flowSchemaVersion === 2 ? graphStartSteps(rule.flowGraph, activeStepRows) : activeStepRows
 
   if (activeSteps.length === 0) {
     return await recordEnrollSkipped({
@@ -585,13 +590,15 @@ export async function enrollFromPlatformEvent(
         templateSnapshot: step.templateSnapshot ?? null,
         content: step.content,
       },
-      totalSteps: activeSteps.length,
+      totalSteps: Math.max(1, Math.min(12, activeStepRows.length)),
       eventOccurredAt: eventAt,
+      graph: rule.flowSchemaVersion === 2,
     })
 
     return {
       step_key: plannedStep.stepKey,
       step_id: plannedStep.stepId,
+      node_key: rule.flowSchemaVersion === 2 ? plannedStep.stepKey : null,
       scheduled_for: plannedStep.scheduledFor.toISOString(),
       snapshot,
     }
@@ -666,7 +673,7 @@ export async function enrollFromPlatformEvent(
     ins AS (
       INSERT INTO message_jobs
         (lead_id, scheduled_for, status, check_before_send, job_type, idempotency_key,
-         message_snapshot, automation_rule_id, automation_step_id, automation_enrollment_id)
+         message_snapshot, automation_rule_id, automation_step_id, automation_enrollment_id, automation_node_key)
       SELECT
         ${input.lead.id},
         (v.scheduled_for)::timestamp,
@@ -677,10 +684,11 @@ export async function enrollFromPlatformEvent(
         v.snapshot,
         ${rule.id},
         v.step_id,
-        enr.id
+        enr.id,
+        v.node_key
       FROM enr
       CROSS JOIN jsonb_to_recordset(${stepsJson}::jsonb)
-        AS v(step_key text, step_id int, scheduled_for text, snapshot jsonb)
+        AS v(step_key text, step_id int, scheduled_for text, snapshot jsonb, node_key text)
       ON CONFLICT (idempotency_key) DO NOTHING
       RETURNING id
     )

@@ -21,10 +21,9 @@ import {
   RefreshCw,
   Workflow,
 } from 'lucide-react'
-import { blockLabel, canAddBlock, type AddBlockKind } from '@/lib/automations/flow-steps'
+import { blockLabel } from '@/lib/automations/flow-steps'
 import { templateMapKey } from '@/lib/automations/mapping'
 import {
-  FlowSaveSchema,
   type AutomationTemplateComponent,
   type AutomationTemplateSnapshot,
   type CheckedTemplateSummary,
@@ -33,6 +32,10 @@ import {
   type Trigger,
 } from '@/lib/automations/schemas'
 import { countProblems, validateFlow, type ValidateFlowContext } from '@/lib/automations/validate'
+import type { GraphCondition } from '@/lib/automations/flow-graph'
+import type { NodeCounter } from '@/lib/automations/graph-history'
+import { FlowSaveV2Schema, planGraphSave } from '@/lib/automations/graph-save'
+import { validateGraphFlow } from '@/lib/automations/graph-validate'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -44,16 +47,22 @@ import {
 } from '@/components/ui/dialog'
 import { PageHeader } from '@/components/ui/page-header'
 import { Sheet } from '@/components/ui/sheet'
-import { BlockPanel, getSelectedBlockTitle } from './block-panel'
-import { FlowCanvas } from './flow-canvas'
+import { GraphBlockPanel, getGraphSelectedTitle } from './graph-block-panel'
+import { GraphCanvas, newGraphKey } from './graph-canvas'
 import {
-  createEmptyEditorState,
-  flowReducer,
   toApiFlow,
   type FlowFocusTarget,
   type StepPatch,
   type WaitUnit,
 } from './flow-reducer'
+import {
+  createEmptyGraphState,
+  emptyGraph,
+  graphReducer,
+  toApiGraphFlow,
+  whyCannotAdd,
+  type AddGraphKind,
+} from './graph-state'
 import { ActivationDialog } from './activation-dialog'
 import { EngineBanner } from './engine-banner'
 import { PauseBanner, readPausaGeralFromMotor, shouldShowEditorPauseBanner } from './pause-banner'
@@ -242,7 +251,10 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
   const focusTargetRef = useRef<((target: FlowFocusTarget) => void) | null>(null)
   const lastOpenedMobileTargetRef = useRef<FlowFocusTarget | null>(null)
 
-  const [state, dispatch] = useReducer(flowReducer, id, createEmptyEditorState)
+  // Fatia 12: o estado é o do fluxo de sempre (state, mesmas ações) mais o quadro (blocos soltos, posições e linhas).
+  const [graphState, dispatch] = useReducer(graphReducer, id, createEmptyGraphState)
+  const state = graphState.base
+  const [contadores, setContadores] = useState<ReadonlyMap<string, NodeCounter>>(() => new Map())
   const [catalog, setCatalog] = useState<AutomationCatalogResponseDto | null>(null)
   const [somenteLeitura, setSomenteLeitura] = useState(false)
   const [metaTemplates, setMetaTemplates] = useState<MetaTemplateOption[]>([])
@@ -385,8 +397,9 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
         setSomenteLeitura(Boolean(detailPayload.somenteLeitura))
         setSavedSnapshotsByStepKey(extractSavedSummariesMap(detailPayload.automacao))
         dispatch({
-          type: 'CARREGAR',
+          type: 'GRAFO_CARREGAR',
           view: detailPayload.automacao,
+          grafo: detailPayload.grafo ?? emptyGraph(),
           selecionar: null,
         })
         setLoading(false)
@@ -403,6 +416,21 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
       controller.abort()
     }
   }, [id, reloadToken])
+
+  // Fatia 12: quantas pessoas passaram por cada bloco (só leitura; só depois que a automação saiu de rascunho).
+  const statusDoFluxo = state.status
+  useEffect(() => {
+    if (loading || statusDoFluxo === 'rascunho') return
+    const controller = new AbortController()
+    fetch(`/api/automacoes/${id}/caminhos`, { signal: controller.signal })
+      .then(resposta => (resposta.ok ? resposta.json() : null))
+      .then((dados: { contadores?: NodeCounter[] } | null) => {
+        if (!dados || !Array.isArray(dados.contadores)) return
+        setContadores(new Map(dados.contadores.map(item => [item.chave, item])))
+      })
+      .catch(() => undefined)
+    return () => controller.abort()
+  }, [id, loading, statusDoFluxo, reloadToken])
 
   // Monta o contexto de validação no navegador (seção 3.4)
   const validationContext = useMemo<ValidateFlowContext>(() => {
@@ -471,9 +499,28 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
   }, [catalog, metaTemplates, metaTemplatesStatus, savedSnapshotsByStepKey, state.etapas])
 
   const problemas = useMemo(
-    () => validateFlow(toApiFlow(state), validationContext),
-    [state, validationContext],
+    () => {
+      const plano = planGraphSave(toApiGraphFlow(graphState))
+      // Fila (cada bloco tem no máximo uma saída ligada em cadeia): exatamente a validação de sempre.
+      if (plano.ok && plano.extra.schemaVersion === 1) return validateFlow(plano.flow, validationContext)
+      return validateGraphFlow(
+        graphState.grafo,
+        plano.ok ? plano.flow : toApiFlow(graphState.base),
+        validationContext,
+      )
+    },
+    [graphState, validationContext],
   )
+
+  // Rótulo dos blocos do quadro que não são etapas, para a lista de pontos a resolver.
+  const rotulosDoQuadro = useMemo(() => {
+    const mapa = new Map<string, string>()
+    for (const no of graphState.grafo.nos) {
+      if (no.tipo === 'espera') mapa.set(no.chave, 'Esperar')
+      else if (no.tipo === 'condicao') mapa.set(no.chave, 'Pergunta')
+    }
+    return mapa
+  }, [graphState.grafo])
 
   const { erros: errosCount, avisos: avisosCount } = useMemo(
     () => countProblems(problemas),
@@ -483,8 +530,8 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
   const handleSave = useCallback(async () => {
     if (somenteLeitura || state.salvando || !state.sujo) return
 
-    const apiFlow = toApiFlow(state)
-    const parsed = FlowSaveSchema.safeParse(apiFlow)
+    const apiFlow = toApiGraphFlow(graphState)
+    const parsed = FlowSaveV2Schema.safeParse(apiFlow)
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0]
       const msg =
@@ -497,7 +544,7 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
         dispatch({ type: 'SELECIONAR', alvo: 'regras' })
       } else if (firstIssue?.path[0] === 'etapas' && state.etapas.length > 0) {
         const lastStep = state.etapas[state.etapas.length - 1]
-        dispatch({ type: 'SELECIONAR', alvo: `espera:${lastStep.chave}` })
+        dispatch({ type: 'SELECIONAR', alvo: `mensagem:${lastStep.chave}` })
       }
       return
     }
@@ -539,14 +586,20 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
 
       setSavedSnapshotsByStepKey(extractSavedSummariesMap(payload.automacao))
       setSaveWarnings(Array.isArray(payload.avisos) ? payload.avisos : [])
-      dispatch({ type: 'SALVO', view: payload.automacao, enviado: apiFlow })
+      dispatch({
+        type: 'GRAFO_SALVO',
+        view: payload.automacao,
+        grafo: payload.grafo ?? apiFlow.grafo,
+        enviado: toApiFlow(graphState.base),
+        grafoEnviado: apiFlow.grafo,
+      })
       setLiveMessage('Rascunho salvo.')
     } catch {
       const msg = 'Erro de conexão ao salvar o rascunho. Tente novamente.'
       dispatch({ type: 'ERRO_SALVAR', mensagem: msg })
       setLiveMessage(msg)
     }
-  }, [somenteLeitura, state])
+  }, [somenteLeitura, graphState])
 
   const showToast = useCallback((next: LifecycleToastData) => {
     setToast(next)
@@ -758,10 +811,18 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
   }, [handleSave])
 
   const handleSelectBlock = useCallback(
-    (alvo: FlowFocusTarget) => {
-      dispatch({ type: 'SELECIONAR', alvo })
+    (alvo: FlowFocusTarget | null) => {
+      if (alvo === null) {
+        dispatch({ type: 'SELECIONAR', alvo: null })
+        return
+      }
+      // No quadro todo bloco (inclusive Esperar e Pergunta) é selecionado como "mensagem:<chave>".
+      const destino: FlowFocusTarget = alvo.startsWith('espera:')
+        ? `mensagem:${alvo.slice('espera:'.length)}`
+        : alvo
+      dispatch({ type: 'SELECIONAR', alvo: destino })
       if (isMobile) {
-        lastOpenedMobileTargetRef.current = alvo
+        lastOpenedMobileTargetRef.current = destino
         setMobileSheetOpen(true)
       }
     },
@@ -778,31 +839,30 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
     }
   }, [])
 
-  const handleAddMessage = useCallback(
-    (depoisDe: string | null, tipo: AddBlockKind) => {
+  const handleAddGraphBlock = useCallback(
+    (
+      tipo: AddGraphKind,
+      posicao: { x: number; y: number },
+      ligarDe?: { de: string; saida: 'saida' | 'sim' | 'nao' },
+    ) => {
       if (somenteLeitura) return
-      if (!canAddBlock(state.etapas, tipo, state.gatilho.evento)) return
-      const currentIdx = depoisDe
-        ? state.etapas.findIndex(step => step.chave === depoisDe)
-        : -1
-      const newPosition = depoisDe ? (currentIdx >= 0 ? currentIdx + 2 : state.etapas.length + 1) : 1
-      const newKey =
-        typeof globalThis.crypto?.randomUUID === 'function'
-          ? globalThis.crypto.randomUUID()
-          : undefined
-      dispatch({ type: 'ADICIONAR_MENSAGEM', depoisDe, tipo, chave: newKey })
-      setLiveMessage(
-        tipo === 'verificar'
-          ? `Verificar compra adicionado na posição ${newPosition}.`
-          : `Mensagem adicionada na posição ${newPosition}.`,
-      )
+      const motivo = whyCannotAdd(graphState, tipo)
+      if (motivo) {
+        setLiveMessage(motivo)
+        return
+      }
+      const chave = newGraphKey()
+      dispatch({ type: 'GRAFO_ADICIONAR', tipo, chave, x: posicao.x, y: posicao.y, ligarDe })
+      setLiveMessage('Bloco adicionado ao quadro.')
       if (isMobile) {
-        if (newKey) lastOpenedMobileTargetRef.current = `mensagem:${newKey}`
+        lastOpenedMobileTargetRef.current = `mensagem:${chave}`
         setMobileSheetOpen(true)
       }
     },
-    [isMobile, somenteLeitura, state.etapas, state.gatilho.evento],
+    [graphState, isMobile, somenteLeitura],
   )
+
+  const handleGraphAviso = useCallback((mensagem: string) => setLiveMessage(mensagem), [])
 
   const handleMoveStep = useCallback(
     (chave: string, direcao: -1 | 1) => {
@@ -812,22 +872,6 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
       const toIndex = fromIndex + direcao
       if (toIndex < 0 || toIndex >= state.etapas.length) return
       dispatch({ type: 'MOVER', chave, direcao })
-      setLiveMessage(
-        `${blockLabel(state.etapas, fromIndex)} movido para a posição ${toIndex + 1}.`,
-      )
-    },
-    [somenteLeitura, state.etapas],
-  )
-
-  // Arrastar no canvas: o bloco vai para a posição `indice`. A ordem manda, o desenho acompanha.
-  const handleMoveStepTo = useCallback(
-    (chave: string, indice: number) => {
-      if (somenteLeitura) return
-      const fromIndex = state.etapas.findIndex(step => step.chave === chave)
-      if (fromIndex === -1) return
-      const toIndex = Math.max(0, Math.min(state.etapas.length - 1, indice))
-      if (toIndex === fromIndex) return
-      dispatch({ type: 'MOVER_PARA', chave, indice: toIndex })
       setLiveMessage(
         `${blockLabel(state.etapas, fromIndex)} movido para a posição ${toIndex + 1}.`,
       )
@@ -845,7 +889,7 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
         ? 'regras'
         : `mensagem:${remaining[Math.min(Math.max(0, deletedIndex), remaining.length - 1)].chave}`
 
-    dispatch({ type: 'APAGAR', chave: keyToDelete })
+    dispatch({ type: 'GRAFO_APAGAR', chave: keyToDelete })
     setDeleteStepKey(null)
     setLiveMessage('Bloco apagado.')
     if (isMobile) {
@@ -895,6 +939,14 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
 
   const handleChangeStep = useCallback((chave: string, parcial: StepPatch) => {
     dispatch({ type: 'MUDAR_ETAPA', chave, parcial })
+  }, [])
+
+  const handleChangeGraphWait = useCallback((chave: string, valor: number, unidade: WaitUnit) => {
+    dispatch({ type: 'GRAFO_ESPERA', chave, valor, unidade })
+  }, [])
+
+  const handleChangeCondition = useCallback((chave: string, condicao: GraphCondition) => {
+    dispatch({ type: 'GRAFO_CONDICAO', chave, condicao })
   }, [])
 
   if (loading) {
@@ -1110,24 +1162,35 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
 
       {/* Grid principal: canvas à esquerda + painel lateral sticky à direita no desktop */}
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_420px] gap-6 items-start">
-        <FlowCanvas
-          state={state}
+        <GraphCanvas
+          grafo={graphState.grafo}
+          etapas={state.etapas}
+          evento={state.gatilho.evento}
           problemas={problemas}
-          produtosCatalogo={catalog?.produtos ?? []}
+          selecionado={state.selecionado}
           somenteLeitura={somenteLeitura}
+          contadores={contadores}
+          aviso={graphState.aviso}
+          motivoNaoAdicionar={tipo => whyCannotAdd(graphState, tipo)}
           onSelect={handleSelectBlock}
-          onAdd={handleAddMessage}
-          onMove={handleMoveStep}
-          onMoveTo={handleMoveStepTo}
+          onMove={(chave, x, y) => dispatch({ type: 'GRAFO_MOVER', chave, x, y })}
+          onConnect={(de, saida, para) => dispatch({ type: 'GRAFO_CONECTAR', de, saida, para })}
+          onDisconnect={id => dispatch({ type: 'GRAFO_DESCONECTAR', id })}
+          onAdd={handleAddGraphBlock}
           onRequestDelete={chave => setDeleteStepKey(chave)}
-          focusTargetRef={focusTargetRef}
+          onOrganizar={() => dispatch({ type: 'GRAFO_ORGANIZAR' })}
+          onAviso={handleGraphAviso}
+          onAvisoLimpar={() => dispatch({ type: 'GRAFO_AVISO_LIMPAR' })}
         />
 
         <aside
           aria-label="Configurações do bloco selecionado"
           className="hidden lg:block sticky top-4 max-h-[calc(100vh-2rem)] overflow-y-auto scroll-thin"
         >
-          <BlockPanel
+          <GraphBlockPanel
+            grafo={graphState.grafo}
+            onChangeGraphWait={handleChangeGraphWait}
+            onChangeCondition={handleChangeCondition}
             state={state}
             problemas={problemas}
             produtosCatalogo={catalog?.produtos ?? []}
@@ -1181,10 +1244,13 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
         open={isMobile && mobileSheetOpen && state.selecionado !== null}
         onOpenChange={handleMobileSheetOpenChange}
         side="bottom"
-        title={getSelectedBlockTitle(state)}
+        title={getGraphSelectedTitle(graphState)}
       >
         <div className="overflow-y-auto p-4 scroll-thin">
-          <BlockPanel
+          <GraphBlockPanel
+            grafo={graphState.grafo}
+            onChangeGraphWait={handleChangeGraphWait}
+            onChangeCondition={handleChangeCondition}
             state={state}
             problemas={problemas}
             produtosCatalogo={catalog?.produtos ?? []}
@@ -1228,6 +1294,7 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
               <ProblemsList
                 problemas={problemas}
                 etapas={state.etapas}
+                rotulos={rotulosDoQuadro}
                 onSelectBlock={target => {
                   setProblemsDialogOpen(false)
                   handleSelectBlock(target)

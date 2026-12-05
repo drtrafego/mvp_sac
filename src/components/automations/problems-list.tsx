@@ -24,9 +24,13 @@ export function getProblemFocusTarget(problema: Problema): FlowFocusTarget {
 export function getProblemBlockLabel(
   problema: Problema,
   etapas?: readonly { chave: string; tipo?: 'modelo' | 'texto' | 'verificar_compra' }[],
+  // Fatia 12: rótulo dos blocos do quadro que não são etapas (Esperar e Pergunta), por chave.
+  rotulos?: ReadonlyMap<string, string>,
 ): string {
   if (problema.bloco === 'gatilho') return 'Gatilho'
   if (problema.bloco === 'regras') return 'Regras de envio'
+  const rotuloDoQuadro = rotulos?.get(problema.bloco)
+  if (rotuloDoQuadro) return rotuloDoQuadro
 
   const stepIndex = etapas?.findIndex(step => step.chave === problema.bloco) ?? -1
   const stepLabel =
@@ -45,6 +49,7 @@ export interface ProblemsListProps {
   compact?: boolean
   onSelectBlock?: (target: FlowFocusTarget) => void
   className?: string
+  rotulos?: ReadonlyMap<string, string>
 }
 
 export function ProblemsList({
@@ -53,6 +58,7 @@ export function ProblemsList({
   compact = false,
   onSelectBlock,
   className,
+  rotulos,
 }: ProblemsListProps) {
   if (problemas.length === 0) return null
 
@@ -69,7 +75,7 @@ export function ProblemsList({
       {sorted.map((problema, index) => {
         const isError = problema.gravidade === 'erro'
         const target = getProblemFocusTarget(problema)
-        const blockLabel = getProblemBlockLabel(problema, etapas)
+        const blockLabel = getProblemBlockLabel(problema, etapas, rotulos)
         const itemClass = cn(
           'w-full rounded-xl border text-left transition-colors flex items-start gap-2.5',
           compact ? 'px-3 py-2 text-micro' : 'px-3.5 py-2.5 text-micro',

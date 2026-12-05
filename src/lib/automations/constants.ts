@@ -36,6 +36,11 @@ export const AUTOMATION_VERIFY_STEP_TYPE = 'verify'
 // contam esses dois globalmente.
 export const AUTOMATION_VERIFY_DONE_STATUS = 'checked'
 
+// Fatia 12 (fluxo em grafo): bloco de PERGUNTA ("a pessoa respondeu?" e "a pessoa tem a tag X?"). Valor gravado em
+// automation_steps.message_type e em message_snapshot.messageType. A configuração da pergunta mora em automation_steps.content (JSON)
+// e é copiada para message_snapshot.condition na hora de criar o envio.
+export const AUTOMATION_CONDITION_STEP_TYPE = 'condition'
+
 // Fatia 10 (decisão do dono, 05/12/2026): não existe mais horário global de envio. Cada automação tem a sua janela
 // opcional (send_window) e, sem janela, não há restrição de horário.
 

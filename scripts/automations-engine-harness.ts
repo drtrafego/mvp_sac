@@ -126,6 +126,7 @@ export async function createAutomationEngineHarness(
     await pg.exec(readMigrationSql('0051_automation_rules.sql'))
     await pg.exec(readMigrationSql('0052_automation_enrollments.sql'))
     await pg.exec(readMigrationSql('0054_automation_verify_step.sql'))
+    await pg.exec(readMigrationSql('0055_automation_graph.sql'))
 
     // createSacTestDatabase cria message_jobs a partir do schema.ts já com as 3 colunas novas,
     // mas sem FKs; recriamos aqui as FKs reais para garantir CASCADE/SET NULL nos testes DSP-8 e CRN-11.

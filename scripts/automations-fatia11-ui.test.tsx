@@ -473,9 +473,11 @@ describe('Fatia 11 · canvas interativo (conferência por texto, sem a bibliotec
     assert.ok(connector.includes("onAddMessage(depoisDe, 'verificar')"))
     assert.ok(connector.includes('podeVerificar'))
     assert.ok(connector.includes('min-h-11 md:min-h-8'))
-    assert.ok(editor.includes('onMoveTo={handleMoveStepTo}'))
-    assert.ok(editor.includes("type: 'MOVER_PARA'"))
-    assert.ok(editor.includes('canAddBlock('))
+    // Fatia 12: o editor usa o quadro livre (GraphCanvas). A ordem vem das linhas, então não há mais mover para cima ou para baixo
+    // no editor; flow-canvas.tsx e o reducer em fila continuam existindo e testados por este arquivo.
+    assert.ok(editor.includes('<GraphCanvas'))
+    assert.ok(editor.includes('whyCannotAdd(graphState, tipo)'))
+    assert.equal(editor.includes('onMoveTo={handleMoveStepTo}'), false)
     assert.ok(blockPanel.includes('<VerifyPanel'))
     assert.ok(blockPanel.includes('confereAoPagar='))
   })

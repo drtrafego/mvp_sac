@@ -11,6 +11,8 @@ import type {
   AutomationTemplateComponent,
   FlowView,
 } from '@/lib/automations/schemas'
+import type { Graph } from '@/lib/automations/flow-graph'
+import type { GraphSimulationResult } from '@/lib/automations/graph-simulation'
 import type { SimulationResult, SummaryLine } from '@/lib/automations/simulation'
 import type { Problema } from '@/lib/automations/validate'
 
@@ -57,12 +59,14 @@ export interface AutomationDetailResponseDto {
   automacao: FlowView
   problemas: Problema[]
   somenteLeitura: boolean
+  grafo?: Graph
 }
 
 export interface AutomationSaveResponseDto {
   automacao: FlowView
   problemas: Problema[]
   avisos: string[]
+  grafo?: Graph
 }
 
 export interface AutomationCatalogResponseDto {
@@ -110,6 +114,7 @@ export interface ActivationPreviewDto {
   avisos: Problema[]
   resumo: SummaryLine[]
   simulacao: SimulationResult
+  caminhos?: GraphSimulationResult
   motor: EngineStatusDto
 }
 

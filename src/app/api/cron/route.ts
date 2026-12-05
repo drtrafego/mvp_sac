@@ -7,7 +7,7 @@ import { drizzle as postgresDrizzle } from 'drizzle-orm/postgres-js'
 import { db } from '@/lib/db'
 import * as schema from '@/lib/db/schema'
 import { agendaBlockedDates, companies, massDispatchBatches, massDispatchPhoneCooldowns, messageJobs, nativeAvailabilitySchedules, recoveryLeads, sequenceMessages, settings, whatsappMessages } from '@/lib/db/schema'
-import { eq, lte, and, gt, desc, inArray, or, sql } from 'drizzle-orm'
+import { eq, lte, and, gt, desc, asc, inArray, or, sql } from 'drizzle-orm'
 import { sendWhatsAppMessage } from '@/lib/whatsapp'
 import { markLeadContacted } from '@/lib/leads'
 import { isOptOutPause } from '@/lib/message-job-class'
@@ -26,6 +26,7 @@ import { hasApprovedPurchaseForOrder } from '@/lib/order-paid-check'
 import { AUTOMATION_JOB_TYPE, MAX_AUTOMATION_JOBS_PER_RUN } from '@/lib/automations/constants'
 import { applyAutomationDecision, evaluateAutomationJob, raiseSafeAutomationError, recordAutomationSent } from '@/lib/automations/dispatch'
 import { finalizeEnrollmentIfDone } from '@/lib/automations/enroll'
+import { reconcileGraphEnrollments } from '@/lib/automations/graph-engine'
 import { formatDateSaoPaulo, isabelaFirstName, isabelaOrderReference } from '@/lib/isabela-template-values'
 import { hasDocumentHeader, renderMetaTemplate, renderMetaTemplateBody, templateHeaderDocument as snapshotTemplateHeaderDocument } from '@/lib/meta-template-utils'
 
@@ -285,7 +286,7 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
       .leftJoin(massDispatchBatches, eq(massDispatchBatches.id, messageJobs.massDispatchBatchId))
       .leftJoin(nativeAvailabilitySchedules, eq(nativeAvailabilitySchedules.companyId, recoveryLeads.companyId))
       .where(and(...pendingConditions))
-      .orderBy(desc(recoveryLeads.priority))
+      .orderBy(desc(recoveryLeads.priority), asc(messageJobs.id))
       .limit(MAX_JOBS_PER_RUN)
       .for('update', { of: messageJobs, skipLocked: true })
     const ids = rows.map((row: any) => row.job.id)
@@ -1139,6 +1140,16 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
         }
         completedLeadIds.add(job.leadId)
       }
+    }
+  }
+
+  // Fatia 12: conserta fluxos em grafo que pararam no meio (processo morreu entre enviar e criar o próximo bloco) e fecha inscrição sem futuro.
+  // Com AUTOMATION_ENGINE_COMPANY_IDS vazia sai na primeira linha, sem consultar o banco.
+  if (targetBatchId === null && !authorizedQuizExceptionOnly) {
+    try {
+      await reconcileGraphEnrollments({ finalize: finalizeEnrollmentIfDone })
+    } catch (error) {
+      console.error('[cron] Falha ao reconciliar fluxos em grafo', { erro: error instanceof Error ? error.name : 'desconhecido' })
     }
   }
 

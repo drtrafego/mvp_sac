@@ -52,6 +52,10 @@ import type {
   FlowView,
   TemplateStep,
 } from './schemas'
+import type { Graph } from './flow-graph'
+import type { GraphSaveExtra } from './graph-save'
+import { validateGraphFlow } from './graph-validate'
+import { graphForView } from './graph-view'
 import { countProblems, validateFlow, type Problema, type ValidateFlowProduct } from './validate'
 
 export interface AutomationActor {
@@ -92,12 +96,15 @@ export interface AutomationDetailResult {
   automacao: FlowView
   problemas: Problema[]
   somenteLeitura: boolean
+  /** Fatia 12: o quadro (blocos soltos, posições e linhas). Toda automação abre no quadro, em fila ou em grafo. */
+  grafo: Graph
 }
 
 export interface AutomationSaveResult {
   automacao: FlowView
   problemas: Problema[]
   avisos: string[]
+  grafo: Graph
 }
 
 export interface AutomationCatalogResult {
@@ -684,7 +691,8 @@ export async function getAutomationById(
   ])
 
   const automacao = rowsToFlowView(rule, steps)
-  const problemas = validateFlow(flowViewToFlowSave(automacao), {
+  const quadro = graphForView(rule, automacao.etapas)
+  const validationContext = {
     modelos: buildSnapshotsMapFromStepRows(steps),
     produtos: products.map(product => ({
       id: product.id,
@@ -693,12 +701,18 @@ export async function getAutomationById(
       variables: product.variables ?? {},
     })),
     whatsappProvider: companySettings.whatsappProvider,
-  })
+  }
+  // Fluxo em grafo (flow_schema_version = 2) é validado com as regras do quadro; fila, exatamente como antes.
+  const problemas =
+    quadro.versao === 2
+      ? validateGraphFlow(quadro.grafo, flowViewToFlowSave(automacao), validationContext)
+      : validateFlow(flowViewToFlowSave(automacao), validationContext)
 
   return {
     automacao,
     problemas,
     somenteLeitura: automacao.status !== 'rascunho',
+    grafo: quadro.grafo,
   }
 }
 
@@ -707,6 +721,9 @@ export async function saveAutomation(
   actor: AutomationActor,
   ruleId: number,
   input: FlowSave,
+  // Fatia 12: quando vem do editor em grafo, o plano calculado por planGraphSave (o quadro, a versão 1 ou 2 e as linhas de pergunta).
+  // Ausente (API antiga, editor antigo): grava como fila, exatamente como antes, e o desenho salvo é apagado.
+  extra?: GraphSaveExtra,
 ): Promise<AutomationSaveResult> {
   // a) Carrega a regra da empresa e bloqueia edição fora de rascunho
   const [existingRule] = await db
@@ -724,6 +741,16 @@ export async function saveAutomation(
       'NAO_EDITAVEL',
       409,
       'Só rascunho pode ser editado nesta versão.',
+    )
+  }
+
+  // Fatia 12: automação montada no quadro (versão 2) só é salva com o quadro junto. Um corpo sem "grafo" (aba aberta com a versão antiga
+  // da tela) gravaria uma fila por cima e perderia perguntas e linhas em silêncio: recusa, sem gravar nada.
+  if (extra === undefined && Number(existingRule.flowSchemaVersion) === 2) {
+    throw new AutomationError(
+      'QUADRO_NOVO',
+      409,
+      'Esta automação foi montada no quadro novo. Recarregue a página para editar.',
     )
   }
 
@@ -761,7 +788,10 @@ export async function saveAutomation(
   }
 
   // d) Converte etapas para formato persistido (position = i + 1, delay acumulado)
-  const stepPayloads = stepsToDbPayload(input.etapas, snapshotsByStepKey)
+  const stepPayloads = [
+    ...stepsToDbPayload(input.etapas, snapshotsByStepKey),
+    ...(extra?.linhasCondicao ?? []),
+  ]
 
   // e) Grava regra + substituição completa das etapas numa única instrução SQL com trava de revisão
   const sendWindowSql = input.regras.janela
@@ -779,6 +809,8 @@ export async function saveAutomation(
         send_window = ${sendWindowSql},
         stop_on = ${JSON.stringify(input.regras.pararQuando)}::jsonb,
         max_per_contact_24h = ${input.regras.maxPor24h},
+        flow_schema_version = ${extra ? extra.schemaVersion : 1}::int,
+        flow_graph = ${extra ? JSON.stringify(extra.grafo) : null}::jsonb,
         revision = revision + 1,
         updated_by = ${actor.id},
         updated_at = now()
@@ -850,20 +882,26 @@ export async function saveAutomation(
   }
 
   const automacao = rowsToFlowView(freshRule, freshSteps)
-  const problemas = validateFlow(flowViewToFlowSave(automacao), {
+  const quadro = graphForView(freshRule, automacao.etapas)
+  const validationContext = {
     modelos: buildSnapshotsMapFromStepRows(freshSteps),
     produtos: selectedProducts,
     whatsappProvider: companySettings.whatsappProvider,
-  })
+  }
+  const problemas =
+    quadro.versao === 2
+      ? validateGraphFlow(quadro.grafo, flowViewToFlowSave(automacao), validationContext)
+      : validateFlow(flowViewToFlowSave(automacao), validationContext)
 
   const changedFields = computeChangedFields(existingRule, existingSteps, input)
+  if (extra && JSON.stringify(existingRule.flowGraph ?? null) !== JSON.stringify(extra.grafo)) changedFields.push('quadro')
   await writeAutomationAuditEvent(companyId, actor, ruleId, 'automation_saved', {
     revisao: Number(updatedRow.revision),
     campos: changedFields,
     etapas: Number(updatedRow.etapas),
   })
 
-  return { automacao, problemas, avisos }
+  return { automacao, problemas, avisos, grafo: quadro.grafo }
 }
 
 export async function getAutomationCatalog(companyId: number): Promise<AutomationCatalogResult> {

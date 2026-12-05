@@ -18,12 +18,18 @@ export const AutomationJobSnapshotSchema = z
     delayMinutes: z.number().int().min(0).max(43200),
     triggerEvent: z.enum(AUTOMATION_TRIGGERS),
     eventOccurredAt: z.string().datetime(),
-    messageType: z.enum(['template', 'text', 'verify']),
+    messageType: z.enum(['template', 'text', 'verify', 'condition']),
     templateName: z.string().nullable(),
     templateLanguage: z.string().nullable(),
     templateVariablesMap: z.record(z.string(), z.string()),
     templateSnapshot: z.unknown().nullable(),
     content: z.string().max(4096).nullable(),
+    // Fatia 12: presentes só em envio de fluxo em grafo. Snapshots antigos (sem estes campos) continuam válidos.
+    graph: z.literal(true).optional(),
+    condition: z
+      .object({ tipo: z.enum(['respondeu', 'tem_tag']), tag: z.string().max(60).nullable() })
+      .strict()
+      .optional(),
   })
   .strict()
   // O cron confia neste snapshot: um job de modelo sem nome/idioma ou de texto sem conteúdo nunca pode parecer válido.
@@ -38,6 +44,14 @@ export const AutomationJobSnapshotSchema = z
       issue('content', 'texto livre exige conteúdo')
     }
     // 'verify' (fatia 11) não carrega modelo nem texto: é só a conferência de compra.
+    // 'condition' (fatia 12) também não: carrega só a pergunta, e a pergunta "tem a tag" exige o nome da tag.
+    if (snap.messageType === 'condition') {
+      if (!snap.condition) issue('condition', 'pergunta exige a condição')
+      else if (snap.condition.tipo === 'tem_tag' && !snap.condition.tag?.trim()) issue('condition', 'pergunta de tag exige o nome da tag')
+      if (snap.graph !== true) issue('graph', 'pergunta só existe em fluxo em grafo')
+    } else if (snap.condition) {
+      issue('condition', 'só pergunta leva condição')
+    }
   })
 
 export type AutomationJobSnapshot = z.infer<typeof AutomationJobSnapshotSchema>
@@ -62,6 +76,21 @@ export interface BuildJobSnapshotInput {
   }
   totalSteps: number
   eventOccurredAt: Date
+  /** Fatia 12: o envio nasce de um fluxo em grafo. */
+  graph?: boolean
+}
+
+/** Lê a configuração de uma pergunta gravada em automation_steps.content. Devolve null se estiver quebrada (o snapshot então é recusado). */
+export function parseConditionContent(raw: string | null): { tipo: 'respondeu' | 'tem_tag'; tag: string | null } | null {
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as { tipo?: unknown; tag?: unknown }
+    if (parsed.tipo === 'respondeu') return { tipo: 'respondeu', tag: null }
+    if (parsed.tipo === 'tem_tag' && typeof parsed.tag === 'string') return { tipo: 'tem_tag', tag: parsed.tag.trim() }
+    return null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -69,6 +98,8 @@ export interface BuildJobSnapshotInput {
  * Falha cedo com erro de schema se algum campo obrigatório vier inconsistente.
  */
 export function buildJobSnapshot(input: BuildJobSnapshotInput): AutomationJobSnapshot {
+  const isCondition = input.step.messageType === 'condition'
+  const condition = isCondition ? parseConditionContent(input.step.content) : null
   const candidate = {
     v: 1 as const,
     ruleId: input.rule.id,
@@ -85,7 +116,9 @@ export function buildJobSnapshot(input: BuildJobSnapshotInput): AutomationJobSna
     templateLanguage: input.step.templateLanguage,
     templateVariablesMap: { ...(input.step.templateVariablesMap ?? {}) },
     templateSnapshot: input.step.templateSnapshot ?? null,
-    content: input.step.content,
+    content: isCondition ? null : input.step.content,
+    ...(input.graph ? { graph: true as const } : {}),
+    ...(condition ? { condition } : {}),
   }
 
   return AutomationJobSnapshotSchema.parse(candidate)

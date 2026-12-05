@@ -13,6 +13,7 @@ import {
   parseProductVariableToken,
 } from './catalog'
 import { MIN_STEP_SPACING_MINUTES } from './constants'
+import type { GraphProblemaCodigo } from './flow-graph'
 import { templateMapKey } from './mapping'
 import type { AutomationTemplateSnapshot, FlowSave } from './schemas'
 
@@ -52,6 +53,7 @@ export type ProblemaCodigo =
   | 'EMPRESA_FORA_DO_MOTOR'
   | 'VARIAVEL_NAO_VEM_DA_PLATAFORMA'
   | 'GATILHO_INDISPONIVEL_NA_PLATAFORMA'
+  | GraphProblemaCodigo
 
 export interface Problema {
   codigo: ProblemaCodigo

@@ -311,7 +311,7 @@ export function ensureSchema(client: any): Promise<void> {
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             CONSTRAINT automation_steps_rule_company_fk FOREIGN KEY (rule_id, company_id)
               REFERENCES automation_rules (id, company_id) ON DELETE CASCADE,
-            CONSTRAINT automation_steps_type_check_v2 CHECK (message_type IN ('template','text','verify')),
+            CONSTRAINT automation_steps_type_check_v2 CHECK (message_type IN ('template','text','verify','condition')),
             CONSTRAINT automation_steps_position_check_v2 CHECK (position BETWEEN 1 AND 12),
             CONSTRAINT automation_steps_delay_check CHECK (delay_minutes BETWEEN 0 AND 43200)
           )
@@ -406,6 +406,63 @@ export function ensureSchema(client: any): Promise<void> {
         await client`
           CREATE INDEX IF NOT EXISTS message_jobs_automation_rule_created_idx
             ON message_jobs (automation_rule_id, created_at) WHERE automation_rule_id IS NOT NULL
+        `
+        // Fatia 12: fluxo em grafo. Mesmo SQL de drizzle/0055_automation_graph.sql, idempotente (roda a cada deploy sem efeito depois da primeira vez).
+        await client`
+          ALTER TABLE automation_rules ADD COLUMN IF NOT EXISTS flow_schema_version INTEGER NOT NULL DEFAULT 1
+        `
+        await client`
+          ALTER TABLE automation_rules ADD COLUMN IF NOT EXISTS flow_graph JSONB
+        `
+        await client`
+          DO $$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'automation_rules_flow_version_check' AND conrelid = 'automation_rules'::regclass
+            ) THEN
+              ALTER TABLE automation_rules ADD CONSTRAINT automation_rules_flow_version_check
+                CHECK (flow_schema_version IN (1, 2));
+            END IF;
+          END
+          $$
+        `
+        // Fatia 12: a regra de tipo MANTÉM o nome automation_steps_type_check_v2 e só passa a aceitar 'condition' (pergunta do grafo).
+        // Motivo: o código da fatia 11 (que pode voltar num rollback) testa só pelo nome; com o mesmo nome ele não faz nada, e nunca
+        // existem duas regras de tipo ao mesmo tempo. Mesmo SQL de drizzle/0055 (parte 2). Idempotente.
+        await client`
+          DO $$
+          BEGIN
+            IF EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'automation_steps_type_check_v2' AND conrelid = 'automation_steps'::regclass
+                AND pg_get_constraintdef(oid) NOT LIKE '%condition%'
+            ) THEN
+              ALTER TABLE automation_steps DROP CONSTRAINT automation_steps_type_check_v2;
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'automation_steps_type_check_v2' AND conrelid = 'automation_steps'::regclass
+            ) THEN
+              ALTER TABLE automation_steps ADD CONSTRAINT automation_steps_type_check_v2
+                CHECK (message_type IN ('template','text','verify','condition'));
+            END IF;
+          END
+          $$
+        `
+        await client`
+          ALTER TABLE message_jobs ADD COLUMN IF NOT EXISTS automation_node_key TEXT
+        `
+        await client`
+          ALTER TABLE message_jobs ADD COLUMN IF NOT EXISTS automation_branch TEXT
+        `
+        await client`
+          CREATE UNIQUE INDEX IF NOT EXISTS message_jobs_automation_node_unique
+            ON message_jobs (automation_enrollment_id, automation_node_key) WHERE automation_node_key IS NOT NULL
+        `
+        await client`
+          CREATE INDEX IF NOT EXISTS automation_enrollments_active_idx
+            ON automation_enrollments (company_id, id) WHERE status = 'ativa'
         `
         await client`
           CREATE TABLE IF NOT EXISTS automation_event_tokens (
