@@ -73,7 +73,7 @@ export function AdminBanner({ companyName, companyId }: AdminBannerProps) {
 
   return (
     <div className={cn(
-      'relative z-50 flex flex-wrap items-center justify-between gap-3 border-b border-brand-solid/25 bg-surface-panel px-4 py-2 text-micro shadow-xs',
+      'relative z-50 flex flex-nowrap items-center justify-between gap-2 sm:flex-wrap sm:gap-3 border-b border-brand-solid/25 bg-surface-panel px-4 py-2 text-micro shadow-xs',
       inConversation && 'hidden md:flex',
     )}>
       <div className="flex items-center gap-3" ref={dropdownRef}>
@@ -82,7 +82,7 @@ export function AdminBanner({ companyName, companyId }: AdminBannerProps) {
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand-solid opacity-75"></span>
             <span className="relative inline-flex rounded-full h-2 w-2 bg-brand-solid"></span>
           </span>
-          <span className="text-fg-subtle text-micro font-medium uppercase tracking-wider">
+          <span className="hidden text-fg-subtle text-micro font-medium uppercase tracking-wider sm:inline">
             Workspace SaaS:
           </span>
         </div>
@@ -91,7 +91,7 @@ export function AdminBanner({ companyName, companyId }: AdminBannerProps) {
         <div className="relative">
           <button
             onClick={() => setOpen(!open)}
-            className="focus-ring inline-flex items-center gap-2 rounded-[var(--r-md)] border border-line-subtle bg-surface-inset px-3 py-1.5 text-micro font-semibold text-fg transition-colors hover:border-brand-solid/40 hover:bg-surface-raised cursor-pointer"
+            className="focus-ring inline-flex items-center gap-2 rounded-[var(--r-md)] border border-line-subtle bg-surface-inset px-3 py-1.5 max-sm:min-h-11 text-micro font-semibold text-fg transition-colors hover:border-brand-solid/40 hover:bg-surface-raised cursor-pointer"
           >
             <Bot size={14} className="text-brand-ink" />
             <span className="max-w-[200px] truncate">{companyName}</span>
@@ -172,10 +172,10 @@ export function AdminBanner({ companyName, companyId }: AdminBannerProps) {
       <div className="flex items-center gap-2">
         <Link
           href="/empresas"
-          className="focus-ring flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] border border-line-subtle bg-surface-inset px-3 py-1 text-micro font-medium text-fg-muted hover:text-fg hover:border-line-strong transition-colors"
+          className="focus-ring flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] border border-line-subtle bg-surface-inset px-3 py-1 max-sm:min-h-11 max-sm:min-w-11 max-sm:justify-center text-micro font-medium text-fg-muted hover:text-fg hover:border-line-strong transition-colors"
         >
           <Building2 size={13} />
-          Painel de Todos os Agentes
+          <span className="max-sm:sr-only">Painel de Todos os Agentes</span>
         </Link>
       </div>
     </div>

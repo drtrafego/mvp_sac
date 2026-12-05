@@ -627,6 +627,13 @@ html:not(.dark) .native-field {
 .workspace-page[data-page-mode='board'] {
   overflow: hidden;
 }
+@media (max-width: 1023px) {
+  /* Celular e tablet: o CRM rola a tela inteira em vez de espremer o quadro. */
+  .workspace-page[data-page-mode='board'] {
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+}
 
 @layer components {
   .page-heading {
@@ -1072,6 +1079,9 @@ html:not(.dark) {
   .sac-shell .page-heading-copy { flex-basis:100%; gap:12px; }
   .sac-shell .page-heading-icon { width:43px; height:43px; border-radius:14px; }
   .sac-shell .page-heading-actions { width:100%; }
+  .sac-shell :is(.dashboard-heading, .page-heading-compact) { padding-bottom:8px; gap:10px; }
+  .sac-shell :is(.dashboard-heading, .page-heading-compact) h1 { font-size:24px; letter-spacing:-.8px; }
+  .sac-shell :is(.dashboard-heading, .page-heading-compact) :is(.page-heading-icon, .page-heading-description, .studio-page-eyebrow) { display:none; }
   .attention-hero { grid-template-columns:1fr; padding:26px 23px; gap:24px; border-radius:22px; }
   .attention-hero h1 { font-size:38px; letter-spacing:-1.6px; }
   .attention-hero-priority { padding:17px 20px; }

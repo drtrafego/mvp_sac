@@ -55,7 +55,7 @@ export default function PeriodBar({ from, to, children }: Props) {
 
   return (
     <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-      <div className="flex items-center gap-2 flex-wrap">
+      <div className="flex items-center gap-2 max-sm:flex-nowrap sm:flex-wrap">
         {/* Navegador Mês a Mês */}
         <div className="flex items-center gap-1">
           <button
@@ -67,7 +67,7 @@ export default function PeriodBar({ from, to, children }: Props) {
           >
             <ChevronLeft size={16} />
           </button>
-          <span className="text-sm font-semibold text-fg min-w-[120px] text-center">
+          <span className="text-sm font-semibold text-fg min-w-[88px] sm:min-w-[120px] text-center">
             {MONTHS[fromD.getMonth()]} {fromD.getFullYear()}
           </span>
           <button
@@ -82,10 +82,10 @@ export default function PeriodBar({ from, to, children }: Props) {
         </div>
 
         {/* Modal de Calendário Duplo e Presets */}
-        <div className="flex items-center gap-1">
+        <div className="flex min-w-0 flex-1 items-center gap-1 sm:flex-none">
           <button
             onClick={() => goDay(-1)}
-            className="text-fg-subtle hover:text-fg flex h-11 w-11 md:h-9 md:w-9 items-center justify-center bg-surface-panel border border-line-subtle rounded-xl hover:bg-surface-raised transition-colors cursor-pointer shadow-xs"
+            className="max-sm:hidden text-fg-subtle hover:text-fg flex h-11 w-11 md:h-9 md:w-9 items-center justify-center bg-surface-panel border border-line-subtle rounded-xl hover:bg-surface-raised transition-colors cursor-pointer shadow-xs"
             type="button"
             aria-label="Dia anterior"
             title="Dia anterior"
@@ -95,7 +95,7 @@ export default function PeriodBar({ from, to, children }: Props) {
           <DateRangePicker from={from} to={to} />
           <button
             onClick={() => goDay(1)}
-            className="text-fg-subtle hover:text-fg flex h-11 w-11 md:h-9 md:w-9 items-center justify-center bg-surface-panel border border-line-subtle rounded-xl hover:bg-surface-raised transition-colors cursor-pointer shadow-xs"
+            className="max-sm:hidden text-fg-subtle hover:text-fg flex h-11 w-11 md:h-9 md:w-9 items-center justify-center bg-surface-panel border border-line-subtle rounded-xl hover:bg-surface-raised transition-colors cursor-pointer shadow-xs"
             type="button"
             aria-label="Próximo dia"
             title="Próximo dia"

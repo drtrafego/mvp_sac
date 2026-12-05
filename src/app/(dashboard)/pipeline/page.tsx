@@ -90,7 +90,7 @@ export default async function PipelinePage({ searchParams }: PageProps) {
   })
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-[var(--space-gutter)] pb-1">
+    <div className="flex flex-col gap-[var(--space-gutter)] pb-1 lg:min-h-0 lg:flex-1">
       {/* Cabeçalho do Pipeline */}
       <PageHeader
         icon={<Columns3 size={22} />}
@@ -109,7 +109,7 @@ export default async function PipelinePage({ searchParams }: PageProps) {
             <PeriodBar from={from} to={to} />
           </Suspense>
         </>}
-        className="shrink-0"
+        className="page-heading-compact shrink-0"
       >
         {source && (
           <div className="flex items-center gap-2 text-micro mt-2">
@@ -128,7 +128,7 @@ export default async function PipelinePage({ searchParams }: PageProps) {
       </PageHeader>
 
       {/* Kanban Board Full Height Adaptativo */}
-      <div className="flex-1 min-h-0 h-full flex flex-col">
+      <div className="flex h-[calc(100dvh-8rem)] min-h-[30rem] flex-col lg:h-full lg:min-h-0 lg:flex-1">
         <KanbanBoard initialLeads={leads} companySlug={company.slug} />
       </div>
     </div>

@@ -552,19 +552,19 @@ export function KanbanBoard({
       )}
 
       {/* Barra Superior: Filtros e Botão + Nova Etapa */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 bg-surface-raised border border-line-subtle rounded-[var(--r-md)] p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-micro font-medium uppercase text-fg-subtle mr-1">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 sm:gap-3 bg-surface-raised border border-line-subtle rounded-[var(--r-md)] p-2 sm:p-3">
+        <div className="flex max-w-full items-center gap-2 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:pb-1 sm:flex-wrap scroll-thin">
+          <span className="hidden items-center gap-1.5 text-micro font-medium uppercase text-fg-subtle mr-1 sm:inline-flex">
             <Filter size={13} />
             Filtros:
           </span>
 
           {/* Filtro de Origem */}
-          <div className="flex items-center gap-1 bg-surface-base border border-line-subtle rounded-[var(--r-sm)] p-1 text-micro">
+          <div className="flex shrink-0 items-center gap-1 bg-surface-base border border-line-subtle rounded-[var(--r-sm)] p-1 max-sm:min-h-11 text-micro">
             <select
               value={filterOrigin}
               onChange={(e) => setFilterOrigin(e.target.value)}
-              className="bg-transparent text-fg text-micro font-medium focus:outline-none cursor-pointer px-1"
+              className="bg-transparent text-fg text-micro font-medium focus:outline-none cursor-pointer px-1 max-sm:min-h-11"
             >
               <option value="all" className="bg-surface-raised text-fg">Todas as Origens</option>
               <option value="meta" className="bg-surface-raised text-fg">Meta Ads</option>
@@ -574,11 +574,11 @@ export function KanbanBoard({
           </div>
 
           {/* Filtro de Canais */}
-          <div className="flex items-center gap-1 bg-surface-base border border-line-subtle rounded-[var(--r-sm)] p-1 text-micro">
+          <div className="flex shrink-0 items-center gap-1 bg-surface-base border border-line-subtle rounded-[var(--r-sm)] p-1 max-sm:min-h-11 text-micro">
             <select
               value={filterChannel}
               onChange={(e) => setFilterChannel(e.target.value)}
-              className="bg-transparent text-fg text-micro font-medium focus:outline-none cursor-pointer px-1"
+              className="bg-transparent text-fg text-micro font-medium focus:outline-none cursor-pointer px-1 max-sm:min-h-11"
             >
               <option value="all" className="bg-surface-raised text-fg">Todos os Canais</option>
               <option value="whatsapp" className="bg-surface-raised text-fg">WhatsApp</option>
@@ -588,11 +588,11 @@ export function KanbanBoard({
           </div>
 
           {/* Filtro por Agente IA */}
-          <div className="flex items-center gap-1 bg-surface-base border border-line-subtle rounded-[var(--r-sm)] p-1 text-micro">
+          <div className="flex shrink-0 items-center gap-1 bg-surface-base border border-line-subtle rounded-[var(--r-sm)] p-1 max-sm:min-h-11 text-micro">
             <select
               value={filterAgent}
               onChange={(e) => setFilterAgent(e.target.value)}
-              className="bg-transparent text-fg text-micro font-medium focus:outline-none cursor-pointer px-1"
+              className="bg-transparent text-fg text-micro font-medium focus:outline-none cursor-pointer px-1 max-sm:min-h-11"
             >
               <option value="all" className="bg-surface-raised text-fg">Todos os Agentes</option>
               <option value="bia" className="bg-surface-raised text-fg">✨ Bia (Amanda)</option>
@@ -605,7 +605,7 @@ export function KanbanBoard({
         <div className="flex items-center gap-2">
           <button
             onClick={() => setShowAddStageModal(true)}
-            className="inline-flex items-center gap-1.5 text-micro font-bold bg-brand-glow text-brand-ink hover:bg-brand-solid hover:text-black border border-brand-solid/30 px-3 py-1.5 rounded-lg transition-all cursor-pointer shadow-sm"
+            className="inline-flex items-center gap-1.5 text-micro font-bold bg-brand-glow text-brand-ink hover:bg-brand-solid hover:text-black border border-brand-solid/30 px-3 py-1.5 max-sm:min-h-11 rounded-lg transition-all cursor-pointer shadow-sm"
           >
             <Plus size={14} />
             Nova Etapa do Funil
@@ -614,7 +614,7 @@ export function KanbanBoard({
       </div>
 
       {/* Quadro de Colunas Kanban com Altura Total e Rolagem Suave */}
-      <div className="flex-1 min-h-0 flex gap-3 overflow-x-auto pb-2 scroll-thin items-stretch">
+      <div className="flex-1 min-h-0 flex gap-3 overflow-x-auto pb-2 scroll-thin items-stretch max-sm:snap-x max-sm:snap-mandatory">
         {stages.map((stage, index) => {
           const stageLeads = filteredLeads.filter((l) => l.stage === stage.id)
           const stageTotalValue = stageLeads.reduce((acc, curr) => acc + (curr.productValue || 0), 0)
@@ -625,7 +625,7 @@ export function KanbanBoard({
               key={stage.id}
               onDragOver={handleDragOver}
               onDrop={() => handleDrop(stage.id)}
-              className="studio-pipeline-column flex flex-[1_1_0%] min-w-[240px] shrink-0 flex-col rounded-[var(--r-md)] bg-surface-base border border-line-subtle h-full overflow-hidden shadow-xs"
+              className="studio-pipeline-column flex flex-[1_1_0%] min-w-[78vw] sm:min-w-[240px] snap-start shrink-0 flex-col rounded-[var(--r-md)] bg-surface-base border border-line-subtle h-full overflow-hidden shadow-xs"
             >
               {/* Topo da Coluna com Controles de Reordenação e Edição */}
               <div
