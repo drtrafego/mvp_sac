@@ -674,7 +674,7 @@ function GraphCanvasInner(props: GraphCanvasProps) {
     fitViewRef.current = fitView
   }, [fitView])
   useEffect(() => {
-    const espera = setTimeout(() => void fitViewRef.current({ padding: 0.25, maxZoom: 1 }), 150)
+    const espera = setTimeout(() => void fitViewRef.current({ padding: '10%', maxZoom: 1 }), 150)
     return () => clearTimeout(espera)
   }, [totalDeBlocos])
 
@@ -684,35 +684,35 @@ function GraphCanvasInner(props: GraphCanvasProps) {
   return (
     <CanvasContext.Provider value={contexto}>
     <div className="flex flex-col gap-2">
-    <div className="flex items-start gap-2">
-    {!somenteLeitura ? (
-      <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto p-0.5 md:flex-wrap md:overflow-visible" role="toolbar" aria-label="Adicionar bloco ao quadro">
-        {PALETA.map(item => {
-          const motivo = props.motivoNaoAdicionar(item.tipo)
-          const Icone = item.icone
-          return (
-            <button
-              key={item.tipo}
-              type="button"
-              disabled={motivo !== null}
-              title={motivo ?? undefined}
-              onClick={() => adicionarNoCentro(item.tipo)}
-              className={botaoBase}
-            >
-              <Plus size={14} aria-hidden="true" />
-              <Icone size={14} aria-hidden="true" />
-              <span>{item.rotulo}</span>
-            </button>
-          )
-        })}
-      </div>
-    ) : <div className="flex-1" />}
-    <div className="p-0.5">
-      <button type="button" onClick={() => props.onSelect('regras')} className={botaoBase}>
+    <div
+      className="flex gap-1.5 overflow-x-auto p-0.5 md:flex-wrap md:overflow-visible"
+      role="toolbar"
+      aria-label="Adicionar bloco ao quadro"
+    >
+      {!somenteLeitura
+        ? PALETA.map(item => {
+            const motivo = props.motivoNaoAdicionar(item.tipo)
+            const Icone = item.icone
+            return (
+              <button
+                key={item.tipo}
+                type="button"
+                disabled={motivo !== null}
+                title={motivo ?? undefined}
+                onClick={() => adicionarNoCentro(item.tipo)}
+                className={botaoBase}
+              >
+                <Plus size={14} aria-hidden="true" />
+                <Icone size={14} aria-hidden="true" />
+                <span>{item.rotulo}</span>
+              </button>
+            )
+          })
+        : null}
+      <button type="button" onClick={() => props.onSelect('regras')} className={cn(botaoBase, 'md:ml-auto')}>
         <ShieldCheck size={14} aria-hidden="true" />
         <span>Regras de envio</span>
       </button>
-    </div>
     </div>
       <div
         ref={areaRef}
@@ -761,7 +761,7 @@ function GraphCanvasInner(props: GraphCanvasProps) {
           minZoom={0.3}
           maxZoom={1.5}
           fitView
-          fitViewOptions={{ padding: 0.25, maxZoom: 1 }}
+          fitViewOptions={{ padding: '10%', maxZoom: 1 }}
           proOptions={{ hideAttribution: true }}
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
@@ -782,7 +782,7 @@ function GraphCanvasInner(props: GraphCanvasProps) {
               </button>
               <button
                 type="button"
-                onClick={() => void fitView({ padding: 0.25, maxZoom: 1 })}
+                onClick={() => void fitView({ padding: '10%', maxZoom: 1 })}
                 aria-label="Ajustar o quadro na tela"
                 className={botaoBase}
               >
