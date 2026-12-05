@@ -13,12 +13,12 @@ export const AutomationJobSnapshotSchema = z
     ruleVersion: z.number().int().positive(),
     stepKey: z.string().uuid(),
     stepId: z.number().int().positive().nullable(),
-    position: z.number().int().min(1).max(8),
-    totalSteps: z.number().int().min(1).max(8),
+    position: z.number().int().min(1).max(12),
+    totalSteps: z.number().int().min(1).max(12),
     delayMinutes: z.number().int().min(0).max(43200),
     triggerEvent: z.enum(AUTOMATION_TRIGGERS),
     eventOccurredAt: z.string().datetime(),
-    messageType: z.enum(['template', 'text']),
+    messageType: z.enum(['template', 'text', 'verify']),
     templateName: z.string().nullable(),
     templateLanguage: z.string().nullable(),
     templateVariablesMap: z.record(z.string(), z.string()),
@@ -34,9 +34,10 @@ export const AutomationJobSnapshotSchema = z
       if (!snap.templateName?.trim()) issue('templateName', 'modelo exige nome')
       if (!snap.templateLanguage?.trim()) issue('templateLanguage', 'modelo exige idioma')
       if (snap.templateSnapshot == null) issue('templateSnapshot', 'modelo exige a cópia do modelo aprovado')
-    } else if (!snap.content?.trim()) {
+    } else if (snap.messageType === 'text' && !snap.content?.trim()) {
       issue('content', 'texto livre exige conteúdo')
     }
+    // 'verify' (fatia 11) não carrega modelo nem texto: é só a conferência de compra.
   })
 
 export type AutomationJobSnapshot = z.infer<typeof AutomationJobSnapshotSchema>

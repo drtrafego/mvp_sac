@@ -275,7 +275,7 @@ describe('flow-reducer · adicionar, mover e apagar mensagens', () => {
 })
 
 describe('flow-reducer · gatilho, regras, espera, etapa e salvamento', () => {
-  test('trocar evento para compra_aprovada desliga pararQuando.pagamento e voltar para recuperação religa', () => {
+  test('trocar o evento do gatilho não liga nem desliga pararQuando.pagamento (a escolha é da pessoa)', () => {
     let state = fromApiFlow(makeSampleView())
     assert.equal(state.regras.pararQuando.pagamento, true)
 
@@ -284,16 +284,20 @@ describe('flow-reducer · gatilho, regras, espera, etapa e salvamento', () => {
       parcial: { evento: 'compra_aprovada' },
     })
     assert.equal(state.gatilho.evento, 'compra_aprovada')
-    assert.equal(state.regras.pararQuando.pagamento, false)
+    assert.equal(state.regras.pararQuando.pagamento, true)
     assert.equal(state.regras.pararQuando.reembolso, true)
     assert.equal(state.sujo, true)
 
+    state = flowReducer(state, {
+      type: 'MUDAR_REGRAS',
+      parcial: { pararQuando: { pagamento: false } },
+    })
     state = flowReducer(state, {
       type: 'MUDAR_GATILHO',
       parcial: { evento: 'pix_gerado' },
     })
     assert.equal(state.gatilho.evento, 'pix_gerado')
-    assert.equal(state.regras.pararQuando.pagamento, true)
+    assert.equal(state.regras.pararQuando.pagamento, false)
   })
 
   test('trocar plataforma remove produtos de outra plataforma usando o catálogo', () => {
@@ -446,7 +450,7 @@ describe('flow-reducer · gatilho, regras, espera, etapa e salvamento', () => {
 })
 
 describe('flow-reducer · computeFlowLayout (React Flow vertical)', () => {
-  test('gera nós customizados Gatilho, Regras, Esperar+Mensagem e Fim sem sobreposição e não arrastáveis', () => {
+  test('gera nós customizados Gatilho, Regras, Esperar+Mensagem e Fim sem sobreposição, com só os blocos de etapa arrastáveis', () => {
     const state = fromApiFlow(makeSampleView())
     const layout = computeFlowLayout(state)
 
@@ -459,9 +463,9 @@ describe('flow-reducer · computeFlowLayout (React Flow vertical)', () => {
       ['gatilho', 'regras', `step:${UUID_1}`, `step:${UUID_2}`, 'fim'],
     )
 
-    // Todos os nós com draggable=false e y estritamente crescente
+    // Só os blocos de etapa são arrastáveis (pela alça); Gatilho, Regras e Fim são fixos. y estritamente crescente
     for (let i = 0; i < layout.nodes.length; i++) {
-      assert.equal(layout.nodes[i].draggable, false)
+      assert.equal(layout.nodes[i].draggable, layout.nodes[i].type === 'step')
       assert.equal(layout.nodes[i].position.x, 0)
       if (i > 0) {
         assert.ok(
@@ -499,7 +503,7 @@ describe('flow-reducer · computeFlowLayout (React Flow vertical)', () => {
     assert.deepEqual(layout.cumulativeDelays, [30, 1470])
   })
 
-  test('oculta o botão "+" em todas as arestas quando há 8 etapas ou em modo somente leitura', () => {
+  test('com 8 mensagens o "+" só oferece Verificar compra e em modo somente leitura some em todas as arestas', () => {
     const eightStepsState = fromApiFlow(
       makeSampleView({
         etapas: Array.from({ length: 8 }, (_, idx) => ({
@@ -515,7 +519,12 @@ describe('flow-reducer · computeFlowLayout (React Flow vertical)', () => {
     )
 
     const fullLayout = computeFlowLayout(eightStepsState)
-    assert.equal(fullLayout.edges.every(e => e.data?.showAdd === false), true)
+    const comMais = fullLayout.edges.filter(e => e.data?.showAdd)
+    assert.ok(comMais.length > 0, 'Verificar compra ainda cabe (limite é 12 blocos)')
+    assert.equal(
+      comMais.every(e => e.data?.podeMensagem === false && e.data?.podeVerificar === true),
+      true,
+    )
 
     const archivedState = fromApiFlow(makeSampleView({ status: 'arquivada' }))
     const archivedLayout = computeFlowLayout(archivedState)

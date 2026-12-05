@@ -21,9 +21,6 @@ function getDelaySituationLabel(envio: SimulatedSend): string {
   if (envio.motivoAdiamento === 'limite_24h') {
     return 'Adiado: limite por contato em 24 horas'
   }
-  if (envio.motivoAdiamento === 'intervalo_minimo') {
-    return 'Adiado: intervalo mínimo entre mensagens'
-  }
   return 'Adiado'
 }
 

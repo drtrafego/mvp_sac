@@ -48,7 +48,7 @@ function expectSend(
   assert.equal(
     decision.action,
     'send',
-    `esperado send, recebido ${decision.action}${decision.action !== 'send' ? ` (${decision.code}: ${decision.reason})` : ''}`,
+    `esperado send, recebido ${decision.action}${'code' in decision ? ` (${decision.code}: ${decision.reason})` : ''}`,
   )
   if (decision.action !== 'send') {
     throw new Error(`Esperado send, recebido ${(decision as { action: string }).action}`)
@@ -843,13 +843,13 @@ describe('Motor de Automações — Avaliação de Envio (DSP-1 a DSP-16)', () =
     }
   })
 
-  test('DSP-11: ordem dos passos e espaçamento de 5 min (inclusive pulando passo 2 desligado)', async () => {
+  test('DSP-11 (fatia 11): só a ORDEM dos passos vale; passo anterior enviado há 1 minuto não segura o seguinte (inclusive pulando passo 2 desligado)', async () => {
     const { jobs } = await createEnrolledJobs({ mode: 'text' })
     const step1 = jobs[0]
     const step2 = jobs[1]
     const step3 = jobs[2]
 
-    // Passo 2 com passo 1 ainda 'pending' -> adia 5 min
+    // Passo 2 com passo 1 ainda 'pending' -> adia 5 min (ordem)
     const waitingPending = expectDefer(await evaluateDefault(step2))
     assert.equal(waitingPending.code, 'aguardando_passo_anterior')
     assert.equal(
@@ -857,24 +857,10 @@ describe('Motor de Automações — Avaliação de Envio (DSP-1 a DSP-16)', () =
       new Date(DEFAULT_NOW.getTime() + 5 * MINUTE_MS).toISOString(),
     )
 
-    // Passo 1 'sent' há 2 min -> adia até sent_at + 5 min
-    const sent2mAgo = new Date(DEFAULT_NOW.getTime() - 2 * MINUTE_MS)
+    // Passo 1 'sent' há 1 minuto -> passo 2 liberado na hora (não existe mais espera escondida de 5 minutos)
     await harness.db
       .update(schema.messageJobs)
-      .set({ status: 'sent', sentAt: sent2mAgo })
-      .where(eq(schema.messageJobs.id, step1.id))
-    const waitingSpacing = expectDefer(await evaluateDefault(step2))
-    assert.equal(waitingSpacing.code, 'aguardando_passo_anterior')
-    assert.equal(
-      waitingSpacing.retryAt.toISOString(),
-      new Date(sent2mAgo.getTime() + 5 * MINUTE_MS).toISOString(),
-    )
-
-    // Passo 1 'sent' há 10 min -> passo 2 liberado ('send')
-    const sent10mAgo = new Date(DEFAULT_NOW.getTime() - 10 * MINUTE_MS)
-    await harness.db
-      .update(schema.messageJobs)
-      .set({ status: 'sent', sentAt: sent10mAgo })
+      .set({ status: 'sent', sentAt: new Date(DEFAULT_NOW.getTime() - MINUTE_MS) })
       .where(eq(schema.messageJobs.id, step1.id))
     expectSend(await evaluateDefault(step2))
 

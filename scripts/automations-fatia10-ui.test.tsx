@@ -279,95 +279,51 @@ describe('Fatia 10 T4: testes de interface e estáticos de tela', () => {
     )
   })
 
-  test('F10-U2: WaitPanel mostra conferência de pagamento em lembretes e oculta em compra_aprovada (cobre M28)', () => {
-    const boletoEtapa0Html = renderToStaticMarkup(
-      <WaitPanel
-        step={makeWaitStep({ esperarMinutos: 30 })}
-        stepIndex={0}
-        evento="boleto_gerado"
-        minutosDesdeEvento={30}
-        totalFlowMinutes={30}
-        problemas={[]}
-        somenteLeitura={false}
-        onChangeWait={noop}
-      />,
+  test('F10-U2 (fatia 11): WaitPanel mostra a conferência só com "Parar quando a pessoa pagar" ligada e nunca em compra_aprovada (cobre M28)', () => {
+    const renderWait = (evento: 'boleto_gerado' | 'compra_aprovada', minutos: number, confereAoPagar?: boolean) =>
+      renderToStaticMarkup(
+        <WaitPanel
+          step={makeWaitStep({ esperarMinutos: minutos })}
+          stepIndex={0}
+          evento={evento}
+          minutosDesdeEvento={minutos}
+          totalFlowMinutes={minutos}
+          problemas={[]}
+          somenteLeitura={false}
+          confereAoPagar={confereAoPagar}
+          onChangeWait={noop}
+        />,
+      )
+
+    const ligadoHtml = renderWait('boleto_gerado', 30, true)
+    assert.ok(
+      ligadoHtml.includes('Espera 30 min e confere se já pagou antes de enviar. Se pagou, não envia nada.'),
+      'com a opção ligada a frase completa aparece',
     )
     assert.ok(
-      boletoEtapa0Html.includes('e verifica se já pagou'),
-      'boleto_gerado deve mostrar conferência de pagamento',
-    )
-    assert.ok(
-      boletoEtapa0Html.includes('Espera 30 min e verifica se já pagou. Se pagou, não envia nada.'),
-      'frase completa da primeira etapa em boleto_gerado deve aparecer',
-    )
-    assert.ok(
-      boletoEtapa0Html.includes('text-cyan-800 dark:text-cyan-200'),
+      ligadoHtml.includes('text-cyan-800 dark:text-cyan-200'),
       'caixa de conferência deve manter contraste claro e escuro',
     )
-    assert.equal(boletoEtapa0Html.toLowerCase().includes('está enviando'), false)
+    assert.equal(ligadoHtml.toLowerCase().includes('está enviando'), false)
 
-    // Piso de 30 minutos na 1a etapa quando minutosDesdeEvento < 30
-    const boletoAbaixoDoPisoHtml = renderToStaticMarkup(
-      <WaitPanel
-        step={makeWaitStep({ esperarMinutos: 10 })}
-        stepIndex={0}
-        evento="boleto_gerado"
-        minutosDesdeEvento={10}
-        totalFlowMinutes={10}
-        problemas={[]}
-        somenteLeitura={false}
-        onChangeWait={noop}
-      />,
-    )
-    assert.ok(
-      boletoAbaixoDoPisoHtml.includes(
-        'Espera 30 min e verifica se já pagou. Se pagou, não envia nada.',
-      ),
-      'primeira etapa de recuperação deve respeitar piso de 30 minutos na frase',
-    )
+    // Sem piso: 10 minutos aparecem como 10 minutos
+    assert.ok(renderWait('boleto_gerado', 10, true).includes('Espera 10 min e confere se já pagou'))
 
-    // compra_aprovada (etapa 0 com 0 min e também com 30 min): nunca mostra a conferência
-    const compra0Html = renderToStaticMarkup(
-      <WaitPanel
-        step={makeWaitStep({ esperarMinutos: 0 })}
-        stepIndex={0}
-        evento="compra_aprovada"
-        minutosDesdeEvento={0}
-        totalFlowMinutes={0}
-        problemas={[]}
-        somenteLeitura={false}
-        onChangeWait={noop}
-      />,
-    )
-    assert.equal(
-      compra0Html.includes('e verifica se já pagou'),
-      false,
-      'compra_aprovada (0 min) não deve mostrar conferência de pagamento',
-    )
-    assert.equal(compra0Html.includes('Se pagou, não envia nada.'), false)
-    assert.equal(
-      compra0Html.includes('border-cyan-500/20'),
-      false,
-      'compra_aprovada não pode deixar a caixa de conferência vazia na tela',
-    )
+    // Opção desligada (padrão) ou compra_aprovada: nenhuma conferência escondida na tela
+    for (const html of [
+      renderWait('boleto_gerado', 30, false),
+      renderWait('boleto_gerado', 30),
+      renderWait('compra_aprovada', 0, true),
+      renderWait('compra_aprovada', 30, true),
+    ]) {
+      assert.equal(html.includes('confere se já pagou'), false)
+      assert.equal(html.includes('border-cyan-500/20'), false)
+    }
 
-    const compra30Html = renderToStaticMarkup(
-      <WaitPanel
-        step={makeWaitStep({ esperarMinutos: 30 })}
-        stepIndex={0}
-        evento="compra_aprovada"
-        minutosDesdeEvento={30}
-        totalFlowMinutes={30}
-        problemas={[]}
-        somenteLeitura={false}
-        onChangeWait={noop}
-      />,
-    )
-    assert.equal(
-      compra30Html.includes('e verifica se já pagou'),
-      false,
-      'compra_aprovada (30 min) não deve mostrar conferência de pagamento',
-    )
+    // Sem texto de piso nem de espaçamento mínimo
+    const html = renderWait('boleto_gerado', 0, false)
+    assert.equal(html.includes('mínimo de 30 minutos'), false)
+    assert.equal(html.includes('mínimo de 5 minutos'), false)
   })
 
   test('F10-U3: PauseBanner exibe Pausar tudo e role=status nas 3 variantes, sem afirmar envio (cobre M29)', () => {
@@ -558,8 +514,8 @@ describe('Fatia 10 T4: testes de interface e estáticos de tela', () => {
       'resumo dentro do diálogo deve exibir o texto novo da linha horario (cobre M30)',
     )
     assert.ok(
-      withPauseHtml.includes('Confere se pagou'),
-      'resumo de boleto_gerado no diálogo deve mostrar a linha Confere se pagou',
+      withPauseHtml.includes('Para ao pagar'),
+      'resumo de boleto_gerado no diálogo deve mostrar a linha Para ao pagar (opção visível da regra)',
     )
     assert.equal(
       withPauseHtml.toLowerCase().includes('horário de atendimento da empresa'),

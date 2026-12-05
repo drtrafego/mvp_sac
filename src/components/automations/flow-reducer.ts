@@ -1,18 +1,22 @@
 import type { Edge, Node } from '@xyflow/react'
+import type { AutomationStatus, AutomationTrigger } from '@/lib/automations/catalog'
 import {
-  isRecoveryTrigger,
-  type AutomationStatus,
-  type AutomationTrigger,
-} from '@/lib/automations/catalog'
+  allowedBlockKinds,
+  blockLabel,
+  canAddBlock,
+  countMessages,
+  messageNumber,
+  type AddBlockKind,
+} from '@/lib/automations/flow-steps'
 import { defaultFirstStepDelayForTrigger } from '@/lib/automations/mapping'
-import {
-  MAX_AUTOMATION_STEPS,
-  type FlowSave,
-  type FlowView,
-  type Rules,
-  type Step,
-  type TemplateSelection,
-  type Trigger,
+import type {
+  FlowSave,
+  FlowView,
+  MessageStep,
+  Rules,
+  Step,
+  TemplateSelection,
+  Trigger,
 } from '@/lib/automations/schemas'
 
 export type WaitUnit = 'min' | 'h' | 'd'
@@ -27,6 +31,11 @@ export type FlowFocusTarget =
 export type FlowSelection = FlowFocusTarget | null
 
 export type EditorStep = Step & {
+  unidade: WaitUnit
+}
+
+/** Só as etapas que mandam mensagem (modelo ou texto). "Verificar compra" não entra aqui. */
+export type EditorMessageStep = MessageStep & {
   unidade: WaitUnit
 }
 
@@ -69,6 +78,11 @@ export type StepPatch =
       ativo?: boolean
       texto?: string
     }
+  | {
+      tipo: 'verificar_compra'
+      esperarMinutos?: number
+      ativo?: boolean
+    }
 
 export type FlowAction =
   | { type: 'CARREGAR'; view: FlowView; selecionar?: FlowSelection }
@@ -85,10 +99,17 @@ export type FlowAction =
       }
     }
   | {
+      // Nome mantido por compatibilidade: adiciona qualquer bloco novo (mensagem com modelo, mensagem de texto ou "Verificar compra").
       type: 'ADICIONAR_MENSAGEM'
       depoisDe: string | null
-      tipo: 'modelo' | 'texto'
+      tipo: AddBlockKind
       chave?: string
+    }
+  | {
+      // Arrastar bloco no canvas: leva o bloco (com a espera dele) para a posição `indice` (0 = primeiro).
+      type: 'MOVER_PARA'
+      chave: string
+      indice: number
     }
   | {
       type: 'MUDAR_ESPERA'
@@ -128,6 +149,18 @@ export const DEFAULT_NODE_WIDTH = 380
 export const TRIGGER_NODE_HEIGHT = 116
 export const RULES_NODE_HEIGHT = 116
 export const STEP_NODE_HEIGHT = 204
+/** Faixa com a alça de arrastar e o botão de apagar, acima da espera. Só existe quando o fluxo é editável. */
+export const STEP_TOOLBAR_HEIGHT = 44
+/** As duas saídas "Sim: encerra" e "Não: segue" do bloco Verificar compra. */
+export const VERIFY_EXTRA_HEIGHT = 56
+
+export function stepNodeHeight(etapa: { tipo: Step['tipo'] }, readOnly: boolean): number {
+  return (
+    STEP_NODE_HEIGHT +
+    (readOnly ? 0 : STEP_TOOLBAR_HEIGHT) +
+    (etapa.tipo === 'verificar_compra' ? VERIFY_EXTRA_HEIGHT : 0)
+  )
+}
 export const END_NODE_HEIGHT = 90
 export const SIMPLE_EDGE_GAP = 48
 export const ADD_EDGE_GAP = 80
@@ -153,11 +186,21 @@ export type StepNodeData = {
   index: number
   total: number
   minutosDesdeEvento: number
+  /** "Mensagem 2", "Verificar compra" (ver blockLabel). */
+  rotulo: string
+  /** Número entre as mensagens; null no bloco Verificar compra. */
+  numeroMensagem: number | null
+  /** Altura reservada no desenho (usada também pela conta do arrastar). */
+  altura: number
+  /** Fluxo editável: mostra a alça de arrastar e o botão de apagar. */
+  editavel: boolean
 }
 
 export type EndNodeData = {
   kind: 'end'
+  /** Quantidade de MENSAGENS (Verificar compra não conta). */
   totalEtapas: number
+  totalBlocos: number
   totalMinutos: number
 }
 
@@ -176,6 +219,9 @@ export type ConnectorEdgeData = {
   showAdd: boolean
   depoisDe: string | null
   afterLabel: string
+  /** O que o "+" desta aresta pode oferecer agora (limites e gatilho). */
+  podeMensagem: boolean
+  podeVerificar: boolean
 }
 
 export type AutomationFlowEdge = Edge<ConnectorEdgeData, 'connector'>
@@ -223,6 +269,15 @@ function cloneStepAsEditorStep(
   preservedUnit?: WaitUnit,
 ): EditorStep {
   const unidade = preservedUnit ?? inferWaitUnit(step.esperarMinutos)
+  if (step.tipo === 'verificar_compra') {
+    return {
+      chave: step.chave,
+      esperarMinutos: step.esperarMinutos,
+      ativo: step.ativo,
+      tipo: 'verificar_compra',
+      unidade,
+    }
+  }
   if (step.tipo === 'modelo') {
     return {
       chave: step.chave,
@@ -311,7 +366,14 @@ export function toApiFlow(state: EditorState): FlowSave {
       maxPor24h: state.regras.maxPor24h,
     },
     etapas: state.etapas.map<Step>(step =>
-      step.tipo === 'modelo'
+      step.tipo === 'verificar_compra'
+        ? {
+            chave: step.chave,
+            esperarMinutos: step.esperarMinutos,
+            ativo: step.ativo,
+            tipo: 'verificar_compra',
+          }
+        : step.tipo === 'modelo'
         ? {
             chave: step.chave,
             esperarMinutos: step.esperarMinutos,
@@ -350,7 +412,7 @@ export function createEmptyEditorState(id = 0): EditorState {
     regras: {
       janela: null,
       pararQuando: {
-        pagamento: true,
+        pagamento: false,
         reembolso: true,
         resposta: false,
       },
@@ -443,24 +505,8 @@ export function flowReducer(state: EditorState, action: FlowAction): EditorState
         }
       }
 
-      const eventChanged =
-        action.parcial.evento !== undefined &&
-        action.parcial.evento !== state.gatilho.evento
-
-      let nextRegras = state.regras
-      if (eventChanged) {
-        const shouldStopOnPayment = isRecoveryTrigger(nextEvent)
-        if (state.regras.pararQuando.pagamento !== shouldStopOnPayment) {
-          nextRegras = {
-            ...state.regras,
-            pararQuando: {
-              ...state.regras.pararQuando,
-              pagamento: shouldStopOnPayment,
-            },
-          }
-        }
-      }
-
+      // Fatia 11: trocar o evento NÃO muda mais "A pessoa pagar". A opção é da pessoa e o aviso de
+      // "Sem Verificar compra" cobre o resto. (Antes o evento ligava e desligava a opção sozinho.)
       return {
         ...state,
         gatilho: {
@@ -468,7 +514,6 @@ export function flowReducer(state: EditorState, action: FlowAction): EditorState
           evento: nextEvent,
           produtoIds: nextProductIds,
         },
-        regras: nextRegras,
         sujo: true,
         erroSalvar: null,
       }
@@ -511,7 +556,7 @@ export function flowReducer(state: EditorState, action: FlowAction): EditorState
     }
 
     case 'ADICIONAR_MENSAGEM': {
-      if (state.etapas.length >= MAX_AUTOMATION_STEPS) return state
+      if (!canAddBlock(state.etapas, action.tipo, state.gatilho.evento)) return state
 
       const chave = action.chave ?? generateStepKey()
       let insertIndex = 0
@@ -521,13 +566,26 @@ export function flowReducer(state: EditorState, action: FlowAction): EditorState
       }
 
       const isFirstPosition = insertIndex === 0
+      // Mensagem logo depois de "Verificar compra" nasce com espera 0: confere e, se não comprou, segue na hora.
+      const depoisDeVerificar =
+        insertIndex > 0 && state.etapas[insertIndex - 1]?.tipo === 'verificar_compra'
       const esperarMinutos = isFirstPosition
         ? defaultFirstStepDelayForTrigger(state.gatilho.evento)
-        : 1440
-      const unidade: WaitUnit = isFirstPosition ? 'min' : 'd'
+        : action.tipo !== 'verificar' && depoisDeVerificar
+          ? 0
+          : 1440
+      const unidade: WaitUnit = isFirstPosition || esperarMinutos === 0 ? 'min' : 'd'
 
       const newStep: EditorStep =
-        action.tipo === 'modelo'
+        action.tipo === 'verificar'
+          ? {
+              chave,
+              esperarMinutos,
+              ativo: true,
+              tipo: 'verificar_compra',
+              unidade,
+            }
+          : action.tipo === 'modelo'
           ? {
               chave,
               esperarMinutos,
@@ -596,6 +654,13 @@ export function flowReducer(state: EditorState, action: FlowAction): EditorState
       if (index === -1) return state
 
       const current = state.etapas[index]
+      // O tipo do bloco não muda por edição: Verificar compra continua Verificar compra e mensagem continua mensagem.
+      if (
+        action.parcial.tipo !== undefined &&
+        (action.parcial.tipo === 'verificar_compra') !== (current.tipo === 'verificar_compra')
+      ) {
+        return state
+      }
       const nextAtivo =
         action.parcial.ativo !== undefined ? action.parcial.ativo : current.ativo
       const nextEsperarMinutos =
@@ -605,7 +670,13 @@ export function flowReducer(state: EditorState, action: FlowAction): EditorState
 
       let updated: EditorStep
 
-      if (action.parcial.tipo === 'modelo') {
+      if (current.tipo === 'verificar_compra') {
+        updated = {
+          ...current,
+          esperarMinutos: nextEsperarMinutos,
+          ativo: nextAtivo,
+        }
+      } else if (action.parcial.tipo === 'modelo') {
         const nextModelo =
           action.parcial.modelo !== undefined
             ? action.parcial.modelo
@@ -643,7 +714,7 @@ export function flowReducer(state: EditorState, action: FlowAction): EditorState
         }
       } else if (current.tipo === 'modelo') {
         const nextModelo =
-          action.parcial.modelo !== undefined
+          'modelo' in action.parcial && action.parcial.modelo !== undefined
             ? action.parcial.modelo
             : current.modelo
         updated = {
@@ -664,7 +735,7 @@ export function flowReducer(state: EditorState, action: FlowAction): EditorState
           esperarMinutos: nextEsperarMinutos,
           ativo: nextAtivo,
           texto:
-            action.parcial.texto !== undefined
+            'texto' in action.parcial && action.parcial.texto !== undefined
               ? action.parcial.texto
               : current.texto,
         }
@@ -690,6 +761,25 @@ export function flowReducer(state: EditorState, action: FlowAction): EditorState
       const nextEtapas = [...state.etapas]
       const [moved] = nextEtapas.splice(index, 1)
       nextEtapas.splice(targetIndex, 0, moved)
+
+      return {
+        ...state,
+        etapas: nextEtapas,
+        sujo: true,
+        erroSalvar: null,
+      }
+    }
+
+    case 'MOVER_PARA': {
+      const index = state.etapas.findIndex(step => step.chave === action.chave)
+      if (index === -1 || !Number.isFinite(action.indice)) return state
+
+      const alvo = Math.max(0, Math.min(state.etapas.length - 1, Math.trunc(action.indice)))
+      if (alvo === index) return state
+
+      const nextEtapas = [...state.etapas]
+      const [moved] = nextEtapas.splice(index, 1)
+      nextEtapas.splice(alvo, 0, moved)
 
       return {
         ...state,
@@ -815,7 +905,8 @@ export function computeFlowLayout(
 ): FlowLayoutResult {
   const nodeWidth = options?.nodeWidth ?? DEFAULT_NODE_WIDTH
   const readOnly = options?.readOnly ?? state.status !== 'rascunho'
-  const canAddStep = !readOnly && state.etapas.length < MAX_AUTOMATION_STEPS
+  const permitidos = allowedBlockKinds(state.etapas, state.gatilho.evento)
+  const canAddStep = !readOnly && (permitidos.mensagem || permitidos.verificar)
   const edgeGap = canAddStep ? ADD_EDGE_GAP : READONLY_EDGE_GAP
   const cumulativeDelays = computeCumulativeDelays(state.etapas)
   const totalMinutos =
@@ -871,6 +962,8 @@ export function computeFlowLayout(
       showAdd: false,
       depoisDe: null,
       afterLabel: 'Gatilho',
+      podeMensagem: false,
+      podeVerificar: false,
     },
   })
 
@@ -880,17 +973,21 @@ export function computeFlowLayout(
   let previousStepKey: string | null = null
   let previousLabel = 'Regras de envio'
 
-  // 3. Etapas (Esperar + Mensagem)
+  // 3. Blocos (Esperar + Mensagem, ou Esperar + Verificar compra)
   for (let index = 0; index < state.etapas.length; index++) {
     const step = state.etapas[index]
     const nodeId = `step:${step.chave}`
+    const altura = stepNodeHeight(step, readOnly)
+    const rotulo = blockLabel(state.etapas, index)
 
     nodes.push({
       id: nodeId,
       type: 'step',
       position: { x: 0, y: cursorY },
       style: { width: nodeWidth },
-      draggable: false,
+      // Só a alça (.flow-drag-handle) arrasta: o resto do bloco continua clicável e a página rola no celular.
+      draggable: !readOnly,
+      dragHandle: '.flow-drag-handle',
       selectable: false,
       connectable: false,
       data: {
@@ -899,6 +996,10 @@ export function computeFlowLayout(
         index,
         total: state.etapas.length,
         minutosDesdeEvento: cumulativeDelays[index],
+        rotulo,
+        numeroMensagem: messageNumber(state.etapas, index),
+        altura,
+        editavel: !readOnly,
       },
     })
 
@@ -913,15 +1014,17 @@ export function computeFlowLayout(
         showAdd: canAddStep,
         depoisDe: previousStepKey,
         afterLabel: previousLabel,
+        podeMensagem: canAddStep && permitidos.mensagem,
+        podeVerificar: canAddStep && permitidos.verificar,
       },
     })
 
     focusOrder.push(`espera:${step.chave}`, `mensagem:${step.chave}`)
 
-    cursorY += STEP_NODE_HEIGHT + edgeGap
+    cursorY += altura + edgeGap
     previousNodeId = nodeId
     previousStepKey = step.chave
-    previousLabel = `Mensagem ${index + 1}`
+    previousLabel = rotulo
   }
 
   // 4. Fim
@@ -935,7 +1038,8 @@ export function computeFlowLayout(
     connectable: false,
     data: {
       kind: 'end',
-      totalEtapas: state.etapas.length,
+      totalEtapas: countMessages(state.etapas),
+      totalBlocos: state.etapas.length,
       totalMinutos,
     },
   })
@@ -951,6 +1055,8 @@ export function computeFlowLayout(
       showAdd: canAddStep,
       depoisDe: previousStepKey,
       afterLabel: previousLabel,
+      podeMensagem: canAddStep && permitidos.mensagem,
+      podeVerificar: canAddStep && permitidos.verificar,
     },
   })
 

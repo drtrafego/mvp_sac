@@ -102,6 +102,15 @@ mock.module('@/lib/db', {
   namedExports: { db: mockDb },
 })
 
+// Fatia 11: o envio do Instagram passou pela trava de opt-out. Este teste só confere a prioridade de ID, então a trava é liberada aqui
+// (o comportamento da trava tem teste próprio em scripts/automations-fatia11-optout.test.ts).
+mock.module('@/lib/person-send-guard', {
+  namedExports: {
+    assertPersonSendAllowed: async () => undefined,
+    isPersonOptedOut: async () => false,
+  },
+})
+
 const fetchCalls: Array<{ url: string; options: any }> = []
 const originalFetch = globalThis.fetch
 

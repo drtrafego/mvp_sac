@@ -16,6 +16,9 @@ async function main() {
     schema.companies,
     schema.recoveryLeads,
     schema.whatsappMessages,
+    // Fatia 11: o descadastro do Brevo grava a tag "Não receber mais" e a auditoria (applyOptOutForLead).
+    schema.leadTags,
+    schema.sacAuditEvents,
   ])
   const { db } = fixture
   let transportCalls = 0
@@ -108,6 +111,19 @@ async function main() {
 
       const [otherCount] = await db.select({ value: count() }).from(schema.whatsappMessages).where(eq(schema.whatsappMessages.companyId, otherTenant.id))
       assert.equal(Number(otherCount.value), 0)
+
+      // Fatia 11: só o descadastro (registro 50) vira opt-out da pessoa, com a tag "Não receber mais"; os outros 49 não mudam.
+      const optedOut = await db
+        .select({ email: schema.recoveryLeads.email })
+        .from(schema.recoveryLeads)
+        .where(and(eq(schema.recoveryLeads.companyId, amanda.id), eq(schema.recoveryLeads.whatsappConsentStatus, 'opted_out')))
+      assert.equal(optedOut.length, 1)
+      const tags = await db
+        .select({ tag: schema.leadTags.tag })
+        .from(schema.leadTags)
+        .innerJoin(schema.recoveryLeads, eq(schema.recoveryLeads.id, schema.leadTags.leadId))
+        .where(eq(schema.recoveryLeads.companyId, amanda.id))
+      assert.deepEqual(tags.map(row => row.tag), ['não receber mais'])
     })
 
     await test('validação e conflito de chave não deixam escrita parcial nem permitem troca de payload', async () => {

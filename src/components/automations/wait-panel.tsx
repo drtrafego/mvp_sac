@@ -36,6 +36,8 @@ export interface WaitPanelProps {
   totalFlowMinutes: number
   problemas: readonly Problema[]
   somenteLeitura: boolean
+  /** Opção visível "Parar quando a pessoa pagar" ligada (regras.pararQuando.pagamento). Padrão: desligada. */
+  confereAoPagar?: boolean
   onChangeWait: (chave: string, valor: number, unidade: WaitUnit) => void
 }
 
@@ -47,6 +49,7 @@ export function WaitPanel({
   totalFlowMinutes,
   problemas,
   somenteLeitura,
+  confereAoPagar = false,
   onChangeWait,
 }: WaitPanelProps) {
   const amountId = useId()
@@ -63,12 +66,16 @@ export function WaitPanel({
   const waitErrors = problemas.filter(p => p.gravidade === 'erro')
   const hasInlineError = waitErrors.length > 0 || exceeds30Days
   const recovery = isRecoveryTrigger(evento)
-  const paymentCheckSentence = getPaymentCheckSentence(evento, minutosDesdeEvento, stepIndex === 0)
+  const paymentCheckSentence = confereAoPagar
+    ? getPaymentCheckSentence(evento, minutosDesdeEvento)
+    : null
 
+  const blocoRotulo = step.tipo === 'verificar_compra' ? 'Esta verificação' : 'Esta mensagem'
+  const blocoAcao = step.tipo === 'verificar_compra' ? 'acontece' : 'sai'
   const cumulativeSentence =
     minutosDesdeEvento === 0
-      ? 'Esta mensagem sai logo depois do evento.'
-      : `Esta mensagem sai ${formatDurationPtBr(minutosDesdeEvento)} depois do evento.`
+      ? `${blocoRotulo} ${blocoAcao} logo depois do evento.`
+      : `${blocoRotulo} ${blocoAcao} ${formatDurationPtBr(minutosDesdeEvento)} depois do evento.`
 
   function handleAmountChange(nextRaw: string) {
     setDraft({ chave: step.chave, text: nextRaw })
@@ -93,9 +100,9 @@ export function WaitPanel({
       <p id={helperId} className="text-micro text-fg-muted leading-relaxed">
         {stepIndex === 0
           ? recovery
-            ? 'Tempo de espera contado a partir do evento de compra (mínimo de 30 minutos em lembretes de pagamento).'
-            : 'Tempo de espera contado a partir do evento de compra aprovada (pode ser 0 para envio imediato).'
-          : 'Tempo de espera contado a partir da mensagem anterior (mínimo de 5 minutos).'}
+            ? 'Tempo de espera contado a partir do evento de compra. Pode ser 0 para sair na hora.'
+            : 'Tempo de espera contado a partir do evento de compra aprovada. Pode ser 0 para sair na hora.'
+          : 'Tempo de espera contado a partir do bloco anterior. Pode ser 0.'}
       </p>
 
       <div className="grid grid-cols-2 gap-3">
@@ -152,7 +159,7 @@ export function WaitPanel({
         <span>{cumulativeSentence}</span>
       </div>
 
-      {/* Conferência de pagamento (somente exibição; a regra roda no envio) */}
+      {/* Opção "Parar quando a pessoa pagar" ligada: só exibição; a regra roda no envio */}
       {paymentCheckSentence ? (
         <div className="flex items-center gap-2 rounded-xl border border-cyan-500/20 bg-cyan-500/10 px-3.5 py-2.5 text-micro text-cyan-800 dark:text-cyan-200">
           <ShieldCheck size={14} className="shrink-0 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />

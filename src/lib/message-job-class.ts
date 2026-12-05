@@ -62,6 +62,9 @@ export const CONVERSATIONAL_JOB_TYPES: ReadonlySet<string> = new Set([
 /** botPausedBy de pausa causada por pedido de parar do cliente: continua bloqueando evento transacional. */
 export const OPT_OUT_PAUSE_REASONS: ReadonlySet<string> = new Set([
   'optout_whatsapp',
+  'optout_email',
+  'optout_instagram',
+  'optout_manual',
   'revisao_possivel_optout',
 ])
 

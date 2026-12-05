@@ -19,20 +19,30 @@ export const MAX_AUTOMATION_JOBS_PER_RUN = 20
 // Tolerância máxima de atraso de uma etapa antes de ser considerada velha demais e pulada na inscrição.
 export const STALE_EVENT_GRACE_MINUTES = 60
 
-// Piso mínimo de espera da primeira etapa em gatilhos de recuperação, igual ao legado da Hotmart.
-export const MIN_FIRST_RECOVERY_DELAY_MINUTES = 30
+// Fatia 11 (dono, 05/12/2026: "eu não quero nada travado"): não existe mais piso de espera. A primeira etapa espera o que o dono
+// escolher, inclusive 0 (sai na hora).
 
-// Intervalo mínimo entre o envio de uma etapa e a etapa seguinte da mesma inscrição.
+// Espaçamento SUGERIDO entre duas mensagens seguidas. Só vira AVISO na tela (validate.ts). O envio nunca espera por ele.
 export const MIN_STEP_SPACING_MINUTES = 5
+
+// Quando um passo anterior da mesma inscrição ainda está na fila (pendente ou em processamento), o seguinte tenta de novo depois
+// deste intervalo. É só ORDEM (nunca sai antes do anterior), não é espaçamento.
+export const STEP_ORDER_RETRY_MINUTES = 5
+
+// Etapa "Verificar compra" (fatia 11): valor gravado em automation_steps.message_type e em message_snapshot.messageType.
+export const AUTOMATION_VERIFY_STEP_TYPE = 'verify'
+
+// Status final de um envio de verificação concluído sem encerrar a inscrição. Não usa 'sent' nem 'cancelled' porque os painéis do SAC
+// contam esses dois globalmente.
+export const AUTOMATION_VERIFY_DONE_STATUS = 'checked'
 
 // Fatia 10 (decisão do dono, 05/12/2026): não existe mais horário global de envio. Cada automação tem a sua janela
 // opcional (send_window) e, sem janela, não há restrição de horário.
 
-// "Pausar tudo": automação atrasada além desta tolerância (minutos) é espalhada quando a empresa reativa tudo.
-export const AUTOMATION_UNPAUSE_TOLERANCE_MINUTES = 60
-
-// Intervalo (minutos) entre um envio e o seguinte ao espalhar as automações atrasadas pela pausa. Nunca rajada.
-export const AUTOMATION_UNPAUSE_SPREAD_MINUTES = 2
+// "Reativar tudo": envio de automação pendente e atrasado além desta tolerância curta (minutos) é DESCARTADO (apagado). Nunca é
+// reenviado nem reespalhado (dono, 05/12/2026: "nada para trás, o que for para trás elimina"). Atraso até a tolerância é só fila
+// normal do cron e segue como está.
+export const AUTOMATION_UNPAUSE_DISCARD_TOLERANCE_MINUTES = 10
 
 // Escopo de parada quando chega pagamento: 'produto' para só o mesmo produto ou transação; 'telefone' imita o legado (S1).
 export const AUTOMATION_STOP_SCOPE: 'produto' | 'telefone' = 'produto'
@@ -59,6 +69,7 @@ export type AutomationStopReason =
   | 'substituida'
   | 'regra_inativa'
   | 'cancelado_fora_do_motor'
+  | 'descartada_pela_pausa'
 
 // Códigos estruturados gravados no prefixo "[codigo] mensagem" em message_jobs.error para leitura pelo histórico (fatia 6).
 export const AUTOMATION_BLOCK_CODES = [
@@ -85,6 +96,7 @@ export const AUTOMATION_BLOCK_CODES = [
   'variavel_sem_valor',
   'texto_vazio',
   'limite_por_execucao',
+  'verificacao_falhou',
 ] as const
 
 export type AutomationBlockCode = (typeof AUTOMATION_BLOCK_CODES)[number]

@@ -256,7 +256,7 @@ describe('Motor de Automações — Inscrição Hotmart (ENR-1 a ENR-24)', () =>
     assert.equal((await harness.db.select().from(schema.messageJobs)).length, 3)
   })
 
-  test('ENR-4: piso mínimo de 30 min no primeiro passo de recuperação e imediato em compra_aprovada', async () => {
+  test('ENR-4 (fatia 11): sem piso, o primeiro passo de recuperação sai no tempo escolhido (10 min) e compra_aprovada sai na hora', async () => {
     await seedBoletoRuleFixture(harness.pg, {
       companyId: COMPANY_A.id,
       triggerEvent: 'boleto_gerado',
@@ -294,7 +294,7 @@ describe('Motor de Automações — Inscrição Hotmart (ENR-1 a ENR-24)', () =>
       .orderBy(asc(schema.messageJobs.scheduledFor))
     assert.equal(
       boletoJobs[0].scheduledFor.toISOString(),
-      new Date(TEST_T0.getTime() + 30 * MINUTE_MS).toISOString(),
+      new Date(TEST_T0.getTime() + 10 * MINUTE_MS).toISOString(),
     )
 
     const approvedRes = expectInscrito(

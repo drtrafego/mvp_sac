@@ -21,6 +21,7 @@ import {
   RefreshCw,
   Workflow,
 } from 'lucide-react'
+import { blockLabel, canAddBlock, type AddBlockKind } from '@/lib/automations/flow-steps'
 import { templateMapKey } from '@/lib/automations/mapping'
 import {
   FlowSaveSchema,
@@ -778,8 +779,9 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
   }, [])
 
   const handleAddMessage = useCallback(
-    (depoisDe: string | null, tipo: 'modelo' | 'texto') => {
+    (depoisDe: string | null, tipo: AddBlockKind) => {
       if (somenteLeitura) return
+      if (!canAddBlock(state.etapas, tipo, state.gatilho.evento)) return
       const currentIdx = depoisDe
         ? state.etapas.findIndex(step => step.chave === depoisDe)
         : -1
@@ -789,13 +791,17 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
           ? globalThis.crypto.randomUUID()
           : undefined
       dispatch({ type: 'ADICIONAR_MENSAGEM', depoisDe, tipo, chave: newKey })
-      setLiveMessage(`Mensagem adicionada na posição ${newPosition}.`)
+      setLiveMessage(
+        tipo === 'verificar'
+          ? `Verificar compra adicionado na posição ${newPosition}.`
+          : `Mensagem adicionada na posição ${newPosition}.`,
+      )
       if (isMobile) {
         if (newKey) lastOpenedMobileTargetRef.current = `mensagem:${newKey}`
         setMobileSheetOpen(true)
       }
     },
-    [isMobile, somenteLeitura, state.etapas],
+    [isMobile, somenteLeitura, state.etapas, state.gatilho.evento],
   )
 
   const handleMoveStep = useCallback(
@@ -806,7 +812,25 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
       const toIndex = fromIndex + direcao
       if (toIndex < 0 || toIndex >= state.etapas.length) return
       dispatch({ type: 'MOVER', chave, direcao })
-      setLiveMessage(`Mensagem ${fromIndex + 1} movida para a posição ${toIndex + 1}.`)
+      setLiveMessage(
+        `${blockLabel(state.etapas, fromIndex)} movido para a posição ${toIndex + 1}.`,
+      )
+    },
+    [somenteLeitura, state.etapas],
+  )
+
+  // Arrastar no canvas: o bloco vai para a posição `indice`. A ordem manda, o desenho acompanha.
+  const handleMoveStepTo = useCallback(
+    (chave: string, indice: number) => {
+      if (somenteLeitura) return
+      const fromIndex = state.etapas.findIndex(step => step.chave === chave)
+      if (fromIndex === -1) return
+      const toIndex = Math.max(0, Math.min(state.etapas.length - 1, indice))
+      if (toIndex === fromIndex) return
+      dispatch({ type: 'MOVER_PARA', chave, indice: toIndex })
+      setLiveMessage(
+        `${blockLabel(state.etapas, fromIndex)} movido para a posição ${toIndex + 1}.`,
+      )
     },
     [somenteLeitura, state.etapas],
   )
@@ -823,7 +847,7 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
 
     dispatch({ type: 'APAGAR', chave: keyToDelete })
     setDeleteStepKey(null)
-    setLiveMessage('Mensagem apagada.')
+    setLiveMessage('Bloco apagado.')
     if (isMobile) {
       setMobileSheetOpen(false)
     }
@@ -1094,6 +1118,7 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
           onSelect={handleSelectBlock}
           onAdd={handleAddMessage}
           onMove={handleMoveStep}
+          onMoveTo={handleMoveStepTo}
           onRequestDelete={chave => setDeleteStepKey(chave)}
           focusTargetRef={focusTargetRef}
         />
@@ -1279,10 +1304,10 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
-              Apagar {deleteStepIndex >= 0 ? `Mensagem ${deleteStepIndex + 1}` : 'esta mensagem'}?
+              Apagar {deleteStepIndex >= 0 ? blockLabel(state.etapas, deleteStepIndex) : 'este bloco'}?
             </DialogTitle>
             <DialogDescription>
-              O tempo de espera ligado a esta mensagem também será removido do fluxo. Você ainda
+              O tempo de espera ligado a este bloco também será removido do fluxo. Você ainda
               precisará salvar o rascunho para gravar a mudança.
             </DialogDescription>
           </DialogHeader>
@@ -1308,7 +1333,7 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
               onClick={handleConfirmDeleteStep}
               className="h-11 md:h-9 bg-rose-600 text-white hover:bg-rose-500 cursor-pointer"
             >
-              Apagar mensagem
+              Apagar bloco
             </Button>
           </DialogFooter>
         </DialogContent>

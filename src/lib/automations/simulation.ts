@@ -1,10 +1,6 @@
 import type { AvailabilitySchedule } from '@/lib/agenda-schedule'
 import type { TemplateLead } from '@/lib/lead-template-variables'
 import { getPlatformLabel, getTriggerLabel, isRecoveryTrigger } from './catalog'
-import {
-  MIN_FIRST_RECOVERY_DELAY_MINUTES,
-  MIN_STEP_SPACING_MINUTES,
-} from './constants'
 import type { EngineStatus } from './engine-status'
 import { buildExampleLead } from './example-lead'
 import { formatDurationPtBr, relativeToCumulativeDelays, templateMapKey } from './mapping'
@@ -70,7 +66,7 @@ export interface SimulatedSend {
   previstoEmUtc: string
   previstoEmBrasilia: string
   adiado: boolean
-  motivoAdiamento: 'fora_do_horario' | 'limite_24h' | 'intervalo_minimo' | null
+  motivoAdiamento: 'fora_do_horario' | 'limite_24h' | null
   adiadoParaTexto: string | null
   texto: string
   variaveisSemValor: string[]
@@ -145,8 +141,6 @@ function describeDeferralReason(
         : 'Adiado: fora do horário de envio.'
     case 'limite_24h':
       return 'Adiado: limite de mensagens por contato em 24 horas.'
-    case 'intervalo_minimo':
-      return 'Adiado: intervalo mínimo entre mensagens.'
     default:
       return null
   }
@@ -189,27 +183,25 @@ function simulateScenario(
 
   const envios: SimulatedSend[] = []
   const enviados: Date[] = []
-  let anterior: Date | null = null
+  // true quando o último bloco visto foi "Verificar compra": a próxima mensagem sai depois de conferir se a pessoa já comprou.
+  let precedidaPorVerificacao = false
   let alemDoHorizonte = 0
   let semHorarioPossivel = false
 
   for (let index = 0; index < planned.length; index++) {
     const plannedStep = planned[index]
+    const etapaAtual = input.flow.etapas[plannedStep.position - 1]
+    if (etapaAtual.tipo === 'verificar_compra') {
+      // Não manda nada: na simulação (venda ainda não paga) só marca que a próxima mensagem sai depois da conferência.
+      precedidaPorVerificacao = true
+      continue
+    }
     const scheduledFor = plannedStep.scheduledFor
     let candidate = new Date(scheduledFor.getTime())
     let motivo: SimulatedSend['motivoAdiamento'] = null
     let resolved = false
 
     for (let iter = 0; iter < MAX_GUARD_ITERATIONS; iter++) {
-      if (anterior !== null) {
-        const minNextMs = anterior.getTime() + MIN_STEP_SPACING_MINUTES * MINUTE_MS
-        if (candidate.getTime() < minNextMs) {
-          candidate = new Date(minNextMs)
-          motivo ??= 'intervalo_minimo'
-          continue
-        }
-      }
-
       const windowDecision = evaluateAutomationWindow({
         schedule,
         now: candidate,
@@ -244,15 +236,16 @@ function simulateScenario(
     }
 
     const finalDate = candidate
-    anterior = finalDate
     enviados.push(finalDate)
 
     if (finalDate.getTime() > horizonLimitMs) {
-      alemDoHorizonte += planned.length - index
+      alemDoHorizonte += planned
+        .slice(index)
+        .filter(item => input.flow.etapas[item.position - 1].tipo !== 'verificar_compra').length
       break
     }
 
-    const etapa = input.flow.etapas[plannedStep.position - 1]
+    const etapa = etapaAtual
     const templateBody =
       etapa.tipo === 'modelo' && etapa.modelo
         ? (input.templateBodies.get(templateMapKey(etapa.modelo.nome, etapa.modelo.idioma)) ?? null)
@@ -283,8 +276,9 @@ function simulateScenario(
       texto: rendered.texto,
       variaveisSemValor,
       semCorpoDoModelo,
-      confereSePagou: recovery && input.flow.regras.pararQuando.pagamento,
+      confereSePagou: precedidaPorVerificacao || (recovery && input.flow.regras.pararQuando.pagamento),
     })
+    precedidaPorVerificacao = false
   }
 
   return {
@@ -393,8 +387,9 @@ export function buildActivationSummary(input: {
   // 2. Mensagens
   const ativas = flow.etapas
     .map((etapa, index) => ({ etapa, minutosDesdeEvento: delays[index] }))
-    .filter(item => item.etapa.ativo)
-  const inativasCount = flow.etapas.length - ativas.length
+    .filter(item => item.etapa.ativo && item.etapa.tipo !== 'verificar_compra')
+  const inativasCount =
+    flow.etapas.filter(etapa => etapa.tipo !== 'verificar_compra').length - ativas.length
 
   let mensagensTexto: string
   if (ativas.length === 0) {
@@ -444,21 +439,27 @@ export function buildActivationSummary(input: {
     texto: horarioTexto,
   })
 
-  // 4. Primeira mensagem e conferência de pagamento (somente gatilhos de recuperação)
-  if (recovery) {
+  // 4. Conferência de pagamento (fatia 11). Vem do bloco "Verificar compra" ou da opção visível "Parar quando a pessoa pagar".
+  const verificacoes = flow.etapas.filter(
+    etapa => etapa.tipo === 'verificar_compra' && etapa.ativo,
+  ).length
+  if (verificacoes > 0) {
     linhas.push({
-      id: 'primeira',
-      titulo: 'Primeira mensagem',
-      texto: `A primeira mensagem sai no mínimo ${MIN_FIRST_RECOVERY_DELAY_MINUTES} minutos depois do evento.`,
+      id: 'confere_pagamento',
+      titulo: 'Verificar compra',
+      texto:
+        verificacoes === 1
+          ? 'Em um ponto do fluxo o sistema confere se a pessoa já comprou. Se comprou, a automação termina e nada mais sai. Se não comprou, o fluxo segue.'
+          : `Em ${verificacoes} pontos do fluxo o sistema confere se a pessoa já comprou. Se comprou, a automação termina e nada mais sai. Se não comprou, o fluxo segue.`,
     })
-    if (flow.regras.pararQuando.pagamento) {
-      linhas.push({
-        id: 'confere_pagamento',
-        titulo: 'Confere se pagou',
-        texto:
-          'Antes de cada mensagem, o sistema confere se a pessoa já pagou. Se pagou, a mensagem não sai e a sequência para.',
-      })
-    }
+  }
+  if (recovery && flow.regras.pararQuando.pagamento) {
+    linhas.push({
+      id: 'para_ao_pagar',
+      titulo: 'Para ao pagar',
+      texto:
+        'Antes de cada mensagem o sistema confere de novo. Se a pessoa pagou, a mensagem não sai e a sequência para.',
+    })
   }
 
   // 5. Paradas

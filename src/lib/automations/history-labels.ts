@@ -1,6 +1,5 @@
 import {
   AUTOMATION_BLOCK_CODES,
-  MIN_STEP_SPACING_MINUTES,
   type AutomationBlockCode,
   type AutomationStopReason,
 } from './constants'
@@ -69,7 +68,7 @@ export const HISTORY_CODE_LABELS: Record<AutomationBlockCode, CodeLabel> = {
     },
     adiada: {
       situacao: 'Adiada: aguardando a mensagem anterior',
-      motivo: `Esta mensagem espera a anterior sair e o intervalo mínimo de ${MIN_STEP_SPACING_MINUTES} minutos.`,
+      motivo: 'Esta mensagem espera o passo anterior da automação terminar. Só depois ela segue.',
     },
   },
   limite_24h: {
@@ -88,6 +87,13 @@ export const HISTORY_CODE_LABELS: Record<AutomationBlockCode, CodeLabel> = {
       grupo: 'cancelada',
       situacao: 'Cancelada',
       motivo: 'Esta mensagem foi cancelada pelo sistema.',
+    },
+  },
+  verificacao_falhou: {
+    cancelada: {
+      grupo: 'cancelada',
+      situacao: 'Cancelada: não deu para conferir se a pessoa comprou',
+      motivo: 'A conferência de compra falhou e, por segurança, a mensagem não foi enviada.',
     },
   },
   opt_out: {
@@ -220,6 +226,7 @@ const STOP_REASON_LABELS: Record<AutomationStopReason, string> = {
   substituida: 'evento mais novo',
   regra_inativa: 'automação pausada ou arquivada',
   cancelado_fora_do_motor: 'cancelado fora da automação',
+  descartada_pela_pausa: 'o que estava atrasado foi descartado ao reativar tudo',
 }
 
 export function toBlockCode(value: string | null | undefined): AutomationBlockCode | null {

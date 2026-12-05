@@ -9,6 +9,7 @@ import { sendOutboundForLead } from '@/lib/outbound-send'
 import { eq, and, asc, or, sql, inArray, isNull } from 'drizzle-orm'
 import { resolveLeadForContact, type ResolvedLeadForContact } from '@/lib/contact-resolution'
 import { BREVO_HISTORY_STATES, brevoHistoryStateRank, deriveBrevoHistoryState, normalizeBrevoEvents } from '@/lib/email/brevo-history'
+import { applyOptOutForLead } from '@/lib/opt-out-tag'
 
 type Params = { params: Promise<{ idOrSlug: string; contact: string }> }
 
@@ -167,6 +168,10 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
       const lead = emailLeads[0]
       if (lead?.id && existingByExternal[0]?.leadId && existingByExternal[0].leadId !== lead.id) {
         return NextResponse.json({ error: 'messageId Brevo e e-mail apontam para leads diferentes.' }, { status: 409 })
+      }
+      // Fatia 11: descadastro no Brevo é opt-out da pessoa em todos os canais (consentimento + tag "Não receber mais").
+      if (sendState === 'unsubscribed' && lead?.id) {
+        await applyOptOutForLead({ companyId: context.company.id, leadId: lead.id, source: 'email', actor: 'brevo_descadastro', referenceId: externalId })
       }
       const leadName = typeof body.leadName === 'string' && body.leadName.trim() ? body.leadName.trim().slice(0, 200) : 'Contato por e-mail'
       const details = JSON.stringify({ provider: 'brevo', status: sendState, events: providerEvents })

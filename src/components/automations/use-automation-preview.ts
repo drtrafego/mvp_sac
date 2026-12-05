@@ -7,7 +7,7 @@ import {
   triggerToRecoveryEventType,
 } from '@/lib/automations/example-lead'
 import { renderAutomationStep, type RenderResult } from '@/lib/automations/render'
-import type { Step, Trigger } from '@/lib/automations/schemas'
+import type { MessageStep, Trigger } from '@/lib/automations/schemas'
 import type { TemplateLead } from '@/lib/lead-template-variables'
 import type { ClientCheckoutProduct } from './types'
 
@@ -45,7 +45,7 @@ export interface UseAutomationPreviewResult {
   loading: boolean
   error: string | null
   reload: () => void
-  render: (etapa: Step, templateBody?: string | null) => RenderResult
+  render: (etapa: MessageStep, templateBody?: string | null) => RenderResult
 }
 
 const PREVIEW_DEBOUNCE_MS = 400
@@ -216,7 +216,7 @@ export function useAutomationPreview({
   }, [])
 
   const render = useCallback(
-    (etapa: Step, templateBody?: string | null): RenderResult =>
+    (etapa: MessageStep, templateBody?: string | null): RenderResult =>
       renderAutomationStep(etapa, templateBody, exemplo.campos, variaveisProduto),
     [exemplo.campos, variaveisProduto],
   )

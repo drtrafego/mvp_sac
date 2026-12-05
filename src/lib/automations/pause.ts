@@ -6,8 +6,8 @@ import { sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import {
   AUTOMATION_JOB_TYPE,
-  AUTOMATION_UNPAUSE_SPREAD_MINUTES,
-  AUTOMATION_UNPAUSE_TOLERANCE_MINUTES,
+  AUTOMATION_UNPAUSE_DISCARD_TOLERANCE_MINUTES,
+  AUTOMATION_VERIFY_STEP_TYPE,
 } from './constants'
 
 const MINUTE_MS = 60_000
@@ -47,48 +47,88 @@ export async function readPauseAllFlag(companyId: number): Promise<boolean | und
   }
 }
 
-export interface RespreadResult {
-  rescheduled: number
+export interface DiscardResult {
+  /** Envios pendentes e atrasados que foram apagados. */
+  discarded: number
+  /** Inscrições que ficaram sem nada futuro e foram encerradas com o motivo 'descartada_pela_pausa'. */
+  closed: number
 }
 
 /**
- * Ao "Reativar tudo": envio de automação ainda pendente e atrasado por MAIS que a tolerância (60 minutos) é espalhado.
- * O mais atrasado vai para agora; os seguintes, um a cada 2 minutos, na ordem em que já estavam (scheduled_for, id).
- * Nunca rajada. Envio atrasado até a tolerância fica como está (o cron escoa 20 por rodada).
- * UMA instrução SQL (CTE com UPDATE): atômica no neon-http, que não tem transação. Só job_type 'automation_step',
- * só status 'pending', só da empresa (pelo vínculo com a inscrição). Idempotente: depois de mover, nada mais está
- * atrasado além da tolerância.
+ * Ao "Reativar tudo" (fatia 11, dono em 05/12/2026: "nada para trás, o que for para trás elimina do histórico, deleta, tira da programação"):
+ * todo envio de automação ainda PENDENTE e atrasado além da tolerância curta (10 minutos) é DESCARTADO. Nunca é reenviado nem reespalhado.
+ * - Só job_type 'automation_step', só status 'pending', só da empresa (pelo vínculo com a inscrição). Enviado, falho e cancelado nunca são apagados.
+ * - Uma verificação ("Verificar compra") vencida só é apagada quando não protege uma mensagem futura da mesma inscrição.
+ * - Inscrição 'ativa' que fica sem nenhum envio pendente ou em processamento é encerrada: status 'interrompida', stop_reason 'descartada_pela_pausa'.
+ * UMA instrução SQL (CTEs com DELETE e UPDATE): atômica no neon-http, que não tem transação. Idempotente: depois de apagar, nada mais está atrasado.
  * scheduled_for é TIMESTAMP sem fuso gravado em UTC: converter explicitamente (risco R10 da fatia 4).
  */
-export async function respreadOverdueAutomationJobsAfterUnpause(input: {
+export async function discardOverdueAutomationJobsAfterUnpause(input: {
   companyId: number
   now?: Date
-}): Promise<RespreadResult> {
+}): Promise<DiscardResult> {
   const now = input.now ?? new Date()
   const nowIso = now.toISOString()
-  const cutoffIso = new Date(now.getTime() - AUTOMATION_UNPAUSE_TOLERANCE_MINUTES * MINUTE_MS).toISOString()
+  const cutoffIso = new Date(
+    now.getTime() - AUTOMATION_UNPAUSE_DISCARD_TOLERANCE_MINUTES * MINUTE_MS,
+  ).toISOString()
 
-  const result = await db.execute<{ moved: number }>(sql`
+  const result = await db.execute<{ discarded: number; closed: number }>(sql`
     WITH overdue AS (
-      SELECT j.id, row_number() OVER (ORDER BY j.scheduled_for ASC, j.id ASC) AS rn
+      SELECT
+        j.id,
+        j.automation_enrollment_id AS enrollment_id,
+        coalesce(j.message_snapshot ->> 'messageType', '') AS message_type,
+        coalesce((j.message_snapshot ->> 'position')::int, 0) AS pos
       FROM message_jobs j
       JOIN automation_enrollments e ON e.id = j.automation_enrollment_id
       WHERE e.company_id = ${input.companyId}::int
         AND j.job_type = ${AUTOMATION_JOB_TYPE}::text
         AND j.status = 'pending'
         AND j.scheduled_for < (${cutoffIso}::timestamptz AT TIME ZONE 'UTC')
-    ), moved AS (
-      UPDATE message_jobs m
-      SET scheduled_for = (${nowIso}::timestamptz AT TIME ZONE 'UTC')
-        + ((o.rn - 1)::int * ${AUTOMATION_UNPAUSE_SPREAD_MINUTES}::int * interval '1 minute')
+    ), protecting_verify AS (
+      SELECT o.id
       FROM overdue o
-      WHERE m.id = o.id
-        AND m.status = 'pending'
-      RETURNING m.id
+      WHERE o.message_type = ${AUTOMATION_VERIFY_STEP_TYPE}::text
+        AND EXISTS (
+          SELECT 1
+          FROM message_jobs f
+          WHERE f.automation_enrollment_id = o.enrollment_id
+            AND f.job_type = ${AUTOMATION_JOB_TYPE}::text
+            AND f.status = 'pending'
+            AND f.scheduled_for >= (${cutoffIso}::timestamptz AT TIME ZONE 'UTC')
+            AND coalesce(f.message_snapshot ->> 'messageType', '') <> ${AUTOMATION_VERIFY_STEP_TYPE}::text
+            AND coalesce((f.message_snapshot ->> 'position')::int, 0) > o.pos
+        )
+    ), deleted AS (
+      DELETE FROM message_jobs d
+      USING overdue o
+      WHERE d.id = o.id
+        AND d.status = 'pending'
+        AND o.id NOT IN (SELECT id FROM protecting_verify)
+      RETURNING d.id, d.automation_enrollment_id
+    ), closed AS (
+      UPDATE automation_enrollments en
+      SET status = 'interrompida',
+          stop_reason = 'descartada_pela_pausa',
+          stopped_at = ${nowIso}::timestamptz
+      WHERE en.company_id = ${input.companyId}::int
+        AND en.status = 'ativa'
+        AND en.id IN (SELECT automation_enrollment_id FROM deleted)
+        AND NOT EXISTS (
+          SELECT 1
+          FROM message_jobs rest
+          WHERE rest.automation_enrollment_id = en.id
+            AND rest.status IN ('pending', 'processing')
+            AND rest.id NOT IN (SELECT id FROM deleted)
+        )
+      RETURNING en.id
     )
-    SELECT count(*)::int AS moved FROM moved
+    SELECT
+      (SELECT count(*) FROM deleted)::int AS discarded,
+      (SELECT count(*) FROM closed)::int AS closed
   `)
 
-  const row = extractRows<{ moved: number | string }>(result)[0]
-  return { rescheduled: Number(row?.moved ?? 0) }
+  const row = extractRows<{ discarded: number | string; closed: number | string }>(result)[0]
+  return { discarded: Number(row?.discarded ?? 0), closed: Number(row?.closed ?? 0) }
 }

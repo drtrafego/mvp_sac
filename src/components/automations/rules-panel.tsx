@@ -266,14 +266,17 @@ export function RulesPanel({
                   A pessoa pagar
                 </Label>
                 <p className="text-micro text-fg-subtle leading-relaxed">
-                  Sempre ligado em lembretes de pagamento para não cobrar quem já pagou.
+                  Encerra o fluxo assim que a compra da pessoa chegar. Para conferir na hora de cada
+                  envio, use o bloco Verificar compra.
                 </p>
               </div>
               <Switch
                 id={stopPayId}
                 checked={regras.pararQuando.pagamento}
-                disabled={true}
-                onCheckedChange={() => {}}
+                disabled={somenteLeitura}
+                onCheckedChange={checked =>
+                  onChangeRules({ pararQuando: { pagamento: checked } })
+                }
               />
             </div>
           ) : null}

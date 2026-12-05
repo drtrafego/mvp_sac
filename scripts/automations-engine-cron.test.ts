@@ -309,9 +309,9 @@ describe('Motor de Automações — Rota /api/cron (CRN-1 a CRN-13)', () => {
     assert.equal(metaMsgs[0].content, `Oi Maria, seu boleto está aqui: ${FIXTURE_BOLETO_URL}`)
   })
 
-  test('CRN-2: ordem com 3 passos vencidos envia apenas 1 por execução e conclui a inscrição ao final', async () => {
-    // T0 + 5d é sábado 10:00 Brasília: usamos sendWindow todos os dias e maxPerContact24h = 5
-    // para testar exclusivamente a trava de ordem e espaçamento de 5 min até concluir os 3 passos.
+  test('CRN-2: com 3 passos vencidos todos saem na mesma execução, em ordem, sem espaçamento escondido, e a inscrição conclui', async () => {
+    // Fatia 11 (dono, 05/12/2026: "eu não quero nada travado"): não existe mais espaçamento mínimo escondido entre mensagens.
+    // A ordem continua valendo (um passo nunca sai antes do anterior), mas passos já vencidos saem juntos na mesma rodada.
     const { enrollmentId, jobs } = await enrollBoleto({
       mode: 'text',
       leadOverrides: { transactionId: 'HP-CRN-2' },
@@ -324,48 +324,13 @@ describe('Motor de Automações — Rota /api/cron (CRN-1 a CRN-13)', () => {
     const nowRun1 = new Date(TEST_T0.getTime() + 5 * DAY_MS)
     setClock(nowRun1)
 
-    // Rodada 1: todos os 3 vencidos (T0+30m, T0+1d, T0+3d < T0+5d) -> só passo 1 sai
+    // Todos os 3 vencidos (T0+30m, T0+1d, T0+3d < T0+5d): saem os 3 na mesma rodada.
     const run1 = await callCron('GET')
-    assert.equal(run1.sent, 1)
+    assert.equal(run1.sent, 3)
     assert.equal(run1.failed, 0)
-    assert.equal(harness.sentWhatsAppCalls.length, 1)
-
-    let currentJobs = await harness.db
-      .select()
-      .from(schema.messageJobs)
-      .where(eq(schema.messageJobs.automationEnrollmentId, enrollmentId))
-      .orderBy(asc(schema.messageJobs.id))
-    assert.equal(currentJobs[0].status, 'sent')
-    assert.equal(currentJobs[1].status, 'pending')
-    assert.ok(currentJobs[1].error?.startsWith('[aguardando_passo_anterior]'))
-    assert.equal(currentJobs[2].status, 'pending')
-    assert.ok(currentJobs[2].error?.startsWith('[aguardando_passo_anterior]'))
-
-    // Avança 6 min -> Rodada 2: sai só o passo 2
-    const nowRun2 = new Date(nowRun1.getTime() + 6 * MINUTE_MS)
-    setClock(nowRun2)
-    const run2 = await callCron('GET')
-    assert.equal(run2.sent, 1)
-    assert.equal(harness.sentWhatsAppCalls.length, 2)
-
-    currentJobs = await harness.db
-      .select()
-      .from(schema.messageJobs)
-      .where(eq(schema.messageJobs.automationEnrollmentId, enrollmentId))
-      .orderBy(asc(schema.messageJobs.id))
-    assert.equal(currentJobs[0].status, 'sent')
-    assert.equal(currentJobs[1].status, 'sent')
-    assert.equal(currentJobs[2].status, 'pending')
-    assert.ok(currentJobs[2].error?.startsWith('[aguardando_passo_anterior]'))
-
-    // Avança mais 6 min -> Rodada 3: sai o passo 3 e a inscrição fecha como 'concluida'
-    const nowRun3 = new Date(nowRun2.getTime() + 6 * MINUTE_MS)
-    setClock(nowRun3)
-    const run3 = await callCron('GET')
-    assert.equal(run3.sent, 1)
     assert.equal(harness.sentWhatsAppCalls.length, 3)
 
-    currentJobs = await harness.db
+    const currentJobs = await harness.db
       .select()
       .from(schema.messageJobs)
       .where(eq(schema.messageJobs.automationEnrollmentId, enrollmentId))
@@ -375,6 +340,8 @@ describe('Motor de Automações — Rota /api/cron (CRN-1 a CRN-13)', () => {
       currentJobs.map(j => j.status),
       ['sent', 'sent', 'sent'],
     )
+    // Nenhum passo ficou preso por "aguardando passo anterior".
+    assert.equal(currentJobs.some(j => (j.error ?? '').startsWith('[aguardando_passo_anterior]')), false)
 
     const [enr] = await harness.db
       .select()
@@ -867,7 +834,7 @@ describe('Motor de Automações — Rota /api/cron (CRN-1 a CRN-13)', () => {
       assert.equal(out.status, 'inscrito')
     }
 
-    // Força também o passo 2 do leadSend a estar vencido para exercitar defer ('aguardando_passo_anterior')
+    // Força também o passo 2 do leadSend a estar vencido (a ordem entre passos continua valendo; o espaçamento escondido não existe mais)
     const sendJobs = await harness.db
       .select()
       .from(schema.messageJobs)
@@ -884,8 +851,9 @@ describe('Motor de Automações — Rota /api/cron (CRN-1 a CRN-13)', () => {
     })
 
     const body = await callCron('GET')
+    // Fatia 11: sem espaçamento escondido, o passo 2 vencido do leadSend sai na mesma rodada (send + send + cancel + fail).
     assert.equal(body.processed, 4)
-    assert.equal(body.sent, 1)
+    assert.equal(body.sent, 2)
     assert.equal(body.failed, 1)
 
     const allJobs = await harness.db.select().from(schema.messageJobs)

@@ -29,8 +29,10 @@ import { renderMetaTemplate, renderMetaTemplateBody } from '@/lib/meta-template-
 import { isRecoveryTrigger, type AutomationTrigger } from './catalog'
 import {
   AUTOMATION_STOP_SCOPE,
-  MIN_STEP_SPACING_MINUTES,
+  AUTOMATION_VERIFY_DONE_STATUS,
+  AUTOMATION_VERIFY_STEP_TYPE,
   RECOVERY_TRIGGERS,
+  STEP_ORDER_RETRY_MINUTES,
   type AutomationBlockCode,
   type AutomationStopReason,
 } from './constants'
@@ -82,6 +84,8 @@ export type AutomationJobDecision =
     }
   | { action: 'defer'; code: AutomationBlockCode; reason: string; retryAt: Date }
   | { action: 'cancel'; code: AutomationBlockCode; reason: string; stop?: AutomationStopReason }
+  // Fatia 11: etapa "Verificar compra" conferida e a pessoa NÃO comprou. Nada é enviado; o job vira 'checked' e o fluxo segue.
+  | { action: 'verified'; enrollmentId: number; ruleId: number; stepPosition?: number }
 
 export interface EvaluateAutomationJobInput {
   job: typeof messageJobs.$inferSelect
@@ -389,6 +393,16 @@ export async function evaluateAutomationJob(
     }
   }
 
+  // Fatia 11 ("não existe automação para trás"): se a regra foi ativada ou retomada DEPOIS do evento desta inscrição, a inscrição é do
+  // passado e nunca envia. Mesma releitura da regra, nenhuma consulta nova.
+  if (enrollment.eventOccurredAt.getTime() < rule.activatedAt.getTime()) {
+    return {
+      action: 'cancel',
+      code: 'regra_inativa',
+      reason: 'o evento é anterior à ativação desta automação',
+    }
+  }
+
   // Portão 5: releitura do lead na mesma empresa.
   if (input.job.leadId == null) {
     return {
@@ -442,9 +456,13 @@ export async function evaluateAutomationJob(
   const eventOccurredAtDate = parseUtcTimestamp(enrollment.eventOccurredAt)
   const eventOccurredAtIso = (eventOccurredAtDate ?? input.now).toISOString()
 
-  // Portão 7: pagamento (só quando stop_on.pagamento = true e gatilho de recuperação).
+  // Portão 7: pagamento. Dois caminhos, nenhum escondido (fatia 11, "eu não quero nada travado"):
+  //  (a) etapa "Verificar compra" (snapshot.messageType = 'verify'): confere SEMPRE, sem depender de chave nenhuma;
+  //  (b) opção visível "Parar quando a pessoa pagar" (stop_on.pagamento): só se o dono deixou ligada.
+  // As duas só valem em gatilho de lembrete de pagamento (em compra_aprovada a verificação passa direto: não há o que conferir).
   const triggerEvent = enrollment.triggerEvent as AutomationTrigger
-  if (Boolean(rule.stopOn?.pagamento) && isRecoveryTrigger(triggerEvent)) {
+  const isVerifyStep = snapshot.messageType === AUTOMATION_VERIFY_STEP_TYPE
+  if ((isVerifyStep || Boolean(rule.stopOn?.pagamento)) && isRecoveryTrigger(triggerEvent)) {
     const tx = enrollment.transactionId?.trim() || null
     const stopScope = input.stopScope ?? AUTOMATION_STOP_SCOPE
     const paidConditions = []
@@ -578,10 +596,12 @@ export async function evaluateAutomationJob(
     status: string | null
     step_position: number | null
     sent_at_utc: string | null
+    message_type: string | null
   }>(sql`
     SELECT
       j.id,
       j.status,
+      j.message_snapshot ->> 'messageType' AS message_type,
       CASE
         WHEN (j.message_snapshot ->> 'position') ~ '^[0-9]+$'
         THEN (j.message_snapshot ->> 'position')::int
@@ -600,11 +620,34 @@ export async function evaluateAutomationJob(
     status: string | null
     step_position: number | null
     sent_at_utc: string | null
+    message_type: string | null
   }>(siblingsResult).filter(
     row => row.step_position !== null && Number(row.step_position) < snapshot.position,
   )
 
-  // Portão 10: algum passo anterior ainda pendente ou em processamento -> adia 5 min.
+  // Portão 10: algum passo anterior ainda pendente ou em processamento -> adia. É só ORDEM: o passo seguinte nunca sai antes do anterior.
+  // Fatia 11: o antigo portão 11 (esperar 5 minutos depois do passo anterior) foi REMOVIDO. Não existe espera escondida entre mensagens.
+  // Verificação anterior que FALHOU (erro de banco, por exemplo): ninguém sabe se a pessoa pagou. A mensagem seguinte NÃO sai
+  // (sairia cobrança para quem já comprou). Cancela com código próprio; o dono vê o motivo no histórico.
+  // Vale para qualquer estado final da verificação que NÃO seja 'checked' (failed, cancelled...): só 'checked' libera a mensagem.
+  // Em compra_aprovada a verificação passa direto (não há o que conferir), então ali não bloqueia.
+  if (
+    isRecoveryTrigger(triggerEvent) &&
+    earlierSiblings.some(
+      row =>
+        row.message_type === AUTOMATION_VERIFY_STEP_TYPE &&
+        row.status !== AUTOMATION_VERIFY_DONE_STATUS &&
+        row.status !== 'pending' &&
+        row.status !== 'processing',
+    )
+  ) {
+    return {
+      action: 'cancel',
+      code: 'verificacao_falhou',
+      reason: 'não deu para conferir se a pessoa comprou, então a mensagem não saiu',
+    }
+  }
+
   const hasPendingEarlier = earlierSiblings.some(
     row => row.status === 'pending' || row.status === 'processing',
   )
@@ -613,31 +656,7 @@ export async function evaluateAutomationJob(
       action: 'defer',
       code: 'aguardando_passo_anterior',
       reason: 'aguardando envio do passo anterior da automação',
-      retryAt: new Date(input.now.getTime() + MIN_STEP_SPACING_MINUTES * MINUTE_MS),
-    }
-  }
-
-  // Portão 11: passo anterior enviado há menos de 5 min -> adia até sent_at + 5 min.
-  let latestEarlierSentMs: number | null = null
-  for (const row of earlierSiblings) {
-    if (row.status !== 'sent' && row.status !== 'sent_unconfirmed') continue
-    const sentAt = parseUtcTimestamp(row.sent_at_utc)
-    if (!sentAt) continue
-    const ms = sentAt.getTime()
-    if (latestEarlierSentMs === null || ms > latestEarlierSentMs) {
-      latestEarlierSentMs = ms
-    }
-  }
-
-  if (latestEarlierSentMs !== null) {
-    const minNextMs = latestEarlierSentMs + MIN_STEP_SPACING_MINUTES * MINUTE_MS
-    if (minNextMs > input.now.getTime()) {
-      return {
-        action: 'defer',
-        code: 'aguardando_passo_anterior',
-        reason: 'aguardando intervalo mínimo após o passo anterior',
-        retryAt: new Date(minNextMs),
-      }
+      retryAt: new Date(input.now.getTime() + STEP_ORDER_RETRY_MINUTES * MINUTE_MS),
     }
   }
 
@@ -678,6 +697,17 @@ export async function evaluateAutomationJob(
         reason: windowDecision.reason,
         retryAt: windowDecision.retryAt,
       }
+    }
+  }
+
+  // Etapa "Verificar compra" (fatia 11): chegar aqui significa que a pessoa NÃO comprou (portão 7), nenhuma parada vale e a janela da
+  // automação está aberta. Não manda nada, não conta no limite por contato: o job vira 'checked' e o fluxo segue para o passo seguinte.
+  if (snapshot.messageType === AUTOMATION_VERIFY_STEP_TYPE) {
+    return {
+      action: 'verified',
+      enrollmentId: enrollment.id,
+      ruleId: rule.id,
+      stepPosition: snapshot.position,
     }
   }
 
@@ -982,6 +1012,19 @@ export async function applyAutomationDecision(
   // Empresa do laço do cron: o fechamento da inscrição só vale dentro dela (nunca cruza empresas).
   companyId: number,
 ): Promise<void> {
+  // Fatia 11: verificação concluída sem compra. Não é envio nem cancelamento: status próprio 'checked'. O UPDATE só vale se o job
+  // ainda está em 'processing' (um cancelamento concorrente, por exemplo "pagou" vindo do webhook, vence).
+  if (decision.action === 'verified') {
+    await db
+      .update(messageJobs)
+      .set({ status: AUTOMATION_VERIFY_DONE_STATUS, error: null, processingStartedAt: null })
+      .where(and(eq(messageJobs.id, job.id), eq(messageJobs.status, 'processing')))
+    if (job.automationEnrollmentId != null) {
+      await finalizeEnrollmentIfDone(job.automationEnrollmentId, now, companyId)
+    }
+    return
+  }
+
   const formattedError = formatBlockError(decision.code, decision.reason)
 
   if (decision.action === 'defer') {

@@ -1,6 +1,8 @@
 import { db } from '@/lib/db'
 import { settings } from '@/lib/db/schema'
 import { eq } from 'drizzle-orm'
+import type { WhatsAppSendOrigin } from '@/lib/outbound-opt-out-guard'
+import { assertPersonSendAllowed } from '@/lib/person-send-guard'
 
 export interface SendInstagramMessageOptions {
   recipientId: string
@@ -8,6 +10,8 @@ export interface SendInstagramMessageOptions {
   mediaUrl?: string
   mediaType?: 'image' | 'video' | 'audio'
   companyId: number
+  /** 'automatic' (padrão): barra quem pediu para parar. 'human': atendente, só dentro de 24 h de uma mensagem da pessoa. */
+  origin?: WhatsAppSendOrigin
 }
 
 /**
@@ -19,7 +23,22 @@ export async function sendInstagramMessage({
   mediaUrl,
   mediaType = 'image',
   companyId,
+  origin = 'automatic',
 }: SendInstagramMessageOptions): Promise<{ ok: boolean; messageId?: string; error?: string; uncertain?: boolean; isTimeout?: boolean }> {
+  // Fatia 11: o opt-out vale para o Instagram Direct. Todo caminho de envio passa por aqui (comentário, story, Inbox, bot).
+  if (origin !== 'internal') {
+    try {
+      await assertPersonSendAllowed({
+        companyId,
+        channel: 'instagram',
+        phone: recipientId.startsWith('ig_') ? recipientId : `ig_${recipientId}`,
+        origin,
+      })
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : 'Envio bloqueado: não foi possível conferir o pedido de parar de receber mensagens.' }
+    }
+  }
+
   const [config] = await db.select().from(settings).where(eq(settings.companyId, companyId))
 
   const token = config?.instagramAccessToken

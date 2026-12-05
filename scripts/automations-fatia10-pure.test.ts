@@ -361,9 +361,25 @@ describe('Fatia 10: testes puros (F10-P1 a F10-P13)', () => {
     assert.ok(limiteBoleto)
     assert.ok(limiteBoleto.texto.includes('vale só para lembretes de pagamento'))
 
-    const confereBoleto = boletoSemJanela.find(l => l.id === 'confere_pagamento')
+    // Fatia 11: a conferência é sempre visível. Sem bloco Verificar compra, vem da opção "Parar quando a pessoa pagar".
+    assert.equal(boletoSemJanela.some(l => l.id === 'confere_pagamento'), false)
+    const paraAoPagar = boletoSemJanela.find(l => l.id === 'para_ao_pagar')
+    assert.ok(paraAoPagar)
+    assert.equal(paraAoPagar.titulo, 'Para ao pagar')
+
+    const comVerificarCompra = buildActivationSummary({
+      flow: makeBaseFlow({
+        etapas: [
+          { chave: '33333333-3333-4333-8333-333333333333', esperarMinutos: 30, ativo: true, tipo: 'verificar_compra' },
+        ],
+      }),
+      produtos: [],
+      motor: 'ligado',
+      plataformaTemMotor: true,
+    })
+    const confereBoleto = comVerificarCompra.find(l => l.id === 'confere_pagamento')
     assert.ok(confereBoleto)
-    assert.equal(confereBoleto.titulo, 'Confere se pagou')
+    assert.equal(confereBoleto.titulo, 'Verificar compra')
 
     const paradasBoleto = boletoSemJanela.find(l => l.id === 'paradas')
     assert.ok(paradasBoleto)
@@ -418,25 +434,21 @@ describe('Fatia 10: testes puros (F10-P1 a F10-P13)', () => {
     assert.ok(paradasAprovada.texto.endsWith('de nenhuma linha, até a empresa liberar de novo.'))
   })
 
-  test('F10-P10: getPaymentCheckSentence aplica piso de 30 min na 1a etapa, respeita valor nas seguintes e é nulo em compra_aprovada', () => {
+  test('F10-P10 (fatia 11): getPaymentCheckSentence usa a espera escolhida, sem piso, e é nulo em compra_aprovada', () => {
     assert.equal(
-      getPaymentCheckSentence('boleto_gerado', 30, true),
-      `Espera ${formatDurationPtBr(30)} e verifica se já pagou. Se pagou, não envia nada.`,
+      getPaymentCheckSentence('boleto_gerado', 30),
+      `Espera ${formatDurationPtBr(30)} e confere se já pagou antes de enviar. Se pagou, não envia nada.`,
     )
     assert.equal(
-      getPaymentCheckSentence('boleto_gerado', 10, true),
-      `Espera ${formatDurationPtBr(30)} e verifica se já pagou. Se pagou, não envia nada.`,
+      getPaymentCheckSentence('boleto_gerado', 10),
+      `Espera ${formatDurationPtBr(10)} e confere se já pagou antes de enviar. Se pagou, não envia nada.`,
     )
     assert.equal(
-      getPaymentCheckSentence('boleto_gerado', 15, false),
-      `Espera ${formatDurationPtBr(15)} e verifica se já pagou. Se pagou, não envia nada.`,
+      getPaymentCheckSentence('pix_gerado', 1440),
+      `Espera ${formatDurationPtBr(1440)} e confere se já pagou antes de enviar. Se pagou, não envia nada.`,
     )
-    assert.equal(
-      getPaymentCheckSentence('pix_gerado', 1440, false),
-      `Espera ${formatDurationPtBr(1440)} e verifica se já pagou. Se pagou, não envia nada.`,
-    )
-    assert.equal(getPaymentCheckSentence('compra_aprovada', 30, true), null)
-    assert.equal(getPaymentCheckSentence('compra_aprovada', 60, false), null)
+    assert.equal(getPaymentCheckSentence('compra_aprovada', 30), null)
+    assert.equal(getPaymentCheckSentence('compra_aprovada', 60), null)
   })
 
   test('F10-P11 (parte do motor): src/lib/automations sem SEND_FLOOR nem literais 08:00/21:00 e motivo sem horário fixo', () => {

@@ -1,6 +1,7 @@
 'use client'
 
 import { AlertCircle, AlertTriangle, ChevronRight } from 'lucide-react'
+import { blockLabel } from '@/lib/automations/flow-steps'
 import type { Problema } from '@/lib/automations/validate'
 import { cn } from '@/lib/utils'
 import type { FlowFocusTarget } from './flow-reducer'
@@ -22,19 +23,25 @@ export function getProblemFocusTarget(problema: Problema): FlowFocusTarget {
 
 export function getProblemBlockLabel(
   problema: Problema,
-  etapas?: readonly { chave: string }[],
+  etapas?: readonly { chave: string; tipo?: 'modelo' | 'texto' | 'verificar_compra' }[],
 ): string {
   if (problema.bloco === 'gatilho') return 'Gatilho'
   if (problema.bloco === 'regras') return 'Regras de envio'
 
   const stepIndex = etapas?.findIndex(step => step.chave === problema.bloco) ?? -1
-  const stepLabel = stepIndex >= 0 ? `Mensagem ${stepIndex + 1}` : 'Mensagem'
+  const stepLabel =
+    stepIndex >= 0 && etapas
+      ? blockLabel(
+          etapas.map(step => ({ tipo: step.tipo ?? ('texto' as const) })),
+          stepIndex,
+        )
+      : 'Mensagem'
   return isWaitProblem(problema) ? `Espera · ${stepLabel}` : stepLabel
 }
 
 export interface ProblemsListProps {
   problemas: readonly Problema[]
-  etapas?: readonly { chave: string }[]
+  etapas?: readonly { chave: string; tipo?: 'modelo' | 'texto' | 'verificar_compra' }[]
   compact?: boolean
   onSelectBlock?: (target: FlowFocusTarget) => void
   className?: string

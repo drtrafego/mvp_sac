@@ -7,14 +7,15 @@ import {
   getSmoothStepPath,
   type EdgeProps,
 } from '@xyflow/react'
-import { Layers, MessageSquare, Plus } from 'lucide-react'
+import { BadgeCheck, Layers, MessageSquare, Plus } from 'lucide-react'
+import type { AddBlockKind } from '@/lib/automations/flow-steps'
 import { cn } from '@/lib/utils'
 import type { AutomationFlowEdge } from './flow-reducer'
 
 export interface FlowConnectorContextValue {
   openEdgeId: string | null
   setOpenEdgeId: (edgeId: string | null) => void
-  onAddMessage: (depoisDe: string | null, tipo: 'modelo' | 'texto') => void
+  onAddMessage: (depoisDe: string | null, tipo: AddBlockKind) => void
 }
 
 export const FlowConnectorContext = createContext<FlowConnectorContextValue>({
@@ -38,6 +39,8 @@ export function FlowConnectorEdge({
   const showAdd = Boolean(data?.showAdd)
   const depoisDe = data?.depoisDe ?? null
   const afterLabel = data?.afterLabel ?? 'bloco anterior'
+  const podeMensagem = data?.podeMensagem ?? true
+  const podeVerificar = data?.podeVerificar ?? false
 
   const menuContainerRef = useRef<HTMLDivElement>(null)
   const addButtonRef = useRef<HTMLButtonElement>(null)
@@ -122,44 +125,64 @@ export function FlowConnectorEdge({
             {isOpen ? (
               <div
                 role="group"
-                aria-label={`Escolher tipo de mensagem depois de ${afterLabel}`}
+                aria-label={`Escolher o que adicionar depois de ${afterLabel}`}
                 className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 rounded-2xl border border-line-default bg-surface-overlay p-1.5 shadow-lg"
               >
-                <button
-                  ref={firstOptionRef}
-                  type="button"
-                  onClick={() => {
-                    wasOpenRef.current = false
-                    setOpenEdgeId(null)
-                    onAddMessage(depoisDe, 'modelo')
-                  }}
-                  className="focus-ring inline-flex items-center justify-center gap-1.5 min-h-11 md:min-h-8 px-3 py-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-micro font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap transition-colors cursor-pointer"
-                >
-                  <Layers size={13} aria-hidden="true" />
-                  <span>Mensagem com modelo aprovado</span>
-                </button>
+                {podeMensagem ? (
+                  <button
+                    ref={firstOptionRef}
+                    type="button"
+                    onClick={() => {
+                      wasOpenRef.current = false
+                      setOpenEdgeId(null)
+                      onAddMessage(depoisDe, 'modelo')
+                    }}
+                    className="focus-ring inline-flex items-center justify-center gap-1.5 min-h-11 md:min-h-8 px-3 py-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-micro font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap transition-colors cursor-pointer"
+                  >
+                    <Layers size={13} aria-hidden="true" />
+                    <span>Mensagem com modelo aprovado</span>
+                  </button>
+                ) : null}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    wasOpenRef.current = false
-                    setOpenEdgeId(null)
-                    onAddMessage(depoisDe, 'texto')
-                  }}
-                  className="focus-ring inline-flex items-center justify-center gap-1.5 min-h-11 md:min-h-8 px-3 py-1.5 rounded-xl border border-cyan-500/25 bg-cyan-500/10 text-micro font-medium text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20 whitespace-nowrap transition-colors cursor-pointer"
-                >
-                  <MessageSquare size={13} aria-hidden="true" />
-                  <span>Mensagem de texto</span>
-                </button>
+                {podeMensagem ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      wasOpenRef.current = false
+                      setOpenEdgeId(null)
+                      onAddMessage(depoisDe, 'texto')
+                    }}
+                    className="focus-ring inline-flex items-center justify-center gap-1.5 min-h-11 md:min-h-8 px-3 py-1.5 rounded-xl border border-cyan-500/25 bg-cyan-500/10 text-micro font-medium text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20 whitespace-nowrap transition-colors cursor-pointer"
+                  >
+                    <MessageSquare size={13} aria-hidden="true" />
+                    <span>Mensagem de texto</span>
+                  </button>
+                ) : null}
+
+                {podeVerificar ? (
+                  <button
+                    ref={podeMensagem ? undefined : firstOptionRef}
+                    type="button"
+                    onClick={() => {
+                      wasOpenRef.current = false
+                      setOpenEdgeId(null)
+                      onAddMessage(depoisDe, 'verificar')
+                    }}
+                    className="focus-ring inline-flex items-center justify-center gap-1.5 min-h-11 md:min-h-8 px-3 py-1.5 rounded-xl border border-teal-500/25 bg-teal-500/10 text-micro font-medium text-teal-800 dark:text-teal-300 hover:bg-teal-500/20 whitespace-nowrap transition-colors cursor-pointer"
+                  >
+                    <BadgeCheck size={13} aria-hidden="true" />
+                    <span>Verificar compra</span>
+                  </button>
+                ) : null}
               </div>
             ) : (
               <button
                 ref={addButtonRef}
                 type="button"
                 onClick={() => setOpenEdgeId(id)}
-                aria-label={`Adicionar mensagem depois de ${afterLabel}`}
+                aria-label={`Adicionar bloco depois de ${afterLabel}`}
                 aria-expanded={false}
-                title={`Adicionar mensagem depois de ${afterLabel}`}
+                title={`Adicionar bloco depois de ${afterLabel}`}
                 className={cn(
                   'focus-ring flex items-center justify-center rounded-full border border-line-subtle bg-surface-raised text-fg-muted shadow-xs transition-all cursor-pointer',
                   'size-11 md:size-7 hover:border-cyan-400/60 hover:text-cyan-700 dark:hover:text-cyan-300 hover:bg-surface-overlay',

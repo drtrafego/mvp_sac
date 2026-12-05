@@ -843,7 +843,8 @@ function PausarTudoSection({ slug }: { slug: string }) {
               ) : confirmTarget === 'all' ? (
                 <>
                   Vai reverter a pausa de <strong className="text-fg">{counts?.pausedByMassAction ?? 0}</strong>{' '}
-                  lead(s) pausado(s) por esta ação geral. Pausas individuais feitas por humanos não são revertidas.
+                  lead(s) pausado(s) por esta ação geral. Pausas individuais feitas por humanos não são revertidas.{' '}
+                  Mensagens de automação de venda que ficaram atrasadas pela pausa (mais de 10 minutos) serão descartadas, não enviadas.
                 </>
               ) : (
                 <>

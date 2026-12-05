@@ -1303,8 +1303,8 @@ export const automationSteps = pgTable('automation_steps', {
   }).onDelete('cascade'),
   index('automation_steps_rule_position_idx').on(table.ruleId, table.position),
   index('automation_steps_company_rule_idx').on(table.companyId, table.ruleId),
-  check('automation_steps_type_check', sql`${table.messageType} in ('template','text')`),
-  check('automation_steps_position_check', sql`${table.position} between 1 and 8`),
+  check('automation_steps_type_check_v2', sql`${table.messageType} in ('template','text','verify')`),
+  check('automation_steps_position_check_v2', sql`${table.position} between 1 and 12`),
   check('automation_steps_delay_check', sql`${table.delayMinutes} between 0 and 43200`),
 ])
 

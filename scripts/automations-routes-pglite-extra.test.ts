@@ -261,8 +261,11 @@ async function tryCreatePgliteHarness(): Promise<PgliteHarness | null> {
   const inst = await helper.createSacTestDatabase([])
   const pg = inst.pg as { exec: (s: string) => Promise<unknown>; query: (s: string) => Promise<{ rows: unknown[] }> }
   const migration0051 = fs.readFileSync(new URL('../drizzle/0051_automation_rules.sql', import.meta.url), 'utf8')
+  const migration0054 = fs.readFileSync(new URL('../drizzle/0054_automation_verify_step.sql', import.meta.url), 'utf8')
   await pg.exec(BASE_TEST_TABLES_SQL)
   await pg.exec(migration0051)
+  // Fatia 11: em produção o ensureSchema troca os CHECKs de automation_steps (tipo 'verify' e posição até 12) logo depois da 0051.
+  await pg.exec(migration0054)
   return {
     db: inst.db as unknown as Record<string, unknown>,
     execSql: async sqlText => { await pg.exec(sqlText) },
@@ -311,8 +314,10 @@ describe('QA extra: ataques contra PGlite real (DDL 0051 + repository.ts)', () =
     ]
     for (const q of bad) await assert.rejects(h.execSql(q), /check|violates/i, q)
     as(A, 'a'); const { id } = await create()
-    for (const [pos, delay, t] of [[9, 1, 'text'], [1, 43201, 'text'], [1, 1, 'video']] as const)
+    for (const [pos, delay, t] of [[13, 1, 'text'], [1, 43201, 'text'], [1, 1, 'video']] as const)
       await assert.rejects(h.execSql(`INSERT INTO automation_steps (company_id, rule_id, step_key, position, delay_minutes, message_type) VALUES (${A}, ${id}, gen_random_uuid(), ${pos}, ${delay}, '${t}')`), /check|violates/i)
+    // Fatia 11: 'verify' existe e a posição vai até 12.
+    await h.execSql(`INSERT INTO automation_steps (company_id, rule_id, step_key, position, delay_minutes, message_type) VALUES (${A}, ${id}, gen_random_uuid(), 12, 0, 'verify')`)
   })
   test('ISOLAMENTO: ataque de B (PUT/arquivar com revisão certa) não altera a regra de A', async () => {
     as(A, 'a'); const { id } = await create('Regra A')

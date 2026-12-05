@@ -18,23 +18,26 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  applyNodeChanges,
   useReactFlow,
   type EdgeTypes,
+  type NodeChange,
   type NodeProps,
   type NodeTypes,
 } from '@xyflow/react'
-import { Lock, Maximize2, Minus, Plus, Unlock } from 'lucide-react'
+import { ArrowDown, Flag, GripVertical, Maximize2, Minus, Plus, Trash2 } from 'lucide-react'
 import {
   getPlatformLabel,
   getTriggerLabel,
   isRecoveryTrigger,
 } from '@/lib/automations/catalog'
+import { countMessages, type AddBlockKind } from '@/lib/automations/flow-steps'
 import { formatDurationPtBr } from '@/lib/automations/mapping'
-import { MAX_AUTOMATION_STEPS } from '@/lib/automations/schemas'
+import { MAX_AUTOMATION_STEPS, MAX_FLOW_STEPS } from '@/lib/automations/schemas'
 import type { Problema } from '@/lib/automations/validate'
-import { cn } from '@/lib/utils'
 import { FlowConnectorContext, FlowConnectorEdge } from './connector'
 import { FlowBlock } from './flow-block'
+import { computeDropIndex, lockHorizontal, viewportGesturesFor } from './flow-drag'
 import {
   CANVAS_PADDING_TOP,
   DEFAULT_NODE_WIDTH,
@@ -68,6 +71,7 @@ interface FlowNodeContextValue {
   produtosCatalogo: readonly ClientCheckoutProduct[]
   problemasPorAlvo: ReadonlyMap<string, BlockProblemsSummary>
   onSelect: (target: FlowFocusTarget) => void
+  onRequestDelete: (chave: string) => void
   onTargetFocus: (target: FlowFocusTarget) => void
   onTargetKeyDown: (target: FlowFocusTarget, event: KeyboardEvent<HTMLButtonElement>) => void
   registerRef: (target: FlowFocusTarget, element: HTMLButtonElement | null) => void
@@ -81,6 +85,7 @@ const FlowNodeContext = createContext<FlowNodeContextValue>({
   produtosCatalogo: [],
   problemasPorAlvo: new Map(),
   onSelect: () => {},
+  onRequestDelete: () => {},
   onTargetFocus: () => {},
   onTargetKeyDown: () => {},
   registerRef: () => {},
@@ -198,7 +203,7 @@ function RulesFlowNodeView({ data }: NodeProps<RulesFlowNode>) {
 
 function StepFlowNodeView({ data }: NodeProps<StepFlowNode>) {
   const ctx = useContext(FlowNodeContext)
-  const { step, index, minutosDesdeEvento } = data
+  const { step, index, minutosDesdeEvento, rotulo, editavel } = data
   const stepNumber = index + 1
   const waitTarget: FlowFocusTarget = `espera:${step.chave}`
   const messageTarget: FlowFocusTarget = `mensagem:${step.chave}`
@@ -206,24 +211,33 @@ function StepFlowNodeView({ data }: NodeProps<StepFlowNode>) {
   const waitProblemas = ctx.problemasPorAlvo.get(waitTarget) ?? EMPTY_PROBLEM_COUNT
   const messageProblemas = ctx.problemasPorAlvo.get(messageTarget) ?? EMPTY_PROBLEM_COUNT
 
+  const isVerify = step.tipo === 'verificar_compra'
+  const desligada = step.ativo ? '' : ', desligado'
+
   const titulo =
-    step.tipo === 'modelo'
-      ? `Mensagem ${stepNumber} · Modelo`
-      : `Mensagem ${stepNumber} · Texto`
+    step.tipo === 'verificar_compra'
+      ? rotulo
+      : step.tipo === 'modelo'
+        ? `${rotulo} · Modelo`
+        : `${rotulo} · Texto`
 
   const resumo =
-    step.tipo === 'modelo'
-      ? step.modelo
-        ? `Modelo: ${step.modelo.nome} (${step.modelo.idioma})`
-        : 'Nenhum modelo escolhido ainda. Clique para selecionar.'
-      : step.texto.trim()
-        ? step.texto.trim()
-        : 'Texto em branco. Clique para escrever a mensagem.'
+    step.tipo === 'verificar_compra'
+      ? 'Confere se a pessoa já comprou. Sim: encerra. Não: segue.'
+      : step.tipo === 'modelo'
+        ? step.modelo
+          ? `Modelo: ${step.modelo.nome} (${step.modelo.idioma})`
+          : 'Nenhum modelo escolhido ainda. Clique para selecionar.'
+        : step.texto.trim()
+          ? step.texto.trim()
+          : 'Texto em branco. Clique para escrever a mensagem.'
 
   const ariaLabel =
-    step.tipo === 'modelo'
-      ? `Mensagem ${stepNumber}: ${step.modelo ? `modelo ${step.modelo.nome}` : 'modelo não escolhido'}${step.ativo ? '' : ', desligada'}`
-      : `Mensagem ${stepNumber}: texto livre${step.ativo ? '' : ', desligada'}`
+    step.tipo === 'verificar_compra'
+      ? `${rotulo}: confere se já comprou. Se sim, encerra. Se não, segue${desligada}`
+      : step.tipo === 'modelo'
+        ? `${rotulo}: ${step.modelo ? `modelo ${step.modelo.nome}` : 'modelo não escolhido'}${step.ativo ? '' : ', desligada'}`
+        : `${rotulo}: texto livre${step.ativo ? '' : ', desligada'}`
 
   return (
     <div className="relative flex flex-col items-center">
@@ -234,10 +248,37 @@ function StepFlowNodeView({ data }: NodeProps<StepFlowNode>) {
         className={HIDDEN_HANDLE_CLASS}
       />
 
+      {editavel ? (
+        <div className="flex w-full items-center justify-between pb-1">
+          {/* Só esta alça arrasta o bloco (classe flow-drag-handle). touch-none: no celular só a alça segura o dedo, o resto rola a página. */}
+          <div
+            title="Arraste para mudar a ordem"
+            aria-hidden="true"
+            className="flow-drag-handle inline-flex min-h-11 md:min-h-8 touch-none select-none items-center gap-1.5 rounded-xl border border-line-subtle bg-surface-raised px-2.5 text-micro text-fg-muted cursor-grab active:cursor-grabbing"
+          >
+            <GripVertical size={14} aria-hidden="true" />
+            <span>Arrastar</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => ctx.onRequestDelete(step.chave)}
+            aria-label={`Apagar ${rotulo}`}
+            title={`Apagar ${rotulo}`}
+            tabIndex={-1}
+            className="nodrag nopan focus-ring inline-flex min-h-11 md:min-h-8 items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 text-micro font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition-colors cursor-pointer"
+          >
+            <Trash2 size={13} aria-hidden="true" />
+            <span className="hidden sm:inline">Apagar</span>
+          </button>
+        </div>
+      ) : null}
+
       <WaitPill
         esperarMinutos={step.esperarMinutos}
         minutosDesdeEvento={minutosDesdeEvento}
         stepNumber={stepNumber}
+        rotulo={rotulo}
+        acao={isVerify ? 'confere' : 'sai'}
         problemas={waitProblemas}
         selecionado={ctx.selecionado === waitTarget}
         inativo={!step.ativo}
@@ -248,7 +289,7 @@ function StepFlowNodeView({ data }: NodeProps<StepFlowNode>) {
         refCallback={el => ctx.registerRef(waitTarget, el)}
       />
 
-      {/* Haste que liga visualmente a espera à mensagem que sai depois dela */}
+      {/* Haste que liga visualmente a espera ao bloco que roda depois dela */}
       <div className="flex flex-col items-center py-0.5" aria-hidden="true">
         <div className="w-px h-3.5 bg-line-strong/80" />
         <svg width="8" height="5" viewBox="0 0 8 5" className="text-line-strong">
@@ -265,7 +306,7 @@ function StepFlowNodeView({ data }: NodeProps<StepFlowNode>) {
 
       <div className="w-full">
         <FlowBlock
-          tipo={step.tipo}
+          tipo={isVerify ? 'verificar' : step.tipo}
           titulo={titulo}
           resumo={resumo}
           ariaLabel={ariaLabel}
@@ -279,6 +320,22 @@ function StepFlowNodeView({ data }: NodeProps<StepFlowNode>) {
           refCallback={el => ctx.registerRef(messageTarget, el)}
         />
       </div>
+
+      {isVerify ? (
+        <div className="mt-2 grid w-full grid-cols-2 gap-2 text-[11px] font-medium">
+          <div className="flex items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 text-emerald-800 dark:text-emerald-300">
+            <Flag size={12} className="shrink-0" aria-hidden="true" />
+            <span>Sim: encerra</span>
+            <span className="ml-auto rounded-md border border-emerald-500/30 px-1.5 text-[10px] font-semibold">
+              Fim
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 rounded-xl border border-line-subtle bg-surface-raised px-2.5 py-1.5 text-fg-muted">
+            <ArrowDown size={12} className="shrink-0" aria-hidden="true" />
+            <span>Não: segue</span>
+          </div>
+        </div>
+      ) : null}
 
       <Handle
         type="source"
@@ -339,13 +396,9 @@ const EDGE_TYPES: EdgeTypes = {
 function CanvasViewportController({
   containerWidth,
   nodeWidth,
-  zoomUnlocked,
-  onToggleZoom,
 }: {
   containerWidth: number
   nodeWidth: number
-  zoomUnlocked: boolean
-  onToggleZoom: () => void
 }) {
   const { setViewport, zoomIn, zoomOut } = useReactFlow()
 
@@ -359,74 +412,45 @@ function CanvasViewportController({
     void setViewport({ x, y: CANVAS_PADDING_TOP, zoom }, { duration: 0 })
   }, [containerWidth, nodeWidth, setViewport])
 
+  // Enquadra o fluxo ao abrir e quando a largura muda. Depois disso a pessoa manda: zoom e arraste livres.
   useEffect(() => {
-    if (!zoomUnlocked) {
-      centerFlow()
-    }
-  }, [centerFlow, zoomUnlocked])
+    centerFlow()
+  }, [centerFlow])
+
+  const controlClass =
+    'focus-ring flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-lg text-fg-muted hover:text-fg hover:bg-surface-inset transition-colors cursor-pointer'
 
   return (
     <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
-      {zoomUnlocked ? (
-        <div className="flex items-center gap-1 rounded-xl border border-line-subtle bg-surface-overlay/95 p-1 shadow-sm backdrop-blur-xs">
-          <button
-            type="button"
-            onClick={() => void zoomOut({ duration: 150 })}
-            aria-label="Diminuir zoom do fluxo"
-            title="Diminuir zoom"
-            className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-fg-muted hover:text-fg hover:bg-surface-inset transition-colors cursor-pointer"
-          >
-            <Minus size={14} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={() => void zoomIn({ duration: 150 })}
-            aria-label="Aumentar zoom do fluxo"
-            title="Aumentar zoom"
-            className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-fg-muted hover:text-fg hover:bg-surface-inset transition-colors cursor-pointer"
-          >
-            <Plus size={14} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={centerFlow}
-            aria-label="Centralizar fluxo"
-            title="Centralizar fluxo"
-            className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-fg-muted hover:text-fg hover:bg-surface-inset transition-colors cursor-pointer"
-          >
-            <Maximize2 size={13} aria-hidden="true" />
-          </button>
-        </div>
-      ) : null}
-
-      <button
-        type="button"
-        onClick={() => {
-          if (zoomUnlocked) {
-            centerFlow()
-          }
-          onToggleZoom()
-        }}
-        aria-pressed={zoomUnlocked}
-        title={
-          zoomUnlocked
-            ? 'Travar tela na visualização vertical padrão'
-            : 'Destravar zoom e arraste da visualização'
-        }
-        className={cn(
-          'focus-ring inline-flex items-center gap-1.5 h-9 md:h-8 px-2.5 rounded-xl border text-[11px] font-medium transition-colors cursor-pointer backdrop-blur-xs',
-          zoomUnlocked
-            ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
-            : 'border-line-subtle bg-surface-overlay/90 text-fg-subtle hover:text-fg',
-        )}
-      >
-        {zoomUnlocked ? (
-          <Unlock size={12} aria-hidden="true" />
-        ) : (
-          <Lock size={12} aria-hidden="true" />
-        )}
-        <span className="hidden sm:inline">{zoomUnlocked ? 'Zoom livre' : 'Zoom travado'}</span>
-      </button>
+      <div className="flex items-center gap-1 rounded-xl border border-line-subtle bg-surface-overlay/95 p-1 shadow-sm backdrop-blur-xs">
+        <button
+          type="button"
+          onClick={() => void zoomOut({ duration: 150 })}
+          aria-label="Diminuir zoom do fluxo"
+          title="Diminuir zoom"
+          className={controlClass}
+        >
+          <Minus size={14} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={() => void zoomIn({ duration: 150 })}
+          aria-label="Aumentar zoom do fluxo"
+          title="Aumentar zoom"
+          className={controlClass}
+        >
+          <Plus size={14} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={centerFlow}
+          aria-label="Centralizar fluxo"
+          title="Centralizar fluxo"
+          className={controlClass}
+        >
+          <Maximize2 size={13} aria-hidden="true" />
+        </button>
+      </div>
     </div>
   )
 }
@@ -439,8 +463,10 @@ export interface FlowCanvasProps {
   produtosCatalogo: readonly ClientCheckoutProduct[]
   somenteLeitura: boolean
   onSelect: (alvo: FlowFocusTarget) => void
-  onAdd: (depoisDe: string | null, tipo: 'modelo' | 'texto') => void
+  onAdd: (depoisDe: string | null, tipo: AddBlockKind) => void
   onMove: (chave: string, direcao: -1 | 1) => void
+  /** Arrastar bloco: leva o bloco para a posição `indice` (0 = primeiro). */
+  onMoveTo: (chave: string, indice: number) => void
   onRequestDelete: (chave: string) => void
   focusTargetRef?: MutableRefObject<((target: FlowFocusTarget) => void) | null>
 }
@@ -453,6 +479,7 @@ export function FlowCanvas({
   onSelect,
   onAdd,
   onMove,
+  onMoveTo,
   onRequestDelete,
   focusTargetRef,
 }: FlowCanvasProps) {
@@ -462,7 +489,7 @@ export function FlowCanvas({
   const [containerWidth, setContainerWidth] = useState(0)
   const [openEdgeId, setOpenEdgeId] = useState<string | null>(null)
   const [focusedTarget, setFocusedTarget] = useState<FlowFocusTarget>('gatilho')
-  const [zoomUnlocked, setZoomUnlocked] = useState(false)
+  const [pointerCoarse, setPointerCoarse] = useState(false)
   const pendingFocusRef = useRef<FlowFocusTarget | null>(null)
 
   useEffect(() => {
@@ -484,6 +511,17 @@ export function FlowCanvas({
     return () => observer.disconnect()
   }, [])
 
+  // Celular (ponteiro grosso): um dedo rola a página, dois dedos dão zoom, só a alça arrasta o bloco.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const query = window.matchMedia('(pointer: coarse)')
+    const update = () => setPointerCoarse(query.matches)
+    update()
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+  const gestures = viewportGesturesFor(pointerCoarse)
+
   const nodeWidth = useMemo(() => {
     if (containerWidth <= 0) return DEFAULT_NODE_WIDTH
     if (containerWidth < 420) return Math.max(272, containerWidth - 32)
@@ -493,6 +531,44 @@ export function FlowCanvas({
   const layout = useMemo(
     () => computeFlowLayout(state, { nodeWidth, readOnly: somenteLeitura }),
     [state, nodeWidth, somenteLeitura],
+  )
+
+  // O React Flow precisa de nós controlados para mostrar o bloco andando durante o arrastar.
+  // Ao soltar, a posição volta ao desenho calculado; a ordem nova vem do estado do fluxo (modelo linear).
+  const [nodes, setNodes] = useState<AutomationFlowNode[]>(layout.nodes)
+  // Sincroniza durante a renderização (padrão recomendado do React), sem efeito: quando o desenho calculado muda, os nós voltam a ele.
+  const [syncedNodes, setSyncedNodes] = useState<AutomationFlowNode[]>(layout.nodes)
+  if (syncedNodes !== layout.nodes) {
+    setSyncedNodes(layout.nodes)
+    setNodes(layout.nodes)
+  }
+
+  const handleNodesChange = useCallback((changes: NodeChange<AutomationFlowNode>[]) => {
+    setNodes(current =>
+      applyNodeChanges(
+        changes.map(change =>
+          change.type === 'position' && change.position
+            ? { ...change, position: lockHorizontal(change.position, 0) }
+            : change,
+        ),
+        current,
+      ),
+    )
+  }, [])
+
+  const handleNodeDragStop = useCallback(
+    (_event: unknown, node: AutomationFlowNode) => {
+      const slots = layout.nodes.flatMap(item =>
+        item.type === 'step'
+          ? [{ chave: item.data.step.chave, y: item.position.y, altura: item.data.altura }]
+          : [],
+      )
+      setNodes(layout.nodes)
+      if (node.type !== 'step') return
+      const indice = computeDropIndex(slots, node.data.step.chave, node.position.y)
+      if (indice >= 0) onMoveTo(node.data.step.chave, indice)
+    },
+    [layout.nodes, onMoveTo],
   )
 
   const activeTabTarget: FlowFocusTarget = useMemo(() => {
@@ -645,6 +721,7 @@ export function FlowCanvas({
       produtosCatalogo,
       problemasPorAlvo,
       onSelect,
+      onRequestDelete,
       onTargetFocus: setFocusedTarget,
       onTargetKeyDown: handleTargetKeyDown,
       registerRef,
@@ -652,6 +729,7 @@ export function FlowCanvas({
     [
       activeTabTarget,
       handleTargetKeyDown,
+      onRequestDelete,
       onSelect,
       problemasPorAlvo,
       produtosCatalogo,
@@ -676,14 +754,22 @@ export function FlowCanvas({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <p className="text-micro text-fg-subtle">
-          {state.etapas.length} de {MAX_AUTOMATION_STEPS}{' '}
-          {state.etapas.length === 1 ? 'mensagem' : 'mensagens'} no fluxo
-          {!somenteLeitura && state.etapas.length >= MAX_AUTOMATION_STEPS
+          {countMessages(state.etapas)} de {MAX_AUTOMATION_STEPS}{' '}
+          {countMessages(state.etapas) === 1 ? 'mensagem' : 'mensagens'} · {state.etapas.length} de{' '}
+          {MAX_FLOW_STEPS} blocos no fluxo
+          {!somenteLeitura &&
+          (state.etapas.length >= MAX_FLOW_STEPS ||
+            countMessages(state.etapas) >= MAX_AUTOMATION_STEPS)
             ? ' (limite máximo atingido)'
             : ''}
         </p>
         <p className="hidden lg:block text-[11px] text-fg-subtle">
           Teclado: setas navegam · Enter edita · Alt+setas movem · Delete apaga · Ctrl+S salva
+        </p>
+        <p className="w-full text-[11px] text-fg-subtle">
+          {pointerCoarse
+            ? 'Um dedo rola a página. Dois dedos dão zoom e movem o fluxo. Arraste a alça do bloco para mudar a ordem.'
+            : 'Arraste o fundo para mover o fluxo. Ctrl + roda do mouse dá zoom. Arraste a alça do bloco para mudar a ordem.'}
         </p>
       </div>
 
@@ -696,25 +782,27 @@ export function FlowCanvas({
           <FlowNodeContext.Provider value={nodeContextValue}>
             <FlowConnectorContext.Provider value={connectorContextValue}>
               <ReactFlow<AutomationFlowNode, AutomationFlowEdge>
-                nodes={layout.nodes}
+                nodes={nodes}
                 edges={layout.edges}
                 nodeTypes={NODE_TYPES}
                 edgeTypes={EDGE_TYPES}
-                nodesDraggable={false}
+                onNodesChange={handleNodesChange}
+                onNodeDragStop={handleNodeDragStop}
+                nodesDraggable={!somenteLeitura}
                 nodesConnectable={false}
                 elementsSelectable={false}
                 nodesFocusable={false}
                 edgesFocusable={false}
-                zoomOnScroll={false}
-                zoomOnDoubleClick={false}
-                zoomOnPinch={zoomUnlocked}
-                panOnDrag={zoomUnlocked}
-                panOnScroll={zoomUnlocked}
-                preventScrolling={zoomUnlocked}
-                minZoom={0.6}
-                maxZoom={1.35}
-                // Sem arrastar/selecionar/conectar o React Flow põe pointer-events: none nos blocos; um onNodeClick
-                // (mesmo vazio) faz a biblioteca deixar o clique passar para o conteúdo do bloco.
+                panOnDrag={gestures.panOnDrag}
+                panOnScroll={gestures.panOnScroll}
+                zoomOnScroll={gestures.zoomOnScroll}
+                zoomOnPinch={gestures.zoomOnPinch}
+                zoomOnDoubleClick={gestures.zoomOnDoubleClick}
+                preventScrolling={gestures.preventScrolling}
+                zoomActivationKeyCode={['Control', 'Meta']}
+                minZoom={0.4}
+                maxZoom={1.6}
+                // Os blocos têm botões próprios (onClick); um onNodeClick vazio garante que o clique passe ao conteúdo.
                 onNodeClick={ignoreNodeClick}
                 className="bg-transparent [&_.react-flow__node]:pointer-events-auto!"
               >
@@ -727,8 +815,6 @@ export function FlowCanvas({
                 <CanvasViewportController
                   containerWidth={containerWidth}
                   nodeWidth={nodeWidth}
-                  zoomUnlocked={zoomUnlocked}
-                  onToggleZoom={() => setZoomUnlocked(current => !current)}
                 />
               </ReactFlow>
             </FlowConnectorContext.Provider>

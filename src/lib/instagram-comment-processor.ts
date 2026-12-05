@@ -26,6 +26,7 @@ import {
 import { eq, and, gte, sql } from 'drizzle-orm'
 import { matchesCommentKeywords } from '@/lib/instagram-comment-keywords'
 import { normalizeTag, PESSOA_TAG } from '@/lib/lead-tags'
+import { isPersonOptedOut } from '@/lib/person-send-guard'
 import { isUniqueViolation } from '@/lib/webhook-dedup'
 import {
   INSTAGRAM_COMMENT_DM_TEMPLATE_ID,
@@ -226,6 +227,9 @@ async function commentSafetyBlock(companyId: number, commenterId: string): Promi
     .limit(1)
   const reason = (lead?.reason ?? '').trim().toLowerCase()
   if (/opt[-_]?out/.test(reason)) return 'optout'
+  // Fatia 11: a pessoa que pediu para parar em qualquer canal (consentimento, pausa de opt-out ou tag) não recebe resposta de comentário.
+  // Falha do banco na conferência barra o envio (fecha, nunca deixa sair no escuro).
+  if (await isPersonOptedOut({ companyId, phone: `ig_${commenterId}` }).catch(() => true)) return 'optout'
   if (reason.startsWith('anti-loop')) return 'anti_loop'
   const [config] = await db.select({ accountId: settings.instagramAccountId })
     .from(settings).where(eq(settings.companyId, companyId)).limit(1)

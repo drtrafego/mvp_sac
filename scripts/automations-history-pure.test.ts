@@ -6,7 +6,6 @@ import { before, describe, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   AUTOMATION_BLOCK_CODES,
-  MIN_STEP_SPACING_MINUTES,
   type AutomationBlockCode,
   type AutomationStopReason,
 } from '../src/lib/automations/constants'
@@ -149,6 +148,11 @@ const EXPECTED_CANCEL_LABELS: Record<
     situacao: 'Cancelada',
     motivo: 'Esta mensagem foi cancelada pelo sistema.',
   },
+  verificacao_falhou: {
+    grupo: 'cancelada',
+    situacao: 'Cancelada: não deu para conferir se a pessoa comprou',
+    motivo: 'A conferência de compra falhou e, por segurança, a mensagem não foi enviada.',
+  },
   opt_out: {
     grupo: 'bloqueada',
     situacao: 'Bloqueada: pediu para não receber mensagens',
@@ -248,7 +252,7 @@ function makeBaseRow(overrides: Partial<HistoryDbRow> = {}): HistoryDbRow {
 
 describe('HLB: tabela de rótulos e describeJob', () => {
   test('HLB-1 cobertura total de AUTOMATION_BLOCK_CODES e derivação de HISTORY_BLOCKED_CODES', () => {
-    assert.equal(AUTOMATION_BLOCK_CODES.length, 23)
+    assert.equal(AUTOMATION_BLOCK_CODES.length, 24)
     const blockSet = new Set<string>(AUTOMATION_BLOCK_CODES)
 
     for (const code of AUTOMATION_BLOCK_CODES) {
@@ -331,7 +335,7 @@ describe('HLB: tabela de rótulos e describeJob', () => {
       }),
       {
         situacao: 'Adiada: aguardando a mensagem anterior',
-        motivo: `Esta mensagem espera a anterior sair e o intervalo mínimo de ${MIN_STEP_SPACING_MINUTES} minutos.`,
+        motivo: 'Esta mensagem espera o passo anterior da automação terminar. Só depois ela segue.',
         codigo: 'aguardando_passo_anterior',
       },
     )
@@ -482,7 +486,7 @@ describe('HLB: tabela de rótulos e describeJob', () => {
       )
     }
 
-    // Grupo cancelada e bloqueada para cada um dos 23 códigos
+    // Grupo cancelada e bloqueada para cada um dos 24 códigos
     for (const code of AUTOMATION_BLOCK_CODES) {
       const expected = EXPECTED_CANCEL_LABELS[code]
       const isBlocked = HISTORY_BLOCKED_CODES.includes(code)
@@ -628,7 +632,7 @@ describe('HLB: tabela de rótulos e describeJob', () => {
     assert.equal(withInjectedError.motivo?.includes('token=xyz'), false)
   })
 
-  test('HLB-5 inscricao_encerrada acrescenta sufixo exato para os 8 stopReason conhecidos e omite nos demais', () => {
+  test('HLB-5 inscricao_encerrada acrescenta sufixo exato para os 9 stopReason conhecidos e omite nos demais', () => {
     const expectedSuffixByReason: Record<AutomationStopReason, string> = {
       pagou: 'pagou',
       reembolso: 'reembolso ou disputa',
@@ -638,6 +642,7 @@ describe('HLB: tabela de rótulos e describeJob', () => {
       substituida: 'evento mais novo',
       regra_inativa: 'automação pausada ou arquivada',
       cancelado_fora_do_motor: 'cancelado fora da automação',
+      descartada_pela_pausa: 'o que estava atrasado foi descartado ao reativar tudo',
     }
 
     const baseMotivo = 'A inscrição deste contato já estava encerrada na hora do envio.'
@@ -666,15 +671,15 @@ describe('HLB: tabela de rótulos e describeJob', () => {
     }
   })
 
-  test('HLB-6 fora_da_janela não cita horário fixo e aguardando_passo_anterior deriva de MIN_STEP_SPACING_MINUTES', () => {
+  test('HLB-6 fora_da_janela não cita horário fixo e aguardando_passo_anterior não cita intervalo mínimo', () => {
     const fora = HISTORY_CODE_LABELS.fora_da_janela.cancelada.motivo
     assert.equal(fora.includes('08:00'), false)
     assert.equal(fora.includes('21:00'), false)
     assert.doesNotMatch(fora, /\d{2}:\d{2}/)
 
     const aguardando = HISTORY_CODE_LABELS.aguardando_passo_anterior.adiada?.motivo ?? ''
-    assert.ok(aguardando.includes('5 minutos'))
-    assert.ok(aguardando.includes(`${MIN_STEP_SPACING_MINUTES} minutos`))
+    assert.equal(aguardando.includes('minutos'), false)
+    assert.equal(aguardando.includes('intervalo mínimo'), false)
 
     const source = fs.readFileSync(
       path.join(REPO_ROOT, 'src/lib/automations/history-labels.ts'),
@@ -685,7 +690,7 @@ describe('HLB: tabela de rótulos e describeJob', () => {
     assert.equal(source.includes('SEND_FLOOR'), false)
   })
 
-  test('HLB-7 toBlockCode aceita exatamente os 23 códigos sem trim nem caixa alta', () => {
+  test('HLB-7 toBlockCode aceita exatamente os 24 códigos sem trim nem caixa alta', () => {
     for (const code of AUTOMATION_BLOCK_CODES) {
       assert.equal(toBlockCode(code), code)
     }
@@ -694,7 +699,7 @@ describe('HLB: tabela de rótulos e describeJob', () => {
     }
   })
 
-  test('HLB-8 contrato com formatBlockError e parseBlockError da fatia 4 para os 23 códigos', () => {
+  test('HLB-8 contrato com formatBlockError e parseBlockError da fatia 4 para os 24 códigos', () => {
     for (const code of AUTOMATION_BLOCK_CODES) {
       const formatted = formatBlockError(code, 'detalhe interno')
       assert.ok(formatted.startsWith(`[${code}] `))

@@ -6,7 +6,7 @@ import {
   type TemplateLead,
 } from '@/lib/lead-template-variables'
 import { parseProductVariableToken } from './catalog'
-import type { Step } from './schemas'
+import type { MessageStep as Step } from './schemas'
 
 export type Parte =
   | { tipo: 'texto'; valor: string }

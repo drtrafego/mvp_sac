@@ -285,7 +285,7 @@ describe('mapping', () => {
     assert.equal(snapshotsMap.get('boleto_lembrete|pt_BR')?.status, 'APPROVED')
   })
 
-  test('impõe o limite máximo de 8 etapas', () => {
+  test('impõe o limite máximo de 12 blocos no mapeamento (o teto de 8 mensagens fica no schema)', () => {
     const eightSteps: Step[] = Array.from({ length: 8 }, (_, index) => ({
       chave: makeUuid(index + 1),
       esperarMinutos: index === 0 ? 30 : 60,
@@ -295,17 +295,15 @@ describe('mapping', () => {
     }))
     assert.equal(stepsToDbPayload(eightSteps).length, 8)
 
-    const nineSteps: Step[] = [
-      ...eightSteps,
-      {
-        chave: makeUuid(9),
-        esperarMinutos: 60,
+    const verifySteps = (from: number, count: number): Step[] =>
+      Array.from({ length: count }, (_, index) => ({
+        chave: makeUuid(from + index),
+        esperarMinutos: 0,
         ativo: true,
-        tipo: 'texto',
-        texto: 'Mensagem 9',
-      },
-    ]
-    assert.throws(() => stepsToDbPayload(nineSteps), RangeError)
+        tipo: 'verificar_compra',
+      }))
+    assert.equal(stepsToDbPayload([...eightSteps, ...verifySteps(9, 4)]).length, 12)
+    assert.throws(() => stepsToDbPayload([...eightSteps, ...verifySteps(9, 5)]), RangeError)
   })
 
   test('formata durações e resumo de tempos em português', () => {
@@ -504,7 +502,7 @@ describe('validateFlow (todos os 19 códigos da seção 2.14)', () => {
     assert.ok(!comEtapa.some(p => p.codigo === 'SEM_ETAPAS'))
   })
 
-  test('PARAR_AO_PAGAR: dispara em recuperação sem pagamento e não dispara em compra_aprovada', () => {
+  test('F11-P1 (era PARAR_AO_PAGAR): sem Verificar compra e sem parar ao pagar vira AVISO, nunca erro, e some com o bloco', () => {
     const semParar = validateFlow(
       makeValidFlow({
         regras: {
@@ -515,7 +513,26 @@ describe('validateFlow (todos os 19 códigos da seção 2.14)', () => {
       }),
       makeValidContext(),
     )
-    assert.ok(semParar.some(p => p.codigo === 'PARAR_AO_PAGAR' && p.gravidade === 'erro' && p.bloco === 'regras'))
+    const aviso = semParar.find(p => p.codigo === 'SEM_VERIFICAR_COMPRA')
+    assert.ok(aviso && aviso.gravidade === 'aviso' && aviso.bloco === 'regras')
+    assert.equal(aviso?.mensagem, "Sem 'Verificar compra', quem já pagou também recebe.")
+    assert.ok(!semParar.some(p => p.codigo === 'PARAR_AO_PAGAR'))
+
+    const comVerificacao = validateFlow(
+      makeValidFlow({
+        regras: {
+          janela: null,
+          pararQuando: { pagamento: false, reembolso: true, resposta: false },
+          maxPor24h: 2,
+        },
+        etapas: [
+          { chave: UUID_2, esperarMinutos: 30, ativo: true, tipo: 'verificar_compra' },
+          ...makeValidFlow().etapas.map(e => ({ ...e, esperarMinutos: 0 })),
+        ],
+      }),
+      makeValidContext(),
+    )
+    assert.ok(!comVerificacao.some(p => p.codigo === 'SEM_VERIFICAR_COMPRA'))
 
     const compraAprovada = validateFlow(
       makeValidFlow({
@@ -537,51 +554,35 @@ describe('validateFlow (todos os 19 códigos da seção 2.14)', () => {
       }),
       makeValidContext({ whatsappProvider: 'uazapi' }),
     )
-    assert.ok(!compraAprovada.some(p => p.codigo === 'PARAR_AO_PAGAR'))
+    assert.ok(!compraAprovada.some(p => p.codigo === 'SEM_VERIFICAR_COMPRA'))
   })
 
-  test('PRIMEIRA_ESPERA_CURTA: dispara < 30 min em recuperação e libera 0 min em compra_aprovada', () => {
-    const curta = validateFlow(
-      makeValidFlow({
-        etapas: [
-          {
-            chave: UUID_1,
-            esperarMinutos: 29,
-            ativo: true,
-            tipo: 'modelo',
-            modelo: {
-              nome: 'boleto_lembrete',
-              idioma: 'pt_BR',
-              variaveis: { '1': '{primeiro_nome}', '2': '{boleto_url}' },
+  test('F11-P2 (era PRIMEIRA_ESPERA_CURTA): primeira espera de 0 a 29 minutos em recuperação é aceita, sem erro nem aviso de piso', () => {
+    for (const minutos of [0, 10, 29]) {
+      const problemas = validateFlow(
+        makeValidFlow({
+          etapas: [
+            {
+              chave: UUID_1,
+              esperarMinutos: minutos,
+              ativo: true,
+              tipo: 'modelo',
+              modelo: {
+                nome: 'boleto_lembrete',
+                idioma: 'pt_BR',
+                variaveis: { '1': '{primeiro_nome}', '2': '{boleto_url}' },
+              },
             },
-          },
-        ],
-      }),
-      makeValidContext(),
-    )
-    assert.ok(curta.some(p => p.codigo === 'PRIMEIRA_ESPERA_CURTA' && p.bloco === UUID_1))
-
-    const trinta = validateFlow(makeValidFlow(), makeValidContext())
-    assert.ok(!trinta.some(p => p.codigo === 'PRIMEIRA_ESPERA_CURTA'))
-
-    const compraImediata = validateFlow(
-      makeValidFlow({
-        gatilho: { plataforma: 'hotmart', evento: 'compra_aprovada', produtoIds: [10] },
-        regras: {
-          janela: null,
-          pararQuando: { pagamento: false, reembolso: true, resposta: false },
-          maxPor24h: 2,
-        },
-        etapas: [
-          { chave: UUID_1, esperarMinutos: 0, ativo: true, tipo: 'texto', texto: 'Bem-vindo {primeiro_nome}' },
-        ],
-      }),
-      makeValidContext({ whatsappProvider: 'uazapi' }),
-    )
-    assert.ok(!compraImediata.some(p => p.codigo === 'PRIMEIRA_ESPERA_CURTA'))
+          ],
+        }),
+        makeValidContext(),
+      )
+      assert.ok(!problemas.some(p => p.codigo === 'PRIMEIRA_ESPERA_CURTA'), `espera ${minutos}`)
+      assert.ok(!problemas.some(p => p.gravidade === 'erro'), `espera ${minutos} não pode dar erro`)
+    }
   })
 
-  test('ESPERA_CURTA: dispara na etapa 2+ com < 5 min e não dispara com 5 min', () => {
+  test('F11-P3 (era ESPERA_CURTA): menos de 5 minutos entre duas mensagens é só aviso; entre Verificar compra e mensagem não avisa', () => {
     const curta = validateFlow(
       makeValidFlow({
         etapas: [
@@ -591,7 +592,9 @@ describe('validateFlow (todos os 19 códigos da seção 2.14)', () => {
       }),
       makeValidContext({ whatsappProvider: 'uazapi' }),
     )
-    assert.ok(curta.some(p => p.codigo === 'ESPERA_CURTA' && p.bloco === UUID_2))
+    const aviso = curta.find(p => p.codigo === 'ESPERA_CURTA')
+    assert.ok(aviso && aviso.gravidade === 'aviso' && aviso.bloco === UUID_2)
+    assert.ok(!curta.some(p => p.gravidade === 'erro'))
 
     const cincoMin = validateFlow(
       makeValidFlow({
@@ -603,6 +606,17 @@ describe('validateFlow (todos os 19 códigos da seção 2.14)', () => {
       makeValidContext({ whatsappProvider: 'uazapi' }),
     )
     assert.ok(!cincoMin.some(p => p.codigo === 'ESPERA_CURTA'))
+
+    const aposVerificacao = validateFlow(
+      makeValidFlow({
+        etapas: [
+          { chave: UUID_2, esperarMinutos: 30, ativo: true, tipo: 'verificar_compra' },
+          ...makeValidFlow().etapas.map(e => ({ ...e, esperarMinutos: 0 })),
+        ],
+      }),
+      makeValidContext(),
+    )
+    assert.ok(!aposVerificacao.some(p => p.codigo === 'ESPERA_CURTA'))
   })
 
   test('MODELO_NAO_ESCOLHIDO: dispara com modelo null e não dispara quando preenchido', () => {

@@ -17,7 +17,10 @@ export {
   type AutomationTrigger,
 }
 
+// Teto de MENSAGENS por automação (o nome fica por compatibilidade). Blocos "Verificar compra" não entram nesta conta.
 export const MAX_AUTOMATION_STEPS = 8
+// Teto de blocos do fluxo inteiro (mensagens mais verificações). Persistência: automation_steps.position de 1 a 12.
+export const MAX_FLOW_STEPS = 12
 export const MAX_TOTAL_DELAY_MINUTES = 43200 // 30 dias em minutos
 
 const Hhmm = z
@@ -98,9 +101,25 @@ export const TextStepSchema = z
   })
   .strict()
 
+// Fatia 11: bloco "Verificar compra". Espera esperarMinutos (relativo ao bloco anterior), confere se a pessoa comprou depois do evento.
+// Comprou: encerra a inscrição com motivo 'pagou'. Não comprou: o fluxo segue. Não manda nada.
+export const VerifyStepSchema = z
+  .object({
+    ...StepBase,
+    tipo: z.literal('verificar_compra'),
+  })
+  .strict()
+
+// Só as etapas que mandam mensagem (prévia, renderização, validação de texto e modelo).
+export const MessageStepSchema = z.discriminatedUnion('tipo', [
+  TemplateStepSchema,
+  TextStepSchema,
+])
+
 export const StepSchema = z.discriminatedUnion('tipo', [
   TemplateStepSchema,
   TextStepSchema,
+  VerifyStepSchema,
 ])
 
 export const RulesSchema = z
@@ -119,12 +138,21 @@ export const FlowSaveSchema = z
     regras: RulesSchema,
     etapas: z
       .array(StepSchema)
-      .max(MAX_AUTOMATION_STEPS, 'No máximo 8 mensagens por automação.'),
+      .max(MAX_FLOW_STEPS, 'No máximo 12 blocos por automação.'),
   })
   .strict()
   .superRefine((flow, ctx) => {
     const seenKeys = new Set<string>()
     let totalMinutes = 0
+
+    const totalMensagens = flow.etapas.filter(etapa => etapa.tipo !== 'verificar_compra').length
+    if (totalMensagens > MAX_AUTOMATION_STEPS) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'No máximo 8 mensagens por automação.',
+        path: ['etapas'],
+      })
+    }
 
     for (let i = 0; i < flow.etapas.length; i++) {
       const etapa = flow.etapas[i]
@@ -183,7 +211,7 @@ export const PreviewSchema = z
   .object({
     gatilho: TriggerSchema,
     fonte: z.enum(['auto', 'ficticio']).default('auto'),
-    etapa: StepSchema.optional(),
+    etapa: MessageStepSchema.optional(),
   })
   .strict()
 
@@ -206,6 +234,8 @@ export type TemplateSelection = z.infer<typeof TemplateSelectionSchema>
 export type TemplateStep = z.infer<typeof TemplateStepSchema>
 export type TextStep = z.infer<typeof TextStepSchema>
 export type Step = z.infer<typeof StepSchema>
+export type MessageStep = z.infer<typeof MessageStepSchema>
+export type VerifyStep = z.infer<typeof VerifyStepSchema>
 export type FlowSave = z.infer<typeof FlowSaveSchema>
 export type CreateAutomationInput = z.infer<typeof CreateAutomationSchema>
 export type ArchiveAutomationInput = z.infer<typeof ArchiveAutomationSchema>

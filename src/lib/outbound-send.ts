@@ -4,6 +4,7 @@ import { recoveryLeads, whatsappMessages } from '@/lib/db/schema'
 import { sendWhatsAppMessage } from '@/lib/whatsapp'
 import { sendInstagramMessage } from '@/lib/instagram'
 import { sendBrevoEmail } from '@/lib/email/brevo'
+import { assertPersonSendAllowed } from '@/lib/person-send-guard'
 import { formatEmailHtml } from '@/lib/email/format'
 import { markLeadContacted } from '@/lib/leads'
 import { resolveLeadDeliveryChannel, type LeadDeliveryChannel } from '@/lib/lead-delivery-channel'
@@ -242,10 +243,23 @@ async function transport(input: OutboundSendInput, channel: 'whatsapp' | 'instag
       recipientId: input.lead.phone, text: input.content || '', mediaUrl: input.mediaUrl || undefined,
       mediaType: input.messageType === 'audio' || input.messageType === 'video' ? input.messageType : 'image',
       companyId: input.companyId,
+      origin: input.sentBy === 'human' ? 'human' : 'automatic',
     })
     return { ...result, externalId: result.messageId || null }
   }
   if (channel === 'email') {
+    // Fatia 11: quem pediu para parar não recebe e-mail. "Envio bloqueado:" é recusa definitiva (nada saiu).
+    try {
+      await assertPersonSendAllowed({
+        companyId: input.companyId,
+        channel: 'email',
+        phone: input.lead.phone,
+        email: input.lead.email,
+        origin: input.sentBy === 'human' ? 'human' : 'automatic',
+      })
+    } catch (error) {
+      return { ok: false, error, uncertain: false }
+    }
     const content = input.content || ''
     const result = await sendBrevoEmail({
       to: [{ email: input.lead.email!, name: input.lead.name || undefined }],

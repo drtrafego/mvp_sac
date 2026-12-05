@@ -9,6 +9,10 @@ export interface WaitPillProps {
   esperarMinutos: number
   minutosDesdeEvento: number
   stepNumber: number
+  /** "Mensagem 2" ou "Verificar compra". Sem isso vale "mensagem <stepNumber>". */
+  rotulo?: string
+  /** "sai" para mensagem, "confere" para Verificar compra. */
+  acao?: 'sai' | 'confere'
   problemas: { erros: number; avisos: number }
   selecionado: boolean
   inativo?: boolean
@@ -23,6 +27,8 @@ export function WaitPill({
   esperarMinutos,
   minutosDesdeEvento,
   stepNumber,
+  rotulo,
+  acao = 'sai',
   problemas,
   selecionado,
   inativo = false,
@@ -39,8 +45,8 @@ export function WaitPill({
 
   const cumulativeText =
     minutosDesdeEvento === 0
-      ? 'sai logo depois do evento'
-      : `sai ${formatDurationPtBr(minutosDesdeEvento)} depois do evento`
+      ? `${acao} logo depois do evento`
+      : `${acao} ${formatDurationPtBr(minutosDesdeEvento)} depois do evento`
 
   const hasErrors = problemas.erros > 0
 
@@ -59,7 +65,7 @@ export function WaitPill({
         onKeyDown={onKeyDown}
         onFocus={onFocus}
         aria-pressed={selecionado}
-        aria-label={`Espera da mensagem ${stepNumber}: ${waitText}, ${cumulativeText}${hasErrors ? ', com erro para corrigir' : ''}`}
+        aria-label={`Espera ${rotulo ? `antes de ${rotulo}` : `da mensagem ${stepNumber}`}: ${waitText}, ${cumulativeText}${hasErrors ? ', com erro para corrigir' : ''}`}
         className={cn(
           'nodrag nopan focus-ring inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 md:py-1.5 min-h-[44px] md:min-h-[30px] text-micro font-medium transition-all cursor-pointer',
           hasErrors

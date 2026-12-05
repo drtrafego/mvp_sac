@@ -26,6 +26,7 @@ import {
   getLegacySequenceHref,
   getPlatformLabel,
   getTriggerLabel,
+  isRecoveryTrigger,
   type AutomationPlatform,
   type AutomationStatus,
   type AutomationTrigger,
@@ -600,20 +601,28 @@ export async function createAutomation(
   }
 
   try {
-    await db.insert(automationSteps).values({
+    // Fatia 11: lembrete de pagamento nasce com "Esperar 30 minutos, Verificar compra, Mensagem": um bloco de verificação mais uma
+    // mensagem (o atraso da mensagem é cumulativo, igual ao da verificação, então ela sai logo depois de conferir). Compra aprovada
+    // nasce só com a mensagem, saindo na hora.
+    const baseStep = {
       companyId,
       ruleId: createdRule.id,
-      stepKey: initialStepKey,
-      position: 1,
-      delayMinutes: initialDelay,
-      messageType: 'template',
       templateName: null,
       templateLanguage: null,
       templateVariablesMap: {},
       templateSnapshot: null,
       content: null,
       isActive: true,
-    })
+    }
+    const initialSteps = isRecoveryTrigger(input.gatilho.evento)
+      ? [
+          { ...baseStep, stepKey: randomUUID(), position: 1, delayMinutes: initialDelay, messageType: 'verify' },
+          { ...baseStep, stepKey: initialStepKey, position: 2, delayMinutes: initialDelay, messageType: 'template' },
+        ]
+      : [
+          { ...baseStep, stepKey: initialStepKey, position: 1, delayMinutes: initialDelay, messageType: 'template' },
+        ]
+    await db.insert(automationSteps).values(initialSteps)
   } catch (stepError) {
     await db
       .delete(automationRules)

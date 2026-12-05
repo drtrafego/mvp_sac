@@ -7,6 +7,7 @@ import { companies, recoveryLeads, sacAuditEvents, settings, whatsappMessages } 
 import { generateAndSendAiReply } from '@/lib/ai-reply'
 import { markLeadContacted } from '@/lib/leads'
 import { isUniqueViolation } from '@/lib/webhook-dedup'
+import { applyOptOutForLead } from '@/lib/opt-out-tag'
 
 export const runtime = 'nodejs'
 export const maxDuration = 180
@@ -146,7 +147,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
   }).catch(error => console.error('[Brevo inbound] audit failed', error))
 
   if (isOptOut(content)) {
-    await db.update(recoveryLeads).set({ botPaused: true, botPausedAt: new Date(), botPausedBy: 'optout_email', botPausedAll: false, botPausedChannel: 'email', updatedAt: new Date() }).where(and(eq(recoveryLeads.id, lead.id), eq(recoveryLeads.companyId, company.id)))
+    // Fatia 11: pedido de parar por e-mail vale para todos os canais (consentimento + tag "Não receber mais").
+    await applyOptOutForLead({ companyId: company.id, leadId: lead.id, source: 'email', actor: 'brevo_inbound', referenceId: messageId, audit: false })
     await db.insert(sacAuditEvents).values({ companyId: company.id, leadId: lead.id, type: 'email_opted_out', actorType: 'system', actorId: 'brevo_inbound', referenceType: 'whatsapp_message', referenceId: messageId, payload: { channel: 'email' } }).catch(() => {})
     return jsonResponse({ ok: true, optedOut: true })
   }

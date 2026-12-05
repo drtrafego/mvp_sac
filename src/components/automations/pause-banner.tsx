@@ -12,7 +12,7 @@ export interface PauseBannerProps {
 
 const PAUSE_MESSAGES: Record<PauseBannerVariant, string> = {
   editor:
-    'O "Pausar tudo" está ligado nesta empresa. As automações não inscrevem pessoas novas e não enviam nada até você reativar tudo. As mensagens já agendadas ficam guardadas.',
+    'O "Pausar tudo" está ligado nesta empresa. As automações não inscrevem pessoas novas e não enviam nada até você reativar tudo. Ao reativar tudo, as mensagens que ficaram atrasadas pela pausa são descartadas e não saem.',
   dialog:
     'O "Pausar tudo" está ligado nesta empresa. Você pode ativar, mas nada será enviado até reativar tudo.',
   lista:

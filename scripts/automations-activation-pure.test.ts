@@ -768,13 +768,13 @@ describe('SIM: simulateActivation (função pura de 7 dias)', () => {
     )
   })
 
-  test('SIM-3: piso de 30 min na 1a etapa de recuperação, e 5 min respeitado em compra_aprovada', () => {
+  test('SIM-3 (fatia 11): sem piso, 1a etapa de recuperação com 5 min sai em 5 min, igual a compra_aprovada', () => {
     const flowBoleto = makeBaseFlow({
       gatilho: { plataforma: 'hotmart', evento: 'boleto_gerado', produtoIds: [] },
       etapas: [{ chave: UUID_1, esperarMinutos: 5, ativo: true, tipo: 'texto', texto: 'Boleto' }],
     })
     const resBoleto = simulateActivation(makeSimulationInput({ flow: flowBoleto }))
-    assert.equal(resBoleto.cenarios[0].envios[0].previstoEmUtc, '2026-12-07T13:30:00.000Z')
+    assert.equal(resBoleto.cenarios[0].envios[0].previstoEmUtc, '2026-12-07T13:05:00.000Z')
 
     const flowAprovada = makeBaseFlow({
       gatilho: { plataforma: 'hotmart', evento: 'compra_aprovada', produtoIds: [] },
@@ -834,7 +834,7 @@ describe('SIM: simulateActivation (função pura de 7 dias)', () => {
     assert.equal(envio.previstoEmBrasilia, 'seg 14/12/2026 09:00')
   })
 
-  test('SIM-7: intervalo mínimo de 5 min entre dois passos com esperarMinutos 0 e 0', () => {
+  test('SIM-7 (fatia 11): duas mensagens com espera 0 e 0 saem juntas, sem intervalo escondido nem adiamento', () => {
     const flow = makeBaseFlow({
       etapas: [
         { chave: UUID_1, esperarMinutos: 0, ativo: true, tipo: 'texto', texto: 'Msg 1' },
@@ -843,14 +843,9 @@ describe('SIM: simulateActivation (função pura de 7 dias)', () => {
     })
     const res = simulateActivation(makeSimulationInput({ flow }))
     const [e1, e2] = res.cenarios[0].envios
-    assert.equal(e1.previstoEmBrasilia, 'seg 07/12/2026 10:30')
-    assert.equal(e2.previstoEmBrasilia, 'seg 07/12/2026 10:35')
-    assert.equal(e2.adiado, true)
-    assert.equal(e2.motivoAdiamento, 'intervalo_minimo')
-    assert.equal(
-      Date.parse(e2.previstoEmUtc) - Date.parse(e1.previstoEmUtc),
-      5 * 60_000,
-    )
+    assert.equal(e1.previstoEmUtc, e2.previstoEmUtc)
+    assert.equal(e2.adiado, false)
+    assert.equal(e2.motivoAdiamento, null)
   })
 
   test('SIM-8: limite de 24h com maxPor24h = 1 empurra 2o passo para 24h depois do 1o', () => {
@@ -1051,7 +1046,7 @@ describe('SUM: buildActivationSummary', () => {
     })
     assert.deepEqual(
       boletoSummary.map(l => l.id),
-      ['quando', 'mensagens', 'horario', 'primeira', 'confere_pagamento', 'paradas', 'limite', 'retroativo', 'motor'],
+      ['quando', 'mensagens', 'horario', 'para_ao_pagar', 'paradas', 'limite', 'retroativo', 'motor'],
     )
 
     const aprovadaSummary = buildActivationSummary({

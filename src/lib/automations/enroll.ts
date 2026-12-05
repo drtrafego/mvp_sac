@@ -19,6 +19,7 @@ import {
   AUTOMATION_IDEMPOTENCY_PREFIX,
   AUTOMATION_JOB_TYPE,
   AUTOMATION_STOP_SCOPE,
+  AUTOMATION_VERIFY_STEP_TYPE,
   RECOVERY_TRIGGERS,
   type AutomationBlockCode,
   type AutomationStopReason,
@@ -159,6 +160,10 @@ const STOP_CANCEL_MESSAGE_BY_REASON: Record<
   cancelado_fora_do_motor: {
     code: 'inscricao_encerrada',
     message: 'inscrição cancelada fora do motor',
+  },
+  descartada_pela_pausa: {
+    code: 'inscricao_encerrada',
+    message: 'o que estava atrasado foi descartado ao reativar tudo',
   },
 }
 
@@ -496,7 +501,13 @@ export async function enrollFromPlatformEvent(
 
   // 10. Em recuperação, nunca inscreve um pedido que já tem compra aprovada registrada.
   const recovery = isRecoveryTrigger(input.trigger)
-  if (recovery && (await hasApprovedPurchaseForOrder(input.company.id, input.lead.transactionId))) {
+  // Fatia 11: "pedido já pago" só barra a inscrição quando o dono deixou LIGADA a opção visível "Parar quando a pessoa pagar".
+  // Sem ela, quem decide é o bloco "Verificar compra" do fluxo. Nada escondido.
+  if (
+    recovery &&
+    Boolean(rule.stopOn?.pagamento) &&
+    (await hasApprovedPurchaseForOrder(input.company.id, input.lead.transactionId))
+  ) {
     return await recordEnrollSkipped({
       companyId: input.company.id,
       leadId: input.lead.id,
@@ -520,11 +531,28 @@ export async function enrollFromPlatformEvent(
     recovery,
   })
 
-  const stepsToSchedule = planned.filter(
+  // Fatia 11: se o evento chegou tão atrasado que a "Verificar compra" ficou velha mas ainda sobra uma mensagem futura, a verificação
+  // roda AGORA (nunca é pulada), senão a mensagem sairia sem conferir se a pessoa já pagou.
+  const typeByStepId = new Map(activeSteps.map(step => [step.id, step.messageType]))
+  const hasLaterMessage = (position: number) =>
+    planned.some(
+      other =>
+        other.position > position &&
+        other.skipped === null &&
+        typeByStepId.get(other.stepId) !== AUTOMATION_VERIFY_STEP_TYPE,
+    )
+  const plannedFixed = planned.map(step =>
+    step.skipped === 'evento_antigo' &&
+    typeByStepId.get(step.stepId) === AUTOMATION_VERIFY_STEP_TYPE &&
+    hasLaterMessage(step.position)
+      ? { ...step, skipped: null, scheduledFor: new Date(now.getTime()) }
+      : step,
+  )
+  const stepsToSchedule = plannedFixed.filter(
     (step): step is typeof step & { scheduledFor: Date } =>
       step.skipped === null && step.scheduledFor !== null,
   )
-  const passosPulados = planned.length - stepsToSchedule.length
+  const passosPulados = plannedFixed.length - stepsToSchedule.length
 
   if (stepsToSchedule.length === 0) {
     return await recordEnrollSkipped({

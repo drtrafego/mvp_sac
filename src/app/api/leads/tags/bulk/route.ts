@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { getCurrentUser, requireCompany } from '@/lib/auth'
 import { leadTags, recoveryLeads, sacAuditEvents } from '@/lib/db/schema'
 import { MAX_TAG_LENGTH, normalizeTag } from '@/lib/lead-tags'
+import { applyOptOutForLead, isOptOutTag, releaseOptOutForLead } from '@/lib/opt-out-tag'
 import { getDateRange } from '@/lib/date-utils'
 
 const MAX_SELECTED_LEADS = 5000
@@ -166,15 +167,27 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           for (const tag of checked.tags) {
             const inserted = await db.insert(leadTags).values({ leadId, tag, scopeChannel: null, createdBy: actorName }).onConflictDoNothing().returning({ id: leadTags.id })
             if (inserted.length) changed = true
+            if (isOptOutTag(tag)) {
+              await applyOptOutForLead({ companyId: company.id, leadId, source: 'manual', actor: actorName })
+            }
           }
         } else if (checked.action === 'remove') {
           const deleted = await db.delete(leadTags).where(and(eq(leadTags.leadId, leadId), inArray(leadTags.tag, checked.tags))).returning({ id: leadTags.id })
           changed = deleted.length > 0
+          if (checked.tags.some(isOptOutTag)) {
+            await releaseOptOutForLead({ companyId: company.id, leadId, actor: actorName })
+          }
         } else {
           const deleted = await db.delete(leadTags).where(and(eq(leadTags.leadId, leadId), eq(leadTags.tag, checked.fromTag!))).returning({ id: leadTags.id })
           if (deleted.length) {
             await db.insert(leadTags).values({ leadId, tag: checked.toTag!, scopeChannel: null, createdBy: actorName }).onConflictDoNothing()
             changed = true
+            if (isOptOutTag(checked.fromTag!)) {
+              await releaseOptOutForLead({ companyId: company.id, leadId, actor: actorName })
+            }
+            if (isOptOutTag(checked.toTag!)) {
+              await applyOptOutForLead({ companyId: company.id, leadId, source: 'manual', actor: actorName })
+            }
           }
         }
         if (changed) altered += 1

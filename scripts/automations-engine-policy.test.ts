@@ -514,7 +514,7 @@ describe('Políticas puras do motor das Automações de venda (POL-1 a POL-14)',
     )
   })
 
-  test('POL-4: planStepSchedule calcula atrasos, piso de 30 min, passos inativos e corte de 60 min', () => {
+  test('POL-4: planStepSchedule calcula atrasos, sem piso, passos inativos e corte de 60 min', () => {
     const steps = [
       { id: 11, stepKey: '11111111-1111-4111-8111-111111111111', position: 1, delayMinutes: 30, isActive: true },
       { id: 12, stepKey: '22222222-2222-4222-8222-222222222222', position: 2, delayMinutes: 1440, isActive: true },
@@ -533,17 +533,17 @@ describe('Políticas puras do motor das Automações de venda (POL-1 a POL-14)',
     )
     assert.deepEqual(normal.map(step => step.skipped), [null, null, null])
 
-    // Primeiro passo com delay 10 em recuperação vira 30 min.
+    // Fatia 11: sem piso. Primeiro passo com delay 10 em recuperação continua 10 min.
     const shortRecovery = planStepSchedule({
       steps: [{ ...steps[0], delayMinutes: 10 }],
       eventAt: T0,
       now: now10s,
       recovery: true,
     })
-    assert.equal(shortRecovery[0].effectiveDelayMinutes, 30)
+    assert.equal(shortRecovery[0].effectiveDelayMinutes, 10)
     assert.equal(
       shortRecovery[0].scheduledFor?.toISOString(),
-      new Date(T0.getTime() + 30 * 60_000).toISOString(),
+      new Date(T0.getTime() + 10 * 60_000).toISOString(),
     )
 
     // Em compra_aprovada (não recuperação) com delay 0 -> scheduledFor = now.
@@ -998,7 +998,9 @@ describe('Políticas puras do motor das Automações de venda (POL-1 a POL-14)',
     assert.equal(parse({ templateLanguage: '' }), false)
     assert.equal(parse({ templateSnapshot: null }), false)
     assert.equal(parse({ position: 3 }), true, 'etapa 3 com a 2 desligada é válida')
-    assert.equal(parse({ position: 9 }), false)
+    assert.equal(parse({ position: 9 }), true, 'a fatia 11 sobe o teto de blocos de 8 para 12')
+    assert.equal(parse({ position: 12 }), true)
+    assert.equal(parse({ position: 13 }), false)
     assert.equal(parse({ messageType: 'text', templateName: null, templateLanguage: null, templateSnapshot: null, content: null }), false)
     assert.equal(parse({ messageType: 'text', templateName: null, templateLanguage: null, templateSnapshot: null, content: '   ' }), false)
 

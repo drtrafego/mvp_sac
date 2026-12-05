@@ -1039,7 +1039,7 @@ describe('Motor de Automações — Paradas e Opt-out (STP-1 a STP-11)', () => {
       .select()
       .from(schema.leadTags)
       .where(eq(schema.leadTags.leadId, optOutLegacyLeads[0].id))
-    assert.ok(tags.some(t => t.tag === 'naoenviar'))
+    assert.ok(tags.some(t => t.tag === 'não receber mais'))
 
     const optOutAudits = await harness.db
       .select()

@@ -3,6 +3,7 @@
 import {
   ArrowDown,
   ArrowUp,
+  BadgeCheck,
   Clock,
   Flag,
   Layers,
@@ -12,6 +13,8 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react'
+import { isRecoveryTrigger } from '@/lib/automations/catalog'
+import { blockLabel, countMessages } from '@/lib/automations/flow-steps'
 import { formatDurationPtBr } from '@/lib/automations/mapping'
 import type { CheckedTemplateSummary, Rules, Trigger } from '@/lib/automations/schemas'
 import type { Problema } from '@/lib/automations/validate'
@@ -27,6 +30,7 @@ import { MessagePanel } from './message-panel'
 import { ProblemsList, isWaitProblem } from './problems-list'
 import { RulesPanel } from './rules-panel'
 import { TriggerPanel } from './trigger-panel'
+import { VerifyPanel } from './verify-panel'
 import type { ClientCheckoutProduct, MetaTemplateOption } from './types'
 import type { UseAutomationPreviewResult } from './use-automation-preview'
 import { WaitPanel } from './wait-panel'
@@ -68,13 +72,13 @@ export function getSelectedBlockTitle(state: EditorState): string {
   if (selecionado.startsWith('espera:')) {
     const key = selecionado.slice('espera:'.length)
     const idx = etapas.findIndex(s => s.chave === key)
-    return idx >= 0 ? `Esperar · Mensagem ${idx + 1}` : 'Tempo de espera'
+    return idx >= 0 ? `Esperar · ${blockLabel(etapas, idx)}` : 'Tempo de espera'
   }
 
   if (selecionado.startsWith('mensagem:')) {
     const key = selecionado.slice('mensagem:'.length)
     const idx = etapas.findIndex(s => s.chave === key)
-    return idx >= 0 ? `Mensagem ${idx + 1}` : 'Mensagem'
+    return idx >= 0 ? blockLabel(etapas, idx) : 'Mensagem'
   }
 
   return 'Editor de bloco'
@@ -158,9 +162,11 @@ export function BlockPanel({
           ? Flag
           : isWait
             ? Clock
-            : selectedStep?.tipo === 'texto'
-              ? MessageSquare
-              : Layers
+            : selectedStep?.tipo === 'verificar_compra'
+              ? BadgeCheck
+              : selectedStep?.tipo === 'texto'
+                ? MessageSquare
+                : Layers
 
   const headerIconClass =
     selecionado === 'gatilho'
@@ -171,9 +177,11 @@ export function BlockPanel({
           ? 'bg-surface-inset text-fg-subtle border-line-subtle'
           : isWait
             ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
-            : selectedStep?.tipo === 'texto'
-              ? 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20'
-              : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+            : selectedStep?.tipo === 'verificar_compra'
+              ? 'bg-teal-500/10 text-teal-700 dark:text-teal-400 border-teal-500/20'
+              : selectedStep?.tipo === 'texto'
+                ? 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20'
+                : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
 
   return (
     <div className="rounded-2xl border border-line-subtle bg-surface-raised p-5 space-y-4">
@@ -231,11 +239,23 @@ export function BlockPanel({
           totalFlowMinutes={totalFlowMinutes}
           problemas={blockProblems}
           somenteLeitura={somenteLeitura}
+          confereAoPagar={
+            state.regras.pararQuando.pagamento && isRecoveryTrigger(state.gatilho.evento)
+          }
           onChangeWait={onChangeWait}
         />
       ) : null}
 
-      {isMessage && selectedStep ? (
+      {isMessage && selectedStep && selectedStep.tipo === 'verificar_compra' ? (
+        <VerifyPanel
+          step={selectedStep}
+          evento={state.gatilho.evento}
+          somenteLeitura={somenteLeitura}
+          onChangeStep={onChangeStep}
+        />
+      ) : null}
+
+      {isMessage && selectedStep && selectedStep.tipo !== 'verificar_compra' ? (
         <MessagePanel
           step={selectedStep}
           gatilho={state.gatilho}
@@ -261,7 +281,8 @@ export function BlockPanel({
           </p>
           <div className="rounded-xl border border-line-subtle bg-surface-inset p-3.5 space-y-1.5 text-micro">
             <p>
-              <span className="font-semibold text-fg">Total de mensagens:</span> {etapas.length}
+              <span className="font-semibold text-fg">Total de mensagens:</span>{' '}
+              {countMessages(etapas)}
             </p>
             <p>
               <span className="font-semibold text-fg">Duração total do fluxo:</span>{' '}
@@ -305,7 +326,7 @@ export function BlockPanel({
             className="focus-ring w-full h-11 md:h-9 border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 hover:text-rose-800 dark:hover:text-rose-200 cursor-pointer"
           >
             <Trash2 size={14} aria-hidden="true" />
-            <span>Apagar mensagem</span>
+            <span>{selectedStep.tipo === 'verificar_compra' ? 'Apagar Verificar compra' : 'Apagar mensagem'}</span>
           </Button>
         </div>
       ) : null}

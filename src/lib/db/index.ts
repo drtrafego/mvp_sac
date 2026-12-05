@@ -311,8 +311,8 @@ export function ensureSchema(client: any): Promise<void> {
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             CONSTRAINT automation_steps_rule_company_fk FOREIGN KEY (rule_id, company_id)
               REFERENCES automation_rules (id, company_id) ON DELETE CASCADE,
-            CONSTRAINT automation_steps_type_check CHECK (message_type IN ('template','text')),
-            CONSTRAINT automation_steps_position_check CHECK (position BETWEEN 1 AND 8),
+            CONSTRAINT automation_steps_type_check_v2 CHECK (message_type IN ('template','text','verify')),
+            CONSTRAINT automation_steps_position_check_v2 CHECK (position BETWEEN 1 AND 12),
             CONSTRAINT automation_steps_delay_check CHECK (delay_minutes BETWEEN 0 AND 43200)
           )
         `
@@ -323,6 +323,30 @@ export function ensureSchema(client: any): Promise<void> {
         await client`
           CREATE INDEX IF NOT EXISTS automation_steps_company_rule_idx
             ON automation_steps (company_id, rule_id)
+        `
+        // Fatia 11: "Verificar compra" (message_type 'verify') e até 12 blocos por automação. Banco que já existia troca as duas regras
+        // antigas pelas v2. Idempotente: roda a cada deploy sem efeito depois da primeira vez (mesmo SQL de drizzle/0054).
+        await client`
+          DO $$
+          BEGIN
+            ALTER TABLE automation_steps DROP CONSTRAINT IF EXISTS automation_steps_type_check;
+            ALTER TABLE automation_steps DROP CONSTRAINT IF EXISTS automation_steps_position_check;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'automation_steps_type_check_v2' AND conrelid = 'automation_steps'::regclass
+            ) THEN
+              ALTER TABLE automation_steps ADD CONSTRAINT automation_steps_type_check_v2
+                CHECK (message_type IN ('template','text','verify'));
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'automation_steps_position_check_v2' AND conrelid = 'automation_steps'::regclass
+            ) THEN
+              ALTER TABLE automation_steps ADD CONSTRAINT automation_steps_position_check_v2
+                CHECK (position BETWEEN 1 AND 12);
+            END IF;
+          END
+          $$
         `
         // Motor das Automações de venda (fatia 4): tabela de inscrições, índices e colunas em message_jobs.
         // Executado sequencialmente porque os índices e FKs dependem das tabelas acima.

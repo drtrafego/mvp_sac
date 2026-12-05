@@ -4,8 +4,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { leadTags, recoveryLeads } from '@/lib/db/schema'
 import { and, eq, isNull } from 'drizzle-orm'
-import { requireCompany } from '@/lib/auth'
+import { getCurrentUser, requireCompany } from '@/lib/auth'
 import { normalizeTag, PESSOA_TAG, BOT_PAUSED_BY_TAG_PESSOA, isLeadChannel } from '@/lib/lead-tags'
+import { isOptOutTag, releaseOptOutForLead } from '@/lib/opt-out-tag'
 import { notifyNaoResponder } from '@/lib/nao-responder'
 import { ensureLeadPausedBySwitch, getBlockingPauseSwitch, pauseFieldsFromSwitch, type PauseSwitchState } from '@/lib/bot-pause'
 import { propagateCentralBotPause } from '@/lib/central-bot-pause'
@@ -83,6 +84,17 @@ export async function DELETE(req: NextRequest, { params }: Params): Promise<Next
     .returning()
 
   if (!deleted) return NextResponse.json({ error: 'Tag não encontrada neste lead' }, { status: 404 })
+
+  if (isOptOutTag(tag)) {
+    // Fatia 11: tirar a tag "Não receber mais" devolve a pessoa em todos os canais: apaga as outras variantes da tag
+    // no grupo da pessoa, volta o consentimento a 'unknown' e solta só a pausa de opt-out (a do atendente continua).
+    const user = await getCurrentUser()
+    const actor = user?.displayName || user?.primaryEmail?.split('@')[0] || 'humano'
+    const released = await releaseOptOutForLead({ companyId: company.id, leadId: id, actor })
+    const [fresh] = await db.select({ botPaused: recoveryLeads.botPaused }).from(recoveryLeads).where(eq(recoveryLeads.id, id))
+    const tagsAfterRelease = await db.select().from(leadTags).where(eq(leadTags.leadId, id))
+    return NextResponse.json({ ok: true, tags: tagsAfterRelease, botPaused: fresh?.botPaused ?? false, optOutRemovido: true, leadsLiberados: released.leads })
+  }
 
   let warning: string | undefined
   let botPaused = lead.botPaused

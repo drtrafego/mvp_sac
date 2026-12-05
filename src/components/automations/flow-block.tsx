@@ -4,6 +4,7 @@ import type { KeyboardEvent } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
+  BadgeCheck,
   Flag,
   Layers,
   MessageSquare,
@@ -12,7 +13,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-export type FlowBlockKind = 'gatilho' | 'regras' | 'modelo' | 'texto' | 'fim'
+export type FlowBlockKind = 'gatilho' | 'regras' | 'modelo' | 'texto' | 'verificar' | 'fim'
 
 const BLOCK_VISUAL: Record<
   FlowBlockKind,
@@ -41,6 +42,11 @@ const BLOCK_VISUAL: Record<
     icon: MessageSquare,
     iconBoxClass: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20',
     kindLabel: 'Texto livre',
+  },
+  verificar: {
+    icon: BadgeCheck,
+    iconBoxClass: 'bg-teal-500/10 text-teal-700 dark:text-teal-400 border-teal-500/20',
+    kindLabel: 'Verificar compra',
   },
   fim: {
     icon: Flag,

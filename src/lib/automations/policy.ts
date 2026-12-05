@@ -3,7 +3,6 @@ import { evaluateDispatchWindow } from '@/lib/followup-dispatch-policy'
 import { phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
 import {
   AUTOMATION_BLOCK_CODES,
-  MIN_FIRST_RECOVERY_DELAY_MINUTES,
   STALE_EVENT_GRACE_MINUTES,
   type AutomationBlockCode,
 } from './constants'
@@ -111,7 +110,7 @@ export function buildEventKey(input: {
  * Calcula o agendamento de cada etapa ativa a partir da hora de ocorrência do evento.
  *
  * - Filtra apenas etapas ativas e ordena por position.
- * - Em gatilhos de recuperação, o primeiro passo ativo respeita o piso de 30 min.
+ * - Sem piso (fatia 11): a primeira etapa espera exatamente o que a automação diz, inclusive 0. O parâmetro recovery fica só por compatibilidade.
  * - Passos atrasados mais que STALE_EVENT_GRACE_MINUTES são pulados ('evento_antigo')
  *   para nunca disparar rajada retroativa depois de um atraso de webhook.
  */
@@ -135,11 +134,8 @@ export function planStepSchedule(input: {
   const nowMs = input.now.getTime()
   const staleCutoffMs = nowMs - STALE_EVENT_GRACE_MINUTES * MINUTE_MS
 
-  return activeSteps.map((step, index) => {
-    const effectiveDelayMinutes =
-      index === 0 && input.recovery
-        ? Math.max(step.delayMinutes, MIN_FIRST_RECOVERY_DELAY_MINUTES)
-        : step.delayMinutes
+  return activeSteps.map(step => {
+    const effectiveDelayMinutes = step.delayMinutes
 
     const dueMs = eventMs + effectiveDelayMinutes * MINUTE_MS
     if (dueMs < staleCutoffMs) {

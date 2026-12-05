@@ -22,6 +22,7 @@ import { normalizeWhatsAppPhone } from '@/lib/whatsapp/jid'
 import { extractUazapi, readUazapiInstanceToken } from '@/lib/whatsapp/uazapi-webhook'
 import { phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
 import { stopAutomationEnrollmentsForPhone } from '@/lib/automations/enroll'
+import { applyOptOutForLead, OPT_OUT_TAG } from '@/lib/opt-out-tag'
 
 // Extrai o phone_number_id cedo, só pra resolver qual empresa validar o
 // segredo, ANTES de qualquer outro processamento do payload.
@@ -371,10 +372,20 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       if (matchingLeadIds.length > 0) {
         await db.insert(leadTags).values(matchingLeadIds.map(leadId => ({
           leadId,
-          tag: 'naoenviar',
+          tag: OPT_OUT_TAG,
           createdBy: 'optout_whatsapp',
         }))).onConflictDoNothing()
       }
+      // Fatia 11: o opt-out vale para todos os canais. Estende o registro à mesma pessoa em outros canais
+      // (mesmo e-mail ou identificador) e grava a tag "Não receber mais" em todo o grupo. Idempotente.
+      await applyOptOutForLead({
+        companyId,
+        leadId,
+        source: 'whatsapp',
+        actor: 'optout_whatsapp',
+        referenceId: externalId ?? null,
+        audit: false,
+      }).catch(error => console.error('[WhatsApp Webhook] falha ao estender o opt-out aos outros canais', { companyId, leadId, error: error instanceof Error ? error.message : String(error) }))
       await db.execute(sql`
         UPDATE message_jobs
         SET status = 'cancelled',

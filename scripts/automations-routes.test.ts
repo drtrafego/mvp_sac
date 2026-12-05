@@ -438,8 +438,11 @@ async function tryCreatePgliteHarness(): Promise<PgliteHarness | null> {
   const inst = await helper.createSacTestDatabase([])
   const pg = inst.pg as { exec: (s: string) => Promise<unknown>; query: (s: string) => Promise<{ rows: unknown[] }> }
   const migration0051 = fs.readFileSync(new URL('../drizzle/0051_automation_rules.sql', import.meta.url), 'utf8')
+  const migration0054 = fs.readFileSync(new URL('../drizzle/0054_automation_verify_step.sql', import.meta.url), 'utf8')
   await pg.exec(BASE_TEST_TABLES_SQL)
   await pg.exec(migration0051)
+  // Fatia 11: em produção o ensureSchema troca os CHECKs de automation_steps (tipo 'verify' e posição até 12) logo depois da 0051.
+  await pg.exec(migration0054)
   return {
     db: inst.db as unknown as Record<string, unknown>,
     execSql: async sqlText => { await pg.exec(sqlText) },
@@ -554,11 +557,14 @@ describe('rotas /api/automacoes — integração PGlite', () => {
     const detail = await resDetail.json()
     assert.equal(detail.automacao.status, 'rascunho')
     assert.equal(detail.somenteLeitura, false)
-    assert.equal(detail.automacao.regras.pararQuando.pagamento, true)
-    assert.equal(detail.automacao.etapas.length, 1)
+    // Fatia 11: nada escondido. "Parar quando a pessoa pagar" nasce desligada; quem confere é o bloco Verificar compra.
+    assert.equal(detail.automacao.regras.pararQuando.pagamento, false)
+    assert.equal(detail.automacao.etapas.length, 2)
+    assert.equal(detail.automacao.etapas[0].tipo, 'verificar_compra')
     assert.equal(detail.automacao.etapas[0].esperarMinutos, 30)
-    assert.equal(detail.automacao.etapas[0].tipo, 'modelo')
-    assert.equal(detail.automacao.etapas[0].modelo, null)
+    assert.equal(detail.automacao.etapas[1].esperarMinutos, 0)
+    assert.equal(detail.automacao.etapas[1].tipo, 'modelo')
+    assert.equal(detail.automacao.etapas[1].modelo, null)
 
     const resAprovada = await automacoesRoute.POST(
       jsonRequest('http://localhost/api/automacoes', 'POST', {

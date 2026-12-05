@@ -8,6 +8,7 @@ import { requireMassDispatchAdmin } from '@/lib/mass-dispatch-admin'
 import { hasMassDispatchIntent, hasMetaMassDispatchConfig } from '@/lib/mass-dispatch-access'
 import { isLeadChannel, MAX_TAG_LENGTH, normalizeTag, PESSOA_TAG, type LeadChannel } from '@/lib/lead-tags'
 import { pauseBotForPessoaTag } from '@/lib/pessoa-tag-pause'
+import { applyOptOutForLead, isOptOutTag } from '@/lib/opt-out-tag'
 import { listMetaTemplates } from '@/lib/whatsapp/meta'
 import { buildCanonicalSnapshot, extractBodyPlaceholders, hasDocumentHeader, hasUnsupportedDynamicComponents, metaTemplateKey } from '@/lib/meta-template-utils'
 import { MassDispatchTemplateSelection } from '@/lib/validations/mass-dispatch'
@@ -401,6 +402,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
               .insert(leadTags)
               .values({ leadId: target.id, tag: tagToApply, scopeChannel: tagToApply === tag ? scopeChannel : null, createdBy: 'import:csv' })
               .onConflictDoNothing()
+
+            if (isOptOutTag(tagToApply)) {
+              await applyOptOutForLead({ companyId: company.id, leadId: target.id, source: 'manual', actor: 'import:csv' })
+            }
 
             if (tagToApply === PESSOA_TAG) {
               await pauseBotForPessoaTag({ id: target.id, phone: target.phone, channel: target.channel })

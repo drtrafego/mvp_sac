@@ -6,7 +6,7 @@ import { templateMapKey } from '@/lib/automations/mapping'
 import type { CheckedTemplateSummary, Trigger } from '@/lib/automations/schemas'
 import type { Problema } from '@/lib/automations/validate'
 import { cn } from '@/lib/utils'
-import type { EditorStep, StepPatch } from './flow-reducer'
+import type { EditorMessageStep, StepPatch } from './flow-reducer'
 import { TemplateMessagePanel } from './template-message-panel'
 import { TextMessagePanel } from './text-message-panel'
 import type { ClientCheckoutProduct, MetaTemplateOption } from './types'
@@ -25,7 +25,7 @@ const DEFAULT_TRIGGER: Trigger = {
 const EMPTY_PRODUCTS: readonly ClientCheckoutProduct[] = []
 
 export interface MessagePanelProps {
-  step: EditorStep
+  step: EditorMessageStep
   gatilho?: Trigger
   produtosCatalogo?: readonly ClientCheckoutProduct[]
   preview?: UseAutomationPreviewResult

@@ -34,6 +34,8 @@ export const TEST_STEP_KEYS = [
   '11111111-1111-4111-8111-111111111111',
   '22222222-2222-4222-8222-222222222222',
   '33333333-3333-4333-8333-333333333333',
+  '44444444-4444-4444-8444-444444444444',
+  '55555555-5555-4555-8555-555555555555',
 ] as const
 
 export const AUTOMATION_ENGINE_HARNESS_TABLES = [
@@ -123,6 +125,7 @@ export async function createAutomationEngineHarness(
   if (createAutomationTables) {
     await pg.exec(readMigrationSql('0051_automation_rules.sql'))
     await pg.exec(readMigrationSql('0052_automation_enrollments.sql'))
+    await pg.exec(readMigrationSql('0054_automation_verify_step.sql'))
 
     // createSacTestDatabase cria message_jobs a partir do schema.ts já com as 3 colunas novas,
     // mas sem FKs; recriamos aqui as FKs reais para garantir CASCADE/SET NULL nos testes DSP-8 e CRN-11.
@@ -284,7 +287,10 @@ export interface SeedBoletoRuleFixtureOptions {
   sendWindow?: { dias: number[]; inicio: string; fim: string } | null
   stopOn?: { pagamento: boolean; reembolso: boolean; resposta: boolean }
   maxPerContact24h?: number
-  delays?: [number, number, number]
+  /** Atrasos ACUMULADOS em minutos, um por passo de `layout` (padrão [30, 1440, 4320]). */
+  delays?: number[]
+  /** Tipo de cada passo, na ordem (padrão três mensagens). 'verify' cria o bloco "Verificar compra" (message_type 'verify'). */
+  layout?: Array<'message' | 'verify'>
 }
 
 /**
@@ -297,6 +303,7 @@ export async function seedBoletoRuleFixture(
 ): Promise<{ ruleId: number; stepIds: number[] }> {
   const mode = options.mode ?? 'text'
   const delays = options.delays ?? [30, 1440, 4320]
+  const layout = options.layout ?? ['message', 'message', 'message']
   const stopOn = options.stopOn ?? { pagamento: true, reembolso: true, resposta: false }
   const activatedAt = options.activatedAt === undefined ? TEST_ACTIVATED_AT : options.activatedAt
 
@@ -331,9 +338,13 @@ export async function seedBoletoRuleFixture(
     'Último lembrete, {primeiro_nome}: finalize o boleto aqui {boleto_url}',
   ]
 
-  for (let index = 0; index < 3; index++) {
+  let messageIndex = 0
+  for (let index = 0; index < layout.length; index++) {
     const position = index + 1
-    const isTemplate = mode === 'template'
+    const isVerify = layout[index] === 'verify'
+    const isTemplate = !isVerify && mode === 'template'
+    const textIndex = messageIndex % texts.length
+    if (!isVerify) messageIndex += 1
     const templateSnapshot = isTemplate
       ? {
           name: `boleto_lembrete_${position}`,
@@ -361,12 +372,12 @@ export async function seedBoletoRuleFixture(
         TEST_STEP_KEYS[index],
         position,
         delays[index],
-        isTemplate ? 'template' : 'text',
+        isVerify ? 'verify' : isTemplate ? 'template' : 'text',
         isTemplate ? `boleto_lembrete_${position}` : null,
         isTemplate ? 'pt_BR' : null,
         JSON.stringify(isTemplate ? { '1': '{primeiro_nome}', '2': '{boleto_url}' } : {}),
         templateSnapshot ? JSON.stringify(templateSnapshot) : null,
-        isTemplate ? null : texts[index],
+        isTemplate || isVerify ? null : texts[textIndex],
       ],
     )
     stepIds.push(stepResult.rows[0].id)

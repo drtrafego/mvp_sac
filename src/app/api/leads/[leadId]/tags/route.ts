@@ -8,6 +8,7 @@ import { requireCompany, getCurrentUser } from '@/lib/auth'
 import { normalizeTag, PESSOA_TAG, MAX_TAG_LENGTH, isLeadChannel, type LeadChannel } from '@/lib/lead-tags'
 import { pauseBotForPessoaTag } from '@/lib/pessoa-tag-pause'
 import { propagateCentralBotPause } from '@/lib/central-bot-pause'
+import { applyOptOutForLead, isOptOutTag } from '@/lib/opt-out-tag'
 
 type Params = { params: Promise<{ leadId: string }> }
 
@@ -96,6 +97,12 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
     .onConflictDoNothing()
     .returning()
 
+  let optOut: { leads: number; tags: number } | undefined
+  if (isOptOutTag(tag)) {
+    // Fatia 11: colocar a tag "Não receber mais" à mão é opt-out em todos os canais (qualquer escopo vira geral).
+    optOut = await applyOptOutForLead({ companyId: company.id, leadId: id, source: 'manual', actor: createdBy })
+  }
+
   let warning: string | undefined
 
   if (tag === PESSOA_TAG) {
@@ -121,5 +128,5 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
     .where(eq(leadTags.leadId, id))
     .orderBy(desc(leadTags.createdAt))
 
-  return NextResponse.json({ ok: true, tag: inserted ?? { leadId: id, tag, scopeChannel, createdBy }, tags, warning })
+  return NextResponse.json({ ok: true, tag: inserted ?? { leadId: id, tag, scopeChannel, createdBy }, tags, warning, ...(optOut ? { optOut } : {}) })
 }

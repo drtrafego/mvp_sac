@@ -10,6 +10,7 @@ import { parseIntegerQuery } from '@/lib/request-validation'
 import { formatBrazilianPhone } from '@/lib/phone'
 import { PESSOA_TAG } from '@/lib/lead-tags'
 import { pauseBotForPessoaTag } from '@/lib/pessoa-tag-pause'
+import { applyOptOutForLead, isOptOutTag } from '@/lib/opt-out-tag'
 import { propagateCentralBotPause } from '@/lib/central-bot-pause'
 
 const LEADS_PAGE_SIZE_DEFAULT = 200
@@ -484,6 +485,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         await db.insert(leadTags)
           .values({ leadId: leadRecord.id, tag, scopeChannel: null, createdBy })
           .onConflictDoNothing()
+        if (isOptOutTag(tag)) {
+          await applyOptOutForLead({ companyId: company.id, leadId: leadRecord.id, source: 'manual', actor: createdBy })
+        }
       } catch (error) {
         failedTags.push(tag)
         console.error('[SAC lead] falha ao gravar tag:', error instanceof Error ? error.message : error)

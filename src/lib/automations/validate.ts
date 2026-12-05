@@ -12,6 +12,7 @@ import {
   isRecoveryTrigger,
   parseProductVariableToken,
 } from './catalog'
+import { MIN_STEP_SPACING_MINUTES } from './constants'
 import { templateMapKey } from './mapping'
 import type { AutomationTemplateSnapshot, FlowSave } from './schemas'
 
@@ -19,7 +20,9 @@ export type ProblemaGravidade = 'erro' | 'aviso'
 
 export type ProblemaCodigo =
   | 'SEM_ETAPAS'
-  | 'PARAR_AO_PAGAR'
+  | 'PARAR_AO_PAGAR' // legado: não é mais emitido (fatia 11); fica no tipo para telas e testes antigos
+  | 'SEM_VERIFICAR_COMPRA'
+  | 'VERIFICAR_COMPRA_SEM_SENTIDO'
   | 'PRIMEIRA_ESPERA_CURTA'
   | 'ESPERA_CURTA'
   | 'MODELO_NAO_ESCOLHIDO'
@@ -184,7 +187,7 @@ export function validateFlow(
   const recovery = isRecoveryTrigger(flow.gatilho.evento)
 
   // 1. Validações do bloco "Gatilho"
-  if (flow.etapas.length === 0) {
+  if (!flow.etapas.some(etapa => etapa.tipo !== 'verificar_compra')) {
     problemas.push({
       codigo: 'SEM_ETAPAS',
       gravidade: 'erro',
@@ -219,13 +222,19 @@ export function validateFlow(
   }
 
   // 2. Validações do bloco "Regras de envio"
-  if (recovery && !flow.regras.pararQuando.pagamento) {
+  // Fatia 11: ninguém é obrigado a parar ao pagar. Lembrete de pagamento sem "Verificar compra" e sem a opção "Parar quando a pessoa
+  // pagar" só ganha um AVISO (nunca bloqueia salvar nem ativar).
+  if (
+    recovery &&
+    !flow.regras.pararQuando.pagamento &&
+    !flow.etapas.some(etapa => etapa.tipo === 'verificar_compra' && etapa.ativo)
+  ) {
     problemas.push({
-      codigo: 'PARAR_AO_PAGAR',
-      gravidade: 'erro',
+      codigo: 'SEM_VERIFICAR_COMPRA',
+      gravidade: 'aviso',
       bloco: 'regras',
       campo: 'pararQuando.pagamento',
-      mensagem: 'Em lembrete de pagamento, a automação precisa parar quando a pessoa pagar.',
+      mensagem: "Sem 'Verificar compra', quem já pagou também recebe.",
     })
   }
 
@@ -234,25 +243,34 @@ export function validateFlow(
     const etapa = flow.etapas[index]
     const bloco = etapa.chave
 
-    if (index === 0) {
-      if (recovery && etapa.esperarMinutos < 30) {
-        problemas.push({
-          codigo: 'PRIMEIRA_ESPERA_CURTA',
-          gravidade: 'erro',
-          bloco,
-          campo: 'esperarMinutos',
-          mensagem: 'A primeira mensagem sai no mínimo 30 minutos depois do evento.',
-        })
-      }
-    } else if (etapa.esperarMinutos < 5) {
+    // Fatia 11: sem piso de 30 minutos e sem espaçamento obrigatório. Duas mensagens coladas geram só um AVISO.
+    if (
+      index > 0 &&
+      etapa.tipo !== 'verificar_compra' &&
+      flow.etapas[index - 1].tipo !== 'verificar_compra' &&
+      etapa.esperarMinutos < MIN_STEP_SPACING_MINUTES
+    ) {
       problemas.push({
         codigo: 'ESPERA_CURTA',
-        gravidade: 'erro',
+        gravidade: 'aviso',
         bloco,
         campo: 'esperarMinutos',
-        mensagem:
-          'Espere pelo menos 5 minutos entre mensagens (o sistema confere a fila a cada 5 minutos).',
+        mensagem: `Espaço curto entre as mensagens (menos de ${MIN_STEP_SPACING_MINUTES} minutos). Podem sair quase juntas. Se for de propósito, tudo bem.`,
       })
+    }
+
+    // "Verificar compra" não tem texto nem modelo: nada mais a validar aqui.
+    if (etapa.tipo === 'verificar_compra') {
+      if (!recovery) {
+        problemas.push({
+          codigo: 'VERIFICAR_COMPRA_SEM_SENTIDO',
+          gravidade: 'aviso',
+          bloco,
+          campo: 'tipo',
+          mensagem: 'Verificar compra só faz efeito em lembrete de pagamento. Neste gatilho ele é ignorado.',
+        })
+      }
+      continue
     }
 
     if (etapa.tipo === 'modelo') {

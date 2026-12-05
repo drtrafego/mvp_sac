@@ -138,7 +138,9 @@ export function validateActivation(input: ActivationValidationInput): Problema[]
     })
   }
 
-  if (input.flow.etapas.length > 0 && !input.flow.etapas.some(etapa => etapa.ativo)) {
+  // Fatia 11: o bloco "Verificar compra" não é mensagem. Só as mensagens contam.
+  const mensagensDoFluxo = input.flow.etapas.filter(etapa => etapa.tipo !== 'verificar_compra')
+  if (mensagensDoFluxo.length > 0 && !mensagensDoFluxo.some(etapa => etapa.ativo)) {
     problemas.push({
       codigo: 'SEM_ETAPAS_ATIVAS',
       gravidade: 'erro',

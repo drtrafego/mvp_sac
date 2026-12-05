@@ -179,6 +179,7 @@ export function buildHistoryQuery(args: BuildHistoryQueryArgs): SQL {
     WHERE j.automation_rule_id = ${args.ruleId}
       AND j.automation_rule_id IS NOT NULL
       AND j.job_type = ${AUTOMATION_JOB_TYPE}
+      AND coalesce(j.message_snapshot ->> 'messageType', '') <> 'verify'
       AND j.created_at IS NOT NULL
       ${sinceFilter}
       ${situacaoFilter}
@@ -227,6 +228,7 @@ export function buildCountersQuery(args: BuildCountersQueryArgs): SQL {
       JOIN rules_scope rs ON rs.id = j.automation_rule_id
       WHERE j.automation_rule_id IS NOT NULL
         AND j.job_type = ${AUTOMATION_JOB_TYPE}
+        AND coalesce(j.message_snapshot ->> 'messageType', '') <> 'verify'
         AND j.created_at IS NOT NULL
         ${sinceFilter}
     ),

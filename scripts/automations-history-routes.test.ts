@@ -777,7 +777,7 @@ describe('HR: rotas e banco do histórico e contadores', () => {
       assert.equal(enrItems.length, 3)
 
       const expectedCode: AutomationBlockCode =
-        reason === 'cancelado_fora_do_motor' ? 'inscricao_encerrada' : reason
+        reason === 'cancelado_fora_do_motor' || reason === 'descartada_pela_pausa' ? 'inscricao_encerrada' : reason
       const expectedEntry = HISTORY_CODE_LABELS[expectedCode].cancelada
 
       for (const item of enrItems) {

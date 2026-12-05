@@ -8,7 +8,7 @@ import {
   type AutomationTrigger,
 } from './catalog'
 import {
-  MAX_AUTOMATION_STEPS,
+  MAX_FLOW_STEPS,
   MAX_TOTAL_DELAY_MINUTES,
   type AutomationTemplateSnapshot,
   type CheckedTemplateSummary,
@@ -64,7 +64,7 @@ export interface AutomationStepDbPayload {
   step_key: string
   position: number
   delay_minutes: number
-  message_type: 'template' | 'text'
+  message_type: 'template' | 'text' | 'verify'
   template_name: string | null
   template_language: string | null
   template_variables_map: Record<string, string>
@@ -79,7 +79,8 @@ export function templateMapKey(nome: string, idioma: string): string {
 
 export function defaultStopOnForTrigger(trigger: AutomationTrigger): StopOn {
   return {
-    pagamento: isRecoveryTrigger(trigger),
+    // Fatia 11: nada escondido. "Parar quando a pessoa pagar" é uma opção visível e começa DESLIGADA; quem confere é o bloco "Verificar compra".
+    pagamento: false,
     reembolso: true,
     resposta: false,
   }
@@ -170,8 +171,8 @@ export function stepsToDbPayload(
   etapas: readonly Step[],
   snapshotsByStepKey?: ReadonlyMap<string, AutomationTemplateSnapshot | null>,
 ): AutomationStepDbPayload[] {
-  if (etapas.length > MAX_AUTOMATION_STEPS) {
-    throw new RangeError(`No máximo ${MAX_AUTOMATION_STEPS} etapas por automação.`)
+  if (etapas.length > MAX_FLOW_STEPS) {
+    throw new RangeError(`No máximo ${MAX_FLOW_STEPS} blocos por automação.`)
   }
 
   const cumulativeDelays = relativeToCumulativeDelays(etapas.map(step => step.esperarMinutos))
@@ -182,6 +183,18 @@ export function stepsToDbPayload(
       position: index + 1,
       delay_minutes: cumulativeDelays[index],
       is_active: step.ativo,
+    }
+
+    if (step.tipo === 'verificar_compra') {
+      return {
+        ...base,
+        message_type: 'verify',
+        template_name: null,
+        template_language: null,
+        template_variables_map: {},
+        template_snapshot: null,
+        content: null,
+      }
     }
 
     if (step.tipo === 'modelo') {
@@ -245,8 +258,8 @@ export function rowsToFlowView(
   rule: AutomationRuleRow,
   steps: readonly AutomationStepRow[],
 ): FlowView {
-  if (steps.length > MAX_AUTOMATION_STEPS) {
-    throw new RangeError(`No máximo ${MAX_AUTOMATION_STEPS} etapas por automação.`)
+  if (steps.length > MAX_FLOW_STEPS) {
+    throw new RangeError(`No máximo ${MAX_FLOW_STEPS} blocos por automação.`)
   }
 
   const orderedSteps = sortStepRowsByPosition(steps)
@@ -256,6 +269,17 @@ export function rowsToFlowView(
   const etapas: FlowStepView[] = orderedSteps.map((row, index) => {
     const esperarMinutos = relativeDelays[index]
     const ativo = Boolean(row.isActive)
+
+    if (row.messageType === 'verify') {
+      return {
+        chave: row.stepKey,
+        esperarMinutos,
+        ativo,
+        tipo: 'verificar_compra',
+        minutosDesdeEvento: row.delayMinutes,
+        modeloConferido: null,
+      }
+    }
 
     if (row.messageType === 'text') {
       return {
@@ -341,7 +365,14 @@ export function flowViewToFlowSave(view: FlowView): FlowSave {
       maxPor24h: view.regras.maxPor24h,
     },
     etapas: view.etapas.map<Step>(step =>
-      step.tipo === 'modelo'
+      step.tipo === 'verificar_compra'
+        ? {
+            chave: step.chave,
+            esperarMinutos: step.esperarMinutos,
+            ativo: step.ativo,
+            tipo: 'verificar_compra' as const,
+          }
+        : step.tipo === 'modelo'
         ? {
             chave: step.chave,
             esperarMinutos: step.esperarMinutos,
