@@ -580,6 +580,8 @@ function GraphCanvasInner(props: GraphCanvasProps) {
         if (estado.isValid === false) {
           const resultado = connect(grafo, { de, saida, para: estado.toNode.id })
           if (!resultado.ok) props.onAviso(resultado.motivo)
+          // A ligação é boa, mas o quadro achou a bolinha errada do bloco (a de saída, perto do centro): liga ao bloco mesmo assim.
+          else ligarAoBloco(de, saida, estado.toNode.id)
         }
         return
       }
