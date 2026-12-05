@@ -126,7 +126,7 @@ export function FlowConnectorEdge({
               <div
                 role="group"
                 aria-label={`Escolher o que adicionar depois de ${afterLabel}`}
-                className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 rounded-2xl border border-line-default bg-surface-overlay p-1.5 shadow-lg"
+                className="flex w-[260px] max-w-[calc(100vw-3rem)] flex-col items-stretch gap-1.5 rounded-2xl border border-line-default bg-surface-overlay p-1.5 shadow-lg"
               >
                 {podeMensagem ? (
                   <button

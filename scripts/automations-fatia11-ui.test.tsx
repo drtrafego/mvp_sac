@@ -466,6 +466,8 @@ describe('Fatia 11 · canvas interativo (conferência por texto, sem a bibliotec
 
   test('F11-U7d: o "+" tem as três opções e o editor liga tudo', () => {
     assert.ok(connector.includes('Mensagem com modelo aprovado'))
+    assert.equal(connector.includes('sm:flex-row'), false, 'as 3 opções ficam empilhadas: em linha estouravam o painel estreito do editor')
+    assert.ok(connector.includes('flex-col'))
     assert.ok(connector.includes('Mensagem de texto'))
     assert.ok(connector.includes('Verificar compra'))
     assert.ok(connector.includes("onAddMessage(depoisDe, 'verificar')"))
