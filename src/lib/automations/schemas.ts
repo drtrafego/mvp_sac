@@ -156,7 +156,22 @@ export const CreateAutomationSchema = z
   })
   .strict()
 
-export const ArchiveAutomationSchema = z.object({}).strict()
+export const ArchiveAutomationSchema = z
+  .object({ revisao: z.number().int().positive().max(2147483647).optional() })
+  .strict()
+
+export const ActivateAutomationSchema = z
+  .object({
+    revisao: z.number().int().positive().max(2147483647),
+    confirmacao: z.literal(true, { errorMap: () => ({ message: 'Confirme que quer ativar.' }) }),
+  })
+  .strict()
+
+export const PauseAutomationSchema = z
+  .object({ revisao: z.number().int().positive().max(2147483647) })
+  .strict()
+
+export const ResumeAutomationSchema = PauseAutomationSchema
 
 export const AutomationIdParamSchema = z.coerce
   .number()
@@ -194,6 +209,9 @@ export type Step = z.infer<typeof StepSchema>
 export type FlowSave = z.infer<typeof FlowSaveSchema>
 export type CreateAutomationInput = z.infer<typeof CreateAutomationSchema>
 export type ArchiveAutomationInput = z.infer<typeof ArchiveAutomationSchema>
+export type ActivateAutomationInput = z.infer<typeof ActivateAutomationSchema>
+export type PauseAutomationInput = z.infer<typeof PauseAutomationSchema>
+export type ResumeAutomationInput = z.infer<typeof ResumeAutomationSchema>
 export type PreviewInput = z.infer<typeof PreviewSchema>
 export type ProductVariablesInput = z.infer<typeof ProductVariablesSchema>
 

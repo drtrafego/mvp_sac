@@ -6,7 +6,7 @@ import {
   parseAutomationIdParam,
   readJson,
 } from '@/lib/automations/http'
-import { archiveAutomation } from '@/lib/automations/repository'
+import { archiveAutomationLifecycle } from '@/lib/automations/repository-activation'
 import { ArchiveAutomationSchema } from '@/lib/automations/schemas'
 
 export const dynamic = 'force-dynamic'
@@ -20,8 +20,14 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
     const { company, user } = await requireCompanyRole('admin')
     const { id } = await context.params
     const ruleId = parseAutomationIdParam(id)
-    await readJson(request, ArchiveAutomationSchema)
-    const result = await archiveAutomation(company.id, user, ruleId)
+    const input = await readJson(request, ArchiveAutomationSchema)
+    const result = await archiveAutomationLifecycle({
+      companyId: company.id,
+      companySlug: company.slug,
+      actor: user,
+      ruleId,
+      input,
+    })
     return jsonNoStore(result, 200)
   } catch (error) {
     return automationErrorResponse(error, 'automacoes/[id]/arquivar POST')

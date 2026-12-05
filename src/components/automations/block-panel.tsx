@@ -55,6 +55,7 @@ export interface BlockPanelProps {
   onRequestDeleteStep: (chave: string) => void
   onNavigateInternal: (href: string) => void
   hideTitleHeader?: boolean
+  statusRotulo?: string
 }
 
 export function getSelectedBlockTitle(state: EditorState): string {
@@ -99,6 +100,7 @@ export function BlockPanel({
   onRequestDeleteStep,
   onNavigateInternal,
   hideTitleHeader = false,
+  statusRotulo = 'arquivada',
 }: BlockPanelProps) {
   const { selecionado, etapas } = state
   const cumulativeDelays = computeCumulativeDelays(etapas)
@@ -187,7 +189,7 @@ export function BlockPanel({
             <div className="min-w-0">
               <h2 className="text-h3 font-semibold text-fg truncate">{title}</h2>
               {somenteLeitura ? (
-                <p className="text-[11px] text-fg-subtle">Somente leitura (arquivada)</p>
+                <p className="text-[11px] text-fg-subtle">Somente leitura ({statusRotulo})</p>
               ) : null}
             </div>
           </div>

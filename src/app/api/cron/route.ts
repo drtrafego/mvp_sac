@@ -23,6 +23,9 @@ import { isApprovedUtilityPixTemplate, isRealPendingPix, PIX_FOLLOWUP_JOB_TYPE }
 import { ISABELA_APPROVED_TEMPLATE_NAMES, isConsentExemptKiwifyEventJob, isIsabelaJobType } from '@/lib/recovery-sequence-policy'
 import { evaluateIsabelaForwardOnlyEvent } from '@/lib/isabela-forward-only-policy'
 import { hasApprovedPurchaseForOrder } from '@/lib/order-paid-check'
+import { AUTOMATION_JOB_TYPE, MAX_AUTOMATION_JOBS_PER_RUN } from '@/lib/automations/constants'
+import { applyAutomationDecision, evaluateAutomationJob, raiseSafeAutomationError, recordAutomationSent } from '@/lib/automations/dispatch'
+import { finalizeEnrollmentIfDone } from '@/lib/automations/enroll'
 import { formatDateSaoPaulo, isabelaFirstName, isabelaOrderReference } from '@/lib/isabela-template-values'
 import { hasDocumentHeader, renderMetaTemplate, renderMetaTemplateBody, templateHeaderDocument as snapshotTemplateHeaderDocument } from '@/lib/meta-template-utils'
 
@@ -423,6 +426,7 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
   let sent = 0
   let failed = 0
   let hasDispatchedAny = false
+  let automationJobsThisRun = 0
   const cooldownsByPhone = new Map<string, Date>()
 
   for (const { job, companyId, companySlug, metaPhoneNumberId, whatsappProvider, availabilitySchedule, availabilityScheduleManual, nativeAvailabilitySchedule, leadPhone, leadCreatedAt, checkBeforeSend } of runnableJobs) {
@@ -445,6 +449,48 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
           error: 'Cooldown ativo para este número Meta após 429; job adiado sem nova chamada',
           processingStartedAt: null,
         }).where(eq(messageJobs.id, job.id))
+        continue
+      }
+
+      // Motor de Automações de venda (fatia 4): o job do motor é decidido e enviado por uma via própria
+      // e NUNCA cai no caminho antigo abaixo.
+      if (job.jobType === AUTOMATION_JOB_TYPE) {
+        if (automationJobsThisRun >= MAX_AUTOMATION_JOBS_PER_RUN) {
+          await db.update(messageJobs).set({ status: 'pending', processingStartedAt: null }).where(eq(messageJobs.id, job.id))
+          continue
+        }
+        automationJobsThisRun++
+        const decision = await evaluateAutomationJob({
+          job, company: { id: companyId, slug: companySlug }, whatsappProvider,
+          availabilitySchedule, availabilityScheduleManual, nativeAvailabilitySchedule,
+          blockedDates: blockedDatesByCompany.get(companyId) ?? new Set<string>(),
+          lastInboundAt: lastInboundFor(job.leadId, leadPhone), now,
+        }).catch(raiseSafeAutomationError)
+        if (decision.action !== 'send') {
+          await applyAutomationDecision(job, decision, now, companyId).catch(raiseSafeAutomationError)
+          continue
+        }
+        if (hasDispatchedAny) {
+          const spacingMs = calculateDispatchSpacingMs()
+          if (spacingMs > 0) await new Promise(resolve => setTimeout(resolve, spacingMs))
+        }
+        hasDispatchedAny = true
+        const outcome = await executeAndRecordDispatch(
+          () => sendWhatsAppMessage(decision.lead.phone, decision.message, companyId),
+          result => recordJobOutcome(job.id, result, metaPhoneNumberId, transactionalDb),
+          undefined,
+          result => recordJobOutcome(job.id, result, metaPhoneNumberId, transactionalDb),
+          job.retryCount,
+        )
+        if (outcome.status === 'rate_limited' && metaPhoneNumberId) cooldownsByPhone.set(metaPhoneNumberId, outcome.retryAt)
+        providerAccepted = outcome.status === 'sent' || outcome.status === 'sent_unconfirmed'
+        if (providerAccepted) {
+          await recordAutomationSent({ job, decision, outcome: outcome as { status: 'sent' | 'sent_unconfirmed'; externalWamid: string | null; sentAt: Date } }).catch(raiseSafeAutomationError)
+          sent++
+        } else if (outcome.status === 'failed') {
+          failed++
+          if (job.automationEnrollmentId != null) await finalizeEnrollmentIfDone(job.automationEnrollmentId, now, companyId).catch(raiseSafeAutomationError)
+        }
         continue
       }
 

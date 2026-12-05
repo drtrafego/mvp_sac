@@ -11,6 +11,7 @@ import type {
   AutomationTemplateComponent,
   FlowView,
 } from '@/lib/automations/schemas'
+import type { SimulationResult, SummaryLine } from '@/lib/automations/simulation'
 import type { Problema } from '@/lib/automations/validate'
 
 export interface ClientCheckoutProduct {
@@ -49,6 +50,7 @@ export interface LegacySequenceSummaryDto {
 export interface AutomationListResponseDto {
   automacoes: AutomationListItemDto[]
   fluxosAntigos: LegacySequenceSummaryDto[]
+  motor?: EngineStatusDto
 }
 
 export interface AutomationDetailResponseDto {
@@ -72,6 +74,7 @@ export interface AutomationCatalogResponseDto {
   produtos: ClientCheckoutProduct[]
   whatsappProvider: string
   metaConfigurada: boolean
+  motor?: EngineStatusDto
 }
 
 export interface MetaTemplateOption {
@@ -88,4 +91,31 @@ export interface ApiErrorPayload {
   error?: string
   codigo?: string
   campos?: Record<string, string[] | undefined>
+}
+
+export type EngineState = 'ligado' | 'desligado' | 'excluida'
+
+export interface EngineStatusDto {
+  estado: EngineState
+}
+
+export interface ActivationPreviewDto {
+  revisao: number
+  statusAtual: AutomationStatus
+  acao: 'ativar' | 'retomar' | null
+  podeAtivar: boolean
+  bloqueios: Problema[]
+  avisos: Problema[]
+  resumo: SummaryLine[]
+  simulacao: SimulationResult
+  motor: EngineStatusDto
+}
+
+export interface AutomationTransitionResponseDto {
+  automacao: FlowView
+  problemas: Problema[]
+  somenteLeitura: boolean
+  motor: EngineStatusDto
+  limpezaPendente?: boolean
+  jobsCancelados?: number
 }

@@ -51,6 +51,7 @@
     "test:hermes-control-panel-live": "node --import tsx --experimental-test-module-mocks scripts/hermes-control-panel.live-smoke.ts",
     "test:hermes-blocked-date-live": "node --import tsx --experimental-test-module-mocks scripts/hermes-blocked-date.live-smoke.ts",
     "test:checkout-products": "node --import tsx --test scripts/checkout-products.test.ts",
+    "test:automacoes-motor": "node --experimental-test-module-mocks --import tsx --test --test-concurrency=1 scripts/automations-engine-ddl.test.ts scripts/automations-engine-policy.test.ts scripts/automations-engine-enroll.test.ts scripts/automations-engine-stop.test.ts scripts/automations-engine-dispatch.test.ts scripts/automations-engine-hotmart-route.test.ts scripts/automations-engine-cron.test.ts",
     "test:mass-dispatch": "node --experimental-test-module-mocks --import tsx scripts/mass-dispatch.test.ts && node --experimental-test-module-mocks --import tsx scripts/mass-dispatch-neon-http.test.ts && node --experimental-test-module-mocks --import tsx scripts/mass-dispatch-cron-lock.test.ts && node --experimental-test-module-mocks --import tsx scripts/mass-dispatch-flow.test.ts && node --experimental-test-module-mocks --import tsx scripts/mass-dispatch-hardening.test.ts",
     "test:meta-templates": "tsx --test scripts/meta-templates-pagination.test.ts",
     "test:meta-templates-panel": "tsx --test scripts/meta-templates-panel.test.ts",
@@ -64,6 +65,8 @@
     "test:zouti-disabled-state": "node --import tsx --experimental-test-module-mocks --test scripts/zouti-disabled-state.test.ts",
     "test:db-consolidacao-autonomia": "tsx --test scripts/db-consolidacao-autonomia.test.ts",
     "test:astra-security-quickwins": "node --import tsx --experimental-test-module-mocks --test scripts/astra-security-quickwins.test.ts",
+    "test:automacoes-ativacao": "node --experimental-test-module-mocks --import tsx --test --test-concurrency=1 scripts/automations-activation-pure.test.ts scripts/automations-activation-routes.test.ts scripts/automations-activation-ui.test.tsx",
+    "test:automacoes-historico": "node --experimental-test-module-mocks --import tsx --test --test-concurrency=1 scripts/automations-history-pure.test.ts scripts/automations-history-routes.test.ts scripts/automations-history-isolation.test.ts scripts/automations-history-ui.test.tsx",
     "test:automacoes": "node --experimental-test-module-mocks --import tsx --test scripts/automations-flow.test.ts scripts/automations-routes.test.ts scripts/automations-flow-reducer.test.ts scripts/automations-routes-pglite-extra.test.ts scripts/automations-render.test.ts scripts/automations-previa-route.test.ts scripts/automations-previa-privacidade.test.ts"
   },
   "dependencies": {

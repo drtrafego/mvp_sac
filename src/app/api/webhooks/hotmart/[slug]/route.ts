@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { companies, settings, recoverySequences, sequenceMessages, recoveryLeads, messageJobs, webhookReceived } from '@/lib/db/schema'
 import { recordCheckoutProduct } from '@/lib/checkout-products'
-import { eq, and, inArray, desc, sql } from 'drizzle-orm'
+import { eq, and, inArray, desc, sql, isNull } from 'drizzle-orm'
 import { sendWhatsAppMessage, formatBrazilianPhone } from '@/lib/whatsapp'
 import { selectRecoverySequence } from '@/lib/recovery-sequence'
 import { canScheduleAutomaticRecoverySequence, hasExplicitWhatsAppConsent } from '@/lib/recovery-sequence-policy'
@@ -11,6 +11,7 @@ import { checkWebhookToken } from '@/lib/webhook-auth'
 import { maskedHeaders } from '@/lib/webhook-headers'
 import { extractHotmartToken } from '@/lib/hotmart-token'
 import { cancelPixFollowupsForPayment, schedulePixFollowup } from '@/lib/pix-followup'
+import { runAutomationEngineForHotmart, runAutomationStopsForHotmart } from '@/lib/automations/enroll'
 
 async function logReceived(args: {
   companyId: number | null
@@ -450,6 +451,8 @@ export async function POST(
     if (mappedType === 'compra_aprovada' && phone) {
       await cancelPixFollowupsForPayment({ companyId: company.id, phone, transactionId: purchase?.transaction ?? null })
     }
+    // Motor de Automações de venda: reaplica só as paradas (idempotentes) quando o evento é repetido. Nunca lança.
+    await runAutomationStopsForHotmart({ company: { id: company.id, slug: company.slug }, hotmart: { event, status: purchase?.status, paymentType: payment?.type, recurrenceNumber: purchase?.recurrence_number }, phone, transactionId: purchase?.transaction ?? null, productId })
     await logReceived({
       companyId: company.id, slug, event: event ?? null, processed: false,
       skipReason: 'duplicate_transaction', rawBody: body, headers: headersObj,
@@ -471,7 +474,7 @@ export async function POST(
     if (leadsToCancel.length > 0) {
       const leadIds = leadsToCancel.map(l => l.id)
       await db.update(messageJobs).set({ status: 'cancelled' })
-        .where(and(inArray(messageJobs.leadId, leadIds), eq(messageJobs.status, 'pending')))
+        .where(and(inArray(messageJobs.leadId, leadIds), eq(messageJobs.status, 'pending'), isNull(messageJobs.automationEnrollmentId)))
 
       // Atribuição correta: verifica se alguma mensagem já foi enviada para cada lead
       for (const leadId of leadIds) {
@@ -538,6 +541,14 @@ export async function POST(
   if (mappedType === 'pix') {
     await schedulePixFollowup(lead)
   }
+
+  // Motor de Automações de venda (fatia 4): roda DEPOIS do fluxo antigo e só para empresas habilitadas. Nunca lança.
+  await runAutomationEngineForHotmart({
+    company: { id: company.id, slug: company.slug },
+    lead,
+    legacySequenceMatched: sequence !== null,
+    hotmart: { event, status: purchase?.status, paymentType: payment?.type, recurrenceNumber: purchase?.recurrence_number },
+  })
 
   // Notificação interna (fire-and-forget)
   if (config?.notificationPhone) {

@@ -228,3 +228,50 @@ export function renderAutomationStep(
 
   return renderTemplate(templateBody, step.modelo.variaveis, lead, produtoVars)
 }
+
+export interface TemplateSendParameters {
+  chaves: string[]
+  valores: string[]
+  nomes: Array<string | undefined> | undefined
+  faltando: string[]
+}
+
+/**
+ * Resolve os parâmetros de envio de um modelo Meta reutilizando exatamente renderTemplate
+ * para cada chave extraída do corpo, garantindo que o valor enviado à Meta seja idêntico
+ * ao que a prévia exibe (uma única fonte de verdade).
+ */
+export function resolveTemplateParameters(
+  body: string,
+  variaveis: Readonly<Record<string, string>>,
+  lead: TemplateLead,
+  produtoVars: Readonly<Record<string, string>> = {},
+): TemplateSendParameters {
+  const extractedKeys = extractTemplateVariableKeys(body)
+  const chaves: string[] = []
+  const valores: string[] = []
+  const faltando: string[] = []
+  let hasNumericKey = false
+
+  for (const rawKey of extractedKeys) {
+    const mapKey = templateVariableMapKey(rawKey)
+    if (/^\d+$/.test(mapKey)) {
+      hasNumericKey = true
+    }
+
+    const rendered = renderTemplate(`{{${mapKey}}}`, variaveis, lead, produtoVars)
+    chaves.push(mapKey)
+    valores.push(rendered.texto)
+
+    // Token com chaves que sobrou no texto (ex.: {boleto_urll} digitado errado) nunca vai para o cliente.
+    const tokenSobrando = /\{[A-Za-z_][A-Za-z0-9_.]*\}/.test(rendered.texto)
+    if (rendered.faltando.length > 0 || rendered.texto.length === 0 || tokenSobrando) {
+      faltando.push(`{{${mapKey}}}`)
+    }
+  }
+
+  const nomes: Array<string | undefined> | undefined =
+    chaves.length === 0 || hasNumericKey ? undefined : [...chaves]
+
+  return { chaves, valores, nomes, faltando }
+}

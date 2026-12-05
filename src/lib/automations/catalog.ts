@@ -78,7 +78,7 @@ export const AUTOMATION_TRIGGERS_CATALOG: readonly TriggerCatalogItem[] = [
   {
     valor: 'compra_cancelada',
     rotulo: 'Compra cancelada',
-    descricao: 'Dispara quando uma compra é cancelada ou estornada.',
+    descricao: 'Dispara quando uma compra é cancelada ou expira.',
     recuperacao: true,
     plataformas: AUTOMATION_PLATFORMS,
   },

@@ -16,6 +16,8 @@ import {
   AlertTriangle,
   Archive,
   ArrowLeft,
+  PauseCircle,
+  PlayCircle,
   RefreshCw,
   Workflow,
 } from 'lucide-react'
@@ -51,14 +53,21 @@ import {
   type StepPatch,
   type WaitUnit,
 } from './flow-reducer'
+import { ActivationDialog } from './activation-dialog'
+import { EngineBanner } from './engine-banner'
+import { LifecycleToast, type LifecycleToastData } from './lifecycle-toast'
 import { ProblemsList } from './problems-list'
-import { SaveBar } from './save-bar'
+import { AutomationTabs } from './automation-tabs'
+import { SaveBar, STATUS_LABELS } from './save-bar'
+import { LifecycleConfirmDialog } from './status-actions'
 import type {
   ApiErrorPayload,
   AutomationCatalogResponseDto,
   AutomationDetailResponseDto,
   AutomationSaveResponseDto,
+  AutomationTransitionResponseDto,
   ClientCheckoutProduct,
+  EngineState,
   MetaTemplateOption,
 } from './types'
 import { useAutomationPreview } from './use-automation-preview'
@@ -263,6 +272,15 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
   const [deleteStepKey, setDeleteStepKey] = useState<string | null>(null)
   const [pendingLeaveHref, setPendingLeaveHref] = useState<string | null>(null)
 
+  // Ciclo de vida (ativar, pausar, retomar, arquivar) em estado local fora do flow-reducer
+  const statusBannerRef = useRef<HTMLDivElement | null>(null)
+  const [motor, setMotor] = useState<EngineState | null>(null)
+  const [activationAcao, setActivationAcao] = useState<'ativar' | 'retomar' | null>(null)
+  const [confirmDialog, setConfirmDialog] = useState<'pausar' | 'arquivar' | null>(null)
+  const [lifecycleBusy, setLifecycleBusy] = useState(false)
+  const [lifecycleErro, setLifecycleErro] = useState<string | null>(null)
+  const [toast, setToast] = useState<LifecycleToastData | null>(null)
+
   // Hook único de prévia compartilhado entre desktop, Sheet mobile e troca entre mensagens
   const preview = useAutomationPreview({
     gatilho: state.gatilho,
@@ -359,6 +377,7 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
         }
 
         setCatalog(catalogPayload as AutomationCatalogResponseDto)
+        setMotor(catalogPayload.motor?.estado ?? null)
         setSomenteLeitura(Boolean(detailPayload.somenteLeitura))
         setSavedSnapshotsByStepKey(extractSavedSummariesMap(detailPayload.automacao))
         dispatch({
@@ -524,6 +543,135 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
       setLiveMessage(msg)
     }
   }, [somenteLeitura, state])
+
+  const showToast = useCallback((next: LifecycleToastData) => {
+    setToast(next)
+    setLiveMessage(next.texto)
+  }, [])
+
+  const dismissToast = useCallback(() => {
+    setToast(null)
+  }, [])
+
+  const applyTransitionResult = useCallback(
+    (payload: AutomationTransitionResponseDto, toastData: LifecycleToastData) => {
+      dispatch({
+        type: 'CARREGAR',
+        view: payload.automacao,
+        selecionar: null,
+      })
+      setSomenteLeitura(Boolean(payload.somenteLeitura))
+      setMotor(payload.motor?.estado ?? null)
+      setSavedSnapshotsByStepKey(extractSavedSummariesMap(payload.automacao))
+      setSaveWarnings([])
+      showToast(toastData)
+      requestAnimationFrame(() => {
+        statusBannerRef.current?.focus()
+      })
+    },
+    [showToast],
+  )
+
+  const handleActivationDone = useCallback(
+    (payload: AutomationTransitionResponseDto) => {
+      const acaoAtual = activationAcao
+      setActivationAcao(null)
+      const motorDesligado = payload.motor?.estado !== 'ligado'
+      const toastData: LifecycleToastData =
+        acaoAtual === 'retomar'
+          ? motorDesligado
+            ? {
+                tipo: 'aviso',
+                texto:
+                  'Automação retomada, mas o motor está desligado para esta empresa. Nada será enviado até ele ser ligado.',
+              }
+            : { tipo: 'sucesso', texto: 'Automação retomada.' }
+          : motorDesligado
+            ? {
+                tipo: 'aviso',
+                texto:
+                  'Automação ativada, mas o motor está desligado para esta empresa. Nada será enviado até ele ser ligado.',
+              }
+            : { tipo: 'sucesso', texto: 'Automação ativada.' }
+
+      applyTransitionResult(payload, toastData)
+    },
+    [activationAcao, applyTransitionResult],
+  )
+
+  const handleTransition = useCallback(
+    async (acao: 'pausar' | 'arquivar') => {
+      if (lifecycleBusy) return
+      setLifecycleBusy(true)
+      setLifecycleErro(null)
+
+      try {
+        const response = await fetch(`/api/automacoes/${state.id}/${acao}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+          body: JSON.stringify({ revisao: state.revisao }),
+        })
+
+        const payload = (await response.json().catch(() => ({}))) as Partial<AutomationTransitionResponseDto> &
+          ApiErrorPayload
+
+        if (!response.ok || !payload.automacao) {
+          if (response.status === 409 && payload.codigo === 'REVISAO') {
+            setLifecycleErro('Esta automação mudou. Recarregue a página.')
+          } else if (response.status === 401 || response.status === 403) {
+            setLifecycleErro('Você não tem permissão para alterar automações nesta empresa.')
+          } else if (
+            typeof payload.error === 'string' &&
+            payload.error.trim().length > 0 &&
+            payload.error.length <= 300
+          ) {
+            setLifecycleErro(payload.error.trim())
+          } else {
+            setLifecycleErro('Não foi possível concluir. Tente de novo.')
+          }
+          setLifecycleBusy(false)
+          return
+        }
+
+        const transitionResult: AutomationTransitionResponseDto = {
+          automacao: payload.automacao,
+          problemas: Array.isArray(payload.problemas) ? payload.problemas : [],
+          somenteLeitura: Boolean(payload.somenteLeitura),
+          motor: payload.motor ?? { estado: motor ?? 'desligado' },
+          ...(payload.limpezaPendente ? { limpezaPendente: true } : {}),
+          ...(typeof payload.jobsCancelados === 'number'
+            ? { jobsCancelados: payload.jobsCancelados }
+            : {}),
+        }
+
+        const toastData: LifecycleToastData = transitionResult.limpezaPendente
+          ? acao === 'pausar'
+            ? {
+                tipo: 'aviso',
+                texto:
+                  'Pausada. As mensagens agendadas continuam bloqueadas, porque a regra está pausada; a limpeza termina quando você retomar ou arquivar.',
+              }
+            : {
+                tipo: 'aviso',
+                texto:
+                  'Arquivada. As mensagens agendadas continuam bloqueadas, porque a regra está arquivada; o motor descarta qualquer pendência.',
+              }
+          : acao === 'pausar'
+            ? { tipo: 'sucesso', texto: 'Automação pausada.' }
+            : { tipo: 'sucesso', texto: 'Automação arquivada.' }
+
+        setConfirmDialog(null)
+        setLifecycleErro(null)
+        setLifecycleBusy(false)
+        applyTransitionResult(transitionResult, toastData)
+      } catch {
+        setLifecycleErro('Não foi possível concluir. Tente de novo.')
+        setLifecycleBusy(false)
+      }
+    },
+    [applyTransitionResult, lifecycleBusy, motor, state.id, state.revisao],
+  )
 
   // Bloqueio de saída com alterações não salvas (beforeunload)
   useEffect(() => {
@@ -796,6 +944,7 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
   const deleteStepIndex = deleteStepKey
     ? state.etapas.findIndex(step => step.chave === deleteStepKey)
     : -1
+  const statusRotulo = (STATUS_LABELS[state.status]?.label ?? 'Arquivada').toLowerCase()
 
   return (
     <div className="space-y-5">
@@ -834,24 +983,71 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
               avisosCount={avisosCount}
               onSave={() => void handleSave()}
               onOpenProblems={() => setProblemsDialogOpen(true)}
+              onActivate={() => setActivationAcao('ativar')}
+              onPause={() => {
+                setLifecycleErro(null)
+                setConfirmDialog('pausar')
+              }}
+              onResume={() => setActivationAcao('retomar')}
+              onArchive={() => {
+                setLifecycleErro(null)
+                setConfirmDialog('arquivar')
+              }}
+              lifecycleBusy={lifecycleBusy}
+              sujoImpedeAtivar={state.sujo}
               variant="header"
             />
           </div>
         }
       />
 
-      {/* Aviso de modo leitura para automação arquivada */}
-      {somenteLeitura ? (
+      {/* Banner de status no modo somente leitura (recebe foco após transição) */}
+      {state.status !== 'rascunho' ? (
         <div
+          ref={statusBannerRef}
           role="status"
-          className="flex items-start gap-2.5 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4 text-micro text-amber-800 dark:text-amber-200"
+          tabIndex={-1}
+          className={
+            state.status === 'ativa'
+              ? 'flex items-start gap-2.5 rounded-2xl border border-emerald-500/25 bg-emerald-500/10 p-4 text-micro text-emerald-800 dark:text-emerald-200 outline-none focus-visible:ring-2 focus-visible:ring-ring'
+              : 'flex items-start gap-2.5 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4 text-micro text-amber-800 dark:text-amber-200 outline-none focus-visible:ring-2 focus-visible:ring-ring'
+          }
         >
-          <Archive size={16} className="shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" aria-hidden="true" />
+          {state.status === 'ativa' ? (
+            <PlayCircle
+              size={16}
+              className="shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5"
+              aria-hidden="true"
+            />
+          ) : state.status === 'pausada' ? (
+            <PauseCircle
+              size={16}
+              className="shrink-0 text-amber-600 dark:text-amber-400 mt-0.5"
+              aria-hidden="true"
+            />
+          ) : (
+            <Archive
+              size={16}
+              className="shrink-0 text-amber-600 dark:text-amber-400 mt-0.5"
+              aria-hidden="true"
+            />
+          )}
           <span>
-            Esta automação está arquivada e aberta somente para leitura. Nenhum campo pode ser
-            alterado.
+            {state.status === 'ativa'
+              ? motor === 'ligado'
+                ? 'Esta automação está ativa e aberta somente para leitura. Para parar de enviar, use Pausar.'
+                : 'Esta automação está ativa e aberta somente para leitura. Use Pausar para interromper ou Arquivar para encerrar.'
+              : state.status === 'pausada'
+                ? motor === 'ligado'
+                  ? 'Esta automação está pausada e aberta somente para leitura. Use Retomar para voltar a enviar ou Arquivar para encerrar.'
+                  : 'Esta automação está pausada e aberta somente para leitura. Use Retomar para reativá-la ou Arquivar para encerrar.'
+                : 'Esta automação está arquivada e aberta somente para leitura. Nenhum campo pode ser alterado.'}
           </span>
         </div>
+      ) : null}
+
+      {(state.status === 'ativa' || state.status === 'pausada') && motor && motor !== 'ligado' ? (
+        <EngineBanner estado={motor} variant="editor" />
       ) : null}
 
       {/* Erro de salvamento */}
@@ -878,6 +1074,8 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
           </span>
         </div>
       ) : null}
+
+      <AutomationTabs automacaoId={state.id} atual="fluxo" status={state.status} />
 
       {/* Grid principal: canvas à esquerda + painel lateral sticky à direita no desktop */}
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_420px] gap-6 items-start">
@@ -916,6 +1114,7 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
             onMoveStep={handleMoveStep}
             onRequestDeleteStep={chave => setDeleteStepKey(chave)}
             onNavigateInternal={handleNavigateInternal}
+            statusRotulo={statusRotulo}
           />
         </aside>
       </div>
@@ -930,10 +1129,22 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
         avisosCount={avisosCount}
         onSave={() => void handleSave()}
         onOpenProblems={() => setProblemsDialogOpen(true)}
+        onActivate={() => setActivationAcao('ativar')}
+        onPause={() => {
+          setLifecycleErro(null)
+          setConfirmDialog('pausar')
+        }}
+        onResume={() => setActivationAcao('retomar')}
+        onArchive={() => {
+          setLifecycleErro(null)
+          setConfirmDialog('arquivar')
+        }}
+        lifecycleBusy={lifecycleBusy}
+        sujoImpedeAtivar={state.sujo}
         variant="mobile-sticky"
       />
 
-      {/* Sheet inferior no celular (< lg) — só fica aberto em viewport mobile */}
+      {/* Sheet inferior no celular (< lg), aberto apenas em viewport mobile */}
       <Sheet
         open={isMobile && mobileSheetOpen && state.selecionado !== null}
         onOpenChange={handleMobileSheetOpenChange}
@@ -961,6 +1172,7 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
             onRequestDeleteStep={chave => setDeleteStepKey(chave)}
             onNavigateInternal={handleNavigateInternal}
             hideTitleHeader
+            statusRotulo={statusRotulo}
           />
         </div>
       </Sheet>
@@ -1139,6 +1351,35 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ActivationDialog
+        open={activationAcao !== null}
+        acao={activationAcao ?? 'ativar'}
+        automacaoId={state.id}
+        onOpenChange={open => {
+          if (!open) setActivationAcao(null)
+        }}
+        onDone={handleActivationDone}
+      />
+
+      <LifecycleConfirmDialog
+        kind={confirmDialog ?? 'pausar'}
+        statusAtual={state.status}
+        open={confirmDialog !== null}
+        busy={lifecycleBusy}
+        erro={lifecycleErro}
+        onOpenChange={open => {
+          if (!open && !lifecycleBusy) {
+            setConfirmDialog(null)
+            setLifecycleErro(null)
+          }
+        }}
+        onConfirm={() => {
+          if (confirmDialog) void handleTransition(confirmDialog)
+        }}
+      />
+
+      <LifecycleToast toast={toast} onDismiss={dismissToast} />
     </div>
   )
 }

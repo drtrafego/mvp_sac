@@ -21,12 +21,19 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { PageHeader } from '@/components/ui/page-header'
+import type {
+  AutomationCounterDto,
+  AutomationCountersResponse,
+} from '@/lib/automations/history-types'
+import type { CountersLoadState } from './automation-counters'
+import { EngineBanner } from './engine-banner'
 import { AutomationListCard } from './list-card'
 import { NewAutomationDialog } from './new-automation-dialog'
 import type {
   ApiErrorPayload,
   AutomationListItemDto,
   AutomationListResponseDto,
+  EngineState,
   LegacySequenceSummaryDto,
 } from './types'
 
@@ -74,6 +81,7 @@ export function AutomationList() {
 
   const [automacoes, setAutomacoes] = useState<AutomationListItemDto[]>([])
   const [fluxosAntigos, setFluxosAntigos] = useState<LegacySequenceSummaryDto[]>([])
+  const [motor, setMotor] = useState<EngineState | null>(null)
   const [mostrarArquivadas, setMostrarArquivadas] = useState(false)
   const [reloadToken, setReloadToken] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -84,10 +92,14 @@ export function AutomationList() {
   const [archiving, setArchiving] = useState(false)
   const [archiveError, setArchiveError] = useState<string | null>(null)
   const [liveAnnouncement, setLiveAnnouncement] = useState('')
+  const [contadores, setContadores] = useState<Record<number, AutomationCounterDto>>({})
+  const [contadoresEstado, setContadoresEstado] = useState<CountersLoadState>('carregando')
+  const [contadoresDias, setContadoresDias] = useState(7)
 
   function triggerReload(nextIncludeArchived?: boolean) {
     setLoading(true)
     setErrorMessage(null)
+    setContadoresEstado('carregando')
     if (nextIncludeArchived !== undefined) {
       setMostrarArquivadas(nextIncludeArchived)
     } else {
@@ -123,6 +135,7 @@ export function AutomationList() {
 
         setAutomacoes(Array.isArray(payload.automacoes) ? payload.automacoes : [])
         setFluxosAntigos(Array.isArray(payload.fluxosAntigos) ? payload.fluxosAntigos : [])
+        setMotor(payload.motor?.estado ?? null)
         setLoading(false)
       } catch (error) {
         if (!active || (error instanceof DOMException && error.name === 'AbortError')) return
@@ -137,6 +150,56 @@ export function AutomationList() {
       controller.abort()
     }
   }, [mostrarArquivadas, reloadToken])
+
+  useEffect(() => {
+    if (!automacoes.some(item => item.status !== 'rascunho')) return
+
+    const controller = new AbortController()
+    let active = true
+
+    async function runFetchCounters() {
+      try {
+        const response = await fetch('/api/automacoes/contadores?periodo=7d', {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+
+        const payload = (await response
+          .json()
+          .catch(() => ({}))) as Partial<AutomationCountersResponse>
+
+        if (!active) return
+
+        if (!response.ok || !Array.isArray(payload.contadores)) {
+          setContadoresEstado('erro')
+          return
+        }
+
+        const nextMap: Record<number, AutomationCounterDto> = {}
+        for (const entry of payload.contadores) {
+          if (typeof entry?.automacaoId === 'number') {
+            nextMap[entry.automacaoId] = entry
+          }
+        }
+
+        setContadores(nextMap)
+        setContadoresDias(typeof payload.janela?.dias === 'number' ? payload.janela.dias : 7)
+        setContadoresEstado('ok')
+      } catch (error) {
+        if (!active || (error instanceof DOMException && error.name === 'AbortError')) return
+        setContadoresEstado('erro')
+      }
+    }
+
+    void runFetchCounters()
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [automacoes, reloadToken])
+
+  const temNaoRascunho = automacoes.some(item => item.status !== 'rascunho')
 
   async function handleConfirmArchive() {
     if (!archiveTarget) return
@@ -231,6 +294,14 @@ export function AutomationList() {
         ) : null}
       </div>
 
+      {!loading &&
+      !errorMessage &&
+      motor !== null &&
+      motor !== 'ligado' &&
+      automacoes.some(item => item.status === 'ativa') ? (
+        <EngineBanner estado={motor} variant="lista" />
+      ) : null}
+
       {/* Estados principais: carregando / erro / vazio / lista */}
       {loading ? (
         <LoadingSkeletonGrid />
@@ -289,6 +360,9 @@ export function AutomationList() {
                 key={item.id}
                 automacao={item}
                 busy={archiving && archiveTarget?.id === item.id}
+                contadores={contadores[item.id] ?? null}
+                contadoresEstado={temNaoRascunho ? contadoresEstado : 'ok'}
+                contadoresDias={contadoresDias}
                 onArchive={target => {
                   setArchiveError(null)
                   setArchiveTarget(target)

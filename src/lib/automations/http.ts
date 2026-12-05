@@ -10,12 +10,19 @@ export const NO_STORE_HEADERS = {
 export class AutomationError extends Error {
   readonly codigo: string
   readonly status: number
+  readonly detalhes?: Record<string, unknown>
 
-  constructor(codigo: string, status: number, mensagem: string) {
+  constructor(
+    codigo: string,
+    status: number,
+    mensagem: string,
+    detalhes?: Record<string, unknown>,
+  ) {
     super(mensagem)
     this.name = 'AutomationError'
     this.codigo = codigo
     this.status = status
+    this.detalhes = detalhes
   }
 }
 
@@ -89,7 +96,10 @@ export function automationErrorResponse(error: unknown, contextLabel = 'automaco
   }
 
   if (error instanceof AutomationError) {
-    return jsonNoStore({ error: error.message, codigo: error.codigo }, error.status)
+    return jsonNoStore(
+      { error: error.message, codigo: error.codigo, ...(error.detalhes ?? {}) },
+      error.status,
+    )
   }
 
   if (isNextRedirectError(error)) {

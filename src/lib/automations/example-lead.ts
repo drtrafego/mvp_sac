@@ -318,3 +318,31 @@ export function formatShortDateBr(value: Date | string | null | undefined): stri
     month: '2-digit',
   })
 }
+
+/**
+ * Converte uma linha real de recovery_leads em TemplateLead sem mascaramento,
+ * mantendo exatamente os mesmos 18 campos de maskLeadForPreview para que
+ * o motor de envio e a prévia leiam o mesmo contrato de variáveis.
+ */
+export function leadRowToTemplateLead(source: RecoveryLeadPreviewSource): TemplateLead {
+  return {
+    name: toStringOrNull(source.name),
+    email: toStringOrNull(source.email),
+    phone: toStringOrNull(source.phone),
+    cpfCnpj: toStringOrNull(source.cpfCnpj),
+    city: toStringOrNull(source.city),
+    state: toStringOrNull(source.state),
+    productName: toStringOrNull(source.productName),
+    productValue: toStringOrNull(source.productValue),
+    transactionId: toStringOrNull(source.transactionId),
+    paymentType: toStringOrNull(source.paymentType),
+    installments: toStringOrNull(source.installments),
+    boletoCode: toStringOrNull(source.boletoCode),
+    boletoUrl: toStringOrNull(source.boletoUrl),
+    boletoExpiry: toStringOrNull(source.boletoExpiry),
+    pixCode: toStringOrNull(source.pixCode),
+    pixExpiry: toStringOrNull(source.pixExpiry),
+    checkoutUrl: toStringOrNull(source.checkoutUrl),
+    affiliateCode: toStringOrNull(source.affiliateCode),
+  }
+}

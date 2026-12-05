@@ -37,6 +37,17 @@ export type ProblemaCodigo =
   | 'VARIAVEL_PRODUTO_SEM_VALOR'
   | 'CARRINHO'
   | 'PRODUTO_OUTRA_PLATAFORMA'
+  | 'MODELO_NAO_SINCRONIZADO'
+  | 'MODELO_NA_UAZAPI'
+  | 'PROVEDOR_DESCONHECIDO'
+  | 'PLATAFORMA_SEM_MOTOR'
+  | 'CARRINHO_DESLIGADO'
+  | 'SEM_ETAPAS_ATIVAS'
+  | 'CONFLITO_REGRA_ATIVA'
+  | 'FLUXO_ANTIGO_ATIVO'
+  | 'FLUXO_ANTIGO_PARCIAL'
+  | 'EMPRESA_FORA_DO_MOTOR'
+  | 'VARIAVEL_NAO_VEM_DA_PLATAFORMA'
 
 export interface Problema {
   codigo: ProblemaCodigo
@@ -78,6 +89,7 @@ function validateVariableToken(
   bloco: string,
   campo: string | undefined,
   problemas: Problema[],
+  strict = false,
 ): void {
   if (isSupportedVariableSource(token)) {
     const availability = getVariableAvailability(flow.gatilho.evento, token)
@@ -95,8 +107,8 @@ function validateVariableToken(
     const platformWarning = getPlatformVariableWarning(flow.gatilho.plataforma, token)
     if (platformWarning) {
       problemas.push({
-        codigo: 'VARIAVEL_PODE_FALTAR',
-        gravidade: 'aviso',
+        codigo: strict ? 'VARIAVEL_NAO_VEM_DA_PLATAFORMA' : 'VARIAVEL_PODE_FALTAR',
+        gravidade: strict ? 'erro' : 'aviso',
         bloco,
         ...(campo ? { campo } : {}),
         mensagem: `${token}: ${platformWarning}`,
@@ -159,7 +171,11 @@ function validateVariableToken(
   })
 }
 
-export function validateFlow(flow: FlowSave, ctx: ValidateFlowContext): Problema[] {
+export function validateFlow(
+  flow: FlowSave,
+  ctx: ValidateFlowContext,
+  modo: 'editor' | 'ativacao' = 'editor',
+): Problema[] {
   const problemas: Problema[] = []
   const productsById = new Map<number, ValidateFlowProduct>(
     ctx.produtos.map(product => [product.id, product]),
@@ -257,11 +273,13 @@ export function validateFlow(flow: FlowSave, ctx: ValidateFlowContext): Problema
       if (!snapshot) {
         problemas.push({
           codigo: 'MODELO_NAO_CONFERIDO',
-          gravidade: 'aviso',
+          gravidade: modo === 'ativacao' ? 'erro' : 'aviso',
           bloco,
           campo: 'modelo',
           mensagem:
-            'Não foi possível conferir este modelo na Meta agora. Salve novamente quando a conexão estiver ativa.',
+            modo === 'ativacao'
+              ? 'Não foi possível conferir este modelo na Meta. Salve a automação de novo, com a conexão ativa, antes de ativar.'
+              : 'Não foi possível conferir este modelo na Meta agora. Salve novamente quando a conexão estiver ativa.',
         })
       } else {
         if (snapshot.status !== 'APPROVED') {
@@ -341,7 +359,15 @@ export function validateFlow(flow: FlowSave, ctx: ValidateFlowContext): Problema
           parseProductVariableToken(trimmed) !== null ||
           EXACT_BRACE_TOKEN_REGEX.test(trimmed)
         ) {
-          validateVariableToken(trimmed, flow, productsById, bloco, campo, problemas)
+          validateVariableToken(
+            trimmed,
+            flow,
+            productsById,
+            bloco,
+            campo,
+            problemas,
+            modo === 'ativacao',
+          )
         } else if (INVALID_META_FIXED_VALUE_REGEX.test(rawValue)) {
           problemas.push({
             codigo: 'VALOR_FIXO_INVALIDO',
@@ -384,7 +410,15 @@ export function validateFlow(flow: FlowSave, ctx: ValidateFlowContext): Problema
       const token = match[0]
       if (seenTokens.has(token)) continue
       seenTokens.add(token)
-      validateVariableToken(token, flow, productsById, bloco, 'texto', problemas)
+      validateVariableToken(
+        token,
+        flow,
+        productsById,
+        bloco,
+        'texto',
+        problemas,
+        modo === 'ativacao',
+      )
     }
   }
 

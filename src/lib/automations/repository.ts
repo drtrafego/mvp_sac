@@ -110,7 +110,7 @@ export interface AutomationCatalogResult {
   metaConfigurada: boolean
 }
 
-interface CompanyAutomationSettings {
+export interface CompanyAutomationSettings {
   whatsappProvider: string
   metaWabaId: string | null
   metaAccessToken: string | null
@@ -127,7 +127,7 @@ interface NormalizedMetaTemplate {
   components: AutomationTemplateComponent[]
 }
 
-function actorDisplayName(actor: AutomationActor): string | null {
+export function actorDisplayName(actor: AutomationActor): string | null {
   return actor.displayName?.trim() || actor.primaryEmail?.trim() || null
 }
 
@@ -135,7 +135,13 @@ async function writeAutomationAuditEvent(
   companyId: number,
   actor: AutomationActor,
   ruleId: number,
-  type: 'automation_created' | 'automation_saved' | 'automation_archived',
+  type:
+    | 'automation_created'
+    | 'automation_saved'
+    | 'automation_archived'
+    | 'automation_activated'
+    | 'automation_paused'
+    | 'automation_resumed',
   payload: Record<string, unknown>,
 ): Promise<void> {
   await db.insert(sacAuditEvents).values({
@@ -151,7 +157,7 @@ async function writeAutomationAuditEvent(
   })
 }
 
-async function getCompanyAutomationSettings(companyId: number): Promise<CompanyAutomationSettings> {
+export async function getCompanyAutomationSettings(companyId: number): Promise<CompanyAutomationSettings> {
   const [row] = await db
     .select({
       whatsappProvider: settings.whatsappProvider,
@@ -849,54 +855,6 @@ export async function saveAutomation(
   })
 
   return { automacao, problemas, avisos }
-}
-
-export async function archiveAutomation(
-  companyId: number,
-  actor: AutomationActor,
-  ruleId: number,
-): Promise<{ ok: true }> {
-  const [archived] = await db
-    .update(automationRules)
-    .set({
-      status: 'arquivada',
-      archivedAt: new Date(),
-      revision: sql`${automationRules.revision} + 1`,
-      updatedBy: actor.id,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(automationRules.id, ruleId),
-        eq(automationRules.companyId, companyId),
-        eq(automationRules.status, 'rascunho'),
-      ),
-    )
-    .returning({ id: automationRules.id, revision: automationRules.revision })
-
-  if (!archived) {
-    const [existing] = await db
-      .select({ id: automationRules.id })
-      .from(automationRules)
-      .where(and(eq(automationRules.id, ruleId), eq(automationRules.companyId, companyId)))
-      .limit(1)
-
-    if (!existing) {
-      throw new AutomationError('NAO_ENCONTRADA', 404, 'Automação não encontrada.')
-    }
-
-    throw new AutomationError(
-      'NAO_EDITAVEL',
-      409,
-      'Só é possível arquivar automações em rascunho.',
-    )
-  }
-
-  await writeAutomationAuditEvent(companyId, actor, ruleId, 'automation_archived', {
-    revisao: archived.revision,
-  })
-
-  return { ok: true }
 }
 
 export async function getAutomationCatalog(companyId: number): Promise<AutomationCatalogResult> {

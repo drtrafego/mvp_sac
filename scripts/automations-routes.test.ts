@@ -822,7 +822,10 @@ describe('rotas /api/automacoes — integração PGlite', () => {
       idContext(String(id)),
     )
     assert.equal(resArchive.status, 200)
-    assert.deepEqual(await resArchive.json(), { ok: true })
+    const archivedBody = await resArchive.json()
+    assert.equal(archivedBody.automacao.status, 'arquivada')
+    assert.equal(archivedBody.somenteLeitura, true)
+    assert.ok(['ligado', 'desligado', 'excluida'].includes(archivedBody.motor.estado))
 
     const listPadrao = await (
       await automacoesRoute.GET(new Request('http://localhost/api/automacoes'))

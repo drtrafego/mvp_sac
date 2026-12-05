@@ -1,5 +1,6 @@
 import type { NextResponse } from 'next/server'
 import { requireCompanyRole } from '@/lib/auth'
+import { getEngineStatusForCompany } from '@/lib/automations/engine-status'
 import { automationErrorResponse, jsonNoStore, readJson } from '@/lib/automations/http'
 import { createAutomation, listAutomations } from '@/lib/automations/repository'
 import { CreateAutomationSchema } from '@/lib/automations/schemas'
@@ -12,7 +13,8 @@ export async function GET(request: Request): Promise<NextResponse> {
     const url = new URL(request.url)
     const incluirArquivadas = url.searchParams.get('arquivadas') === '1'
     const data = await listAutomations(company.id, { incluirArquivadas })
-    return jsonNoStore(data, 200)
+    const motor = { estado: getEngineStatusForCompany(company.id, company.slug) }
+    return jsonNoStore({ ...data, motor }, 200)
   } catch (error) {
     return automationErrorResponse(error, 'automacoes GET')
   }

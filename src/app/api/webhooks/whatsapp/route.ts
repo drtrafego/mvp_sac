@@ -21,6 +21,7 @@ import { isWhatsAppOptOutButtonLabel, isWhatsAppOptOutExactText, isWhatsAppOptOu
 import { normalizeWhatsAppPhone } from '@/lib/whatsapp/jid'
 import { extractUazapi, readUazapiInstanceToken } from '@/lib/whatsapp/uazapi-webhook'
 import { phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
+import { stopAutomationEnrollmentsForPhone } from '@/lib/automations/enroll'
 
 // Extrai o phone_number_id cedo, só pra resolver qual empresa validar o
 // segredo, ANTES de qualquer outro processamento do payload.
@@ -386,6 +387,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         )
           AND status IN ('pending', 'processing')
       `)
+      await stopAutomationEnrollmentsForPhone({ companyId, companySlug: companyForOptOut?.slug, phone, reason: 'opt_out' }).catch(error => console.error('[WhatsApp Webhook] falha ao parar automações no opt-out', { companyId, error: error instanceof Error ? error.message : String(error) }))
       await db.insert(sacAuditEvents).values({
         companyId,
         leadId,
@@ -423,6 +425,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         )
           AND status = 'pending'
       `)
+      await stopAutomationEnrollmentsForPhone({ companyId, companySlug: companyForOptOut?.slug, phone, reason: 'opt_out_revisao' }).catch(error => console.error('[WhatsApp Webhook] falha ao parar automações no possível opt-out', { companyId, error: error instanceof Error ? error.message : String(error) }))
       return NextResponse.json({ ok: true, optOutReview: true })
     }
 

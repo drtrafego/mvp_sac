@@ -646,12 +646,18 @@ export const messageJobs = pgTable('message_jobs', {
   idempotencyKey: text('idempotency_key'),
   massDispatchBatchId: integer('mass_dispatch_batch_id').references(() => massDispatchBatches.id, { onDelete: 'set null' }),
   messageSnapshot: jsonb('message_snapshot'),            // cópia imutável usada pelos disparos em massa
+  // Motor das Automações de venda (fatia 4). Nulas nos jobs antigos.
+  automationRuleId: integer('automation_rule_id').references(() => automationRules.id, { onDelete: 'set null' }),
+  automationStepId: integer('automation_step_id'),
+  automationEnrollmentId: integer('automation_enrollment_id').references(() => automationEnrollments.id, { onDelete: 'set null' }),
   retryCount: integer('retry_count').notNull().default(0),
   processingStartedAt: timestamp('processing_started_at'),
   createdAt: timestamp('created_at').defaultNow(),
 }, (table) => [
   uniqueIndex('message_jobs_mass_dispatch_unique').on(table.massDispatchBatchId, table.leadId, table.messageId),
   uniqueIndex('message_jobs_idempotency_key_unique').on(table.idempotencyKey),
+  index('message_jobs_automation_enrollment_idx').on(table.automationEnrollmentId).where(sql`${table.automationEnrollmentId} is not null`),
+  index('message_jobs_automation_rule_created_idx').on(table.automationRuleId, table.createdAt).where(sql`${table.automationRuleId} is not null`),
 ])
 
 export const massDispatchPhoneCooldowns = pgTable('mass_dispatch_phone_cooldowns', {
@@ -1300,6 +1306,36 @@ export const automationSteps = pgTable('automation_steps', {
   check('automation_steps_type_check', sql`${table.messageType} in ('template','text')`),
   check('automation_steps_position_check', sql`${table.position} between 1 and 8`),
   check('automation_steps_delay_check', sql`${table.delayMinutes} between 0 and 43200`),
+])
+
+// Inscrições do motor das Automações de venda (fatia 4).
+// Cada evento válido que casa uma regra ativa cria uma inscrição e agenda os jobs em message_jobs.
+// Não rodar drizzle-kit generate/push.
+export const automationEnrollments = pgTable('automation_enrollments', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }).notNull(),
+  ruleId: integer('rule_id').notNull(),
+  ruleVersion: integer('rule_version').notNull(),
+  leadId: integer('lead_id').references(() => recoveryLeads.id, { onDelete: 'cascade' }).notNull(),
+  platform: text('platform').notNull(),
+  triggerEvent: text('trigger_event').notNull(),
+  phone: text('phone').notNull(),
+  transactionId: text('transaction_id'),
+  productExternalId: text('product_external_id'),
+  eventKey: text('event_key').notNull(),
+  eventOccurredAt: timestamp('event_occurred_at', { withTimezone: true }).notNull(),
+  status: text('status').notNull().default('ativa'),
+  stopReason: text('stop_reason'),
+  stoppedAt: timestamp('stopped_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, table => [
+  foreignKey({ columns: [table.ruleId, table.companyId], foreignColumns: [automationRules.id, automationRules.companyId], name: 'automation_enrollments_rule_company_fk' }).onDelete('cascade'),
+  uniqueIndex('automation_enrollments_rule_phone_event_unique').on(table.ruleId, table.phone, table.eventKey),
+  index('automation_enrollments_company_phone_status_idx').on(table.companyId, table.phone, table.status),
+  index('automation_enrollments_company_tx_idx').on(table.companyId, table.transactionId).where(sql`${table.transactionId} is not null`),
+  index('automation_enrollments_rule_created_idx').on(table.companyId, table.ruleId, table.createdAt),
+  check('automation_enrollments_status_check', sql`${table.status} in ('ativa','concluida','interrompida')`),
+  check('automation_enrollments_stop_reason_check', sql`${table.status} <> 'interrompida' or ${table.stopReason} is not null`),
 ])
 
 // Saúde operacional por empresa. A linha atual é atualizada a cada leitura do

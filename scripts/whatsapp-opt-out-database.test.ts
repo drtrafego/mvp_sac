@@ -11,10 +11,10 @@ const phone = '5511999990001'
 let scheduledReplies = 0
 let eventId = 0
 
-function request(content: string, id = `wamid.round2.${++eventId}`) {
+function request(content: string, id = `wamid.round2.${++eventId}`, from = phone) {
   const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{ value: {
     metadata: { phone_number_id: 'meta-local-round2' },
-    messages: [{ from: phone, id, type: 'text', text: { body: content } }],
+    messages: [{ from, id, type: 'text', text: { body: content } }],
   } }] }] })
   return new NextRequest('http://localhost/api/webhooks/whatsapp', {
     method: 'POST', body,
@@ -88,6 +88,31 @@ async function main() {
         const subsequent = await POST(request('obrigado'))
         assert.deepEqual(await subsequent.json(), { ok: true })
         assert.equal(scheduledReplies, 0, 'pausa persistida bloqueia IA nas próximas mensagens')
+      })
+    }
+    for (const [label, from] of [['13 dígitos (com 9)', '5511999990001'], ['12 dígitos (sem 9)', '551199990001']] as const) {
+      await test(`possível opt-out recebido com ${label} alcança o mesmo contato salvo nas duas formas, só na empresa certa`, async () => {
+        await pg.exec('TRUNCATE recovery_leads, whatsapp_messages, message_jobs, sac_audit_events RESTART IDENTITY')
+        scheduledReplies = 0
+        const leads = await db.insert(schema.recoveryLeads).values([
+          { companyId: 77, phone: '5511999990001', platform: 'import_planilha' },
+          { companyId: 77, phone: '551199990001', platform: 'kiwify' },
+          { companyId: 88, phone: '5511999990001', platform: 'import_planilha' },
+          { companyId: 77, phone: '5511888880001', platform: 'import_planilha' },
+        ].map(lead => ({ ...lead, channel: 'whatsapp', eventType: 'atendimento', status: 'pending', botPaused: false, botControlVersion: 7, whatsappConsentStatus: 'opted_in' }))).returning()
+        const response = await POST(request('por favor não quero mais receber mensagens de vocês', `wamid.variantes.${from}`, from))
+        assert.equal(response.status, 200)
+        const after = await db.select().from(schema.recoveryLeads).orderBy(schema.recoveryLeads.id)
+        const paused = (companyId: number, phones: string[]) => after.filter(lead => lead.companyId === companyId && phones.includes(lead.phone))
+        const formas = ['5511999990001', '551199990001']
+        // A rota cria o lead de chat do remetente se ele não existir com essa grafia (índice parcial): conta só os da empresa 77 nas duas formas.
+        assert.ok(paused(77, formas).length >= 2)
+        assert.ok(paused(77, formas).every(lead => lead.botPaused && lead.botPausedBy === 'revisao_possivel_optout'), 'todas as linhas da empresa 77, nas duas grafias, pausam')
+        assert.ok(paused(88, formas).every(lead => !lead.botPaused), 'outra empresa não pausa')
+        assert.ok(paused(77, ['5511888880001']).every(lead => !lead.botPaused), 'outro número não pausa')
+        assert.equal(after.find(lead => lead.id === leads[0].id)?.botPaused, true)
+        assert.equal(after.find(lead => lead.id === leads[1].id)?.botPaused, true)
+        assert.equal(scheduledReplies, 0)
       })
     }
   } finally {

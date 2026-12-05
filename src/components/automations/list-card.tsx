@@ -3,7 +3,9 @@
 import Link from 'next/link'
 import { AlertTriangle, Clock, Edit2, Eye, MessageSquare, Trash2 } from 'lucide-react'
 import { getPlatformLabel, type AutomationStatus } from '@/lib/automations/catalog'
+import type { AutomationCounterDto } from '@/lib/automations/history-types'
 import { cn } from '@/lib/utils'
+import { AutomationCounters, type CountersLoadState } from './automation-counters'
 import type { AutomationListItemDto } from './types'
 
 const STATUS_STYLE: Record<
@@ -16,11 +18,11 @@ const STATUS_STYLE: Record<
   },
   ativa: {
     label: 'Ativa',
-    className: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20',
+    className: 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-200 border-emerald-500/20',
   },
   pausada: {
     label: 'Pausada',
-    className: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20',
+    className: 'bg-amber-500/10 text-amber-800 dark:text-amber-200 border-amber-500/20',
   },
   arquivada: {
     label: 'Arquivada',
@@ -49,12 +51,18 @@ export interface AutomationListCardProps {
   automacao: AutomationListItemDto
   onArchive: (automacao: AutomationListItemDto) => void
   busy?: boolean
+  contadores?: AutomationCounterDto | null
+  contadoresEstado?: CountersLoadState
+  contadoresDias?: number
 }
 
 export function AutomationListCard({
   automacao,
   onArchive,
   busy = false,
+  contadores,
+  contadoresEstado,
+  contadoresDias,
 }: AutomationListCardProps) {
   const statusInfo = STATUS_STYLE[automacao.status] ?? STATUS_STYLE.rascunho
   const platformLabel = getPlatformLabel(automacao.plataforma)
@@ -165,14 +173,40 @@ export function AutomationListCard({
         ) : null}
       </div>
 
+      {contadoresEstado !== undefined ? (
+        <AutomationCounters
+          estado={contadoresEstado}
+          contador={contadores ?? null}
+          dias={contadoresDias ?? 7}
+          status={automacao.status}
+        />
+      ) : null}
+
       <div className="flex items-center justify-between gap-2 pt-3 border-t border-line-subtle text-micro text-fg-subtle">
         <span>Atualizada em {formatUpdatedAt(automacao.atualizadoEm)}</span>
-        <Link
-          href={`/automacoes/${automacao.id}`}
-          className="focus-ring inline-flex items-center gap-1 font-semibold text-fg hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors py-1 px-1.5 -mr-1.5 rounded-md"
-        >
-          {isArchived ? 'Abrir leitura' : 'Abrir editor'}
-        </Link>
+        {contadoresEstado !== undefined && automacao.status !== 'rascunho' ? (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Link
+              href={`/automacoes/${automacao.id}/historico`}
+              className="focus-ring inline-flex items-center gap-1 h-11 md:h-auto font-semibold text-fg-muted hover:text-fg transition-colors py-1 px-1.5 rounded-md"
+            >
+              Ver histórico
+            </Link>
+            <Link
+              href={`/automacoes/${automacao.id}`}
+              className="focus-ring inline-flex items-center gap-1 h-11 md:h-auto font-semibold text-fg hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors py-1 px-1.5 -mr-1.5 rounded-md"
+            >
+              {isArchived ? 'Abrir leitura' : 'Abrir editor'}
+            </Link>
+          </div>
+        ) : (
+          <Link
+            href={`/automacoes/${automacao.id}`}
+            className="focus-ring inline-flex items-center gap-1 font-semibold text-fg hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors py-1 px-1.5 -mr-1.5 rounded-md"
+          >
+            {isArchived ? 'Abrir leitura' : 'Abrir editor'}
+          </Link>
+        )}
       </div>
     </article>
   )
