@@ -167,16 +167,26 @@ export default function DateRangePicker({ from, to }: Props) {
     from && to
       ? `${format(parseISO(from), "dd/MM/yy")} — ${format(parseISO(to), "dd/MM/yy")}`
       : "Selecionar período";
+  // No celular o texto curto cabe em uma linha: "06/11 a 05/12" (ou só "05/12" se for um dia).
+  const shortLabel =
+    from && to
+      ? from === to
+        ? format(parseISO(from), "dd/MM")
+        : parseISO(from).getFullYear() === parseISO(to).getFullYear()
+          ? `${format(parseISO(from), "dd/MM")} a ${format(parseISO(to), "dd/MM")}`
+          : `${format(parseISO(from), "dd/MM/yy")} a ${format(parseISO(to), "dd/MM/yy")}`
+      : "Selecionar período";
 
   return (
     <>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-2 rounded-xl border border-line-subtle bg-surface-panel px-3 py-2 h-10 sm:h-auto text-sm text-fg hover:bg-surface-raised transition-colors cursor-pointer shadow-xs"
+        className="flex items-center gap-2 rounded-xl border border-line-subtle bg-surface-panel whitespace-nowrap px-3 max-sm:px-2.5 max-sm:gap-1.5 py-2 h-11 sm:h-auto text-sm text-fg hover:bg-surface-raised transition-colors cursor-pointer shadow-xs"
       >
         <CalendarIcon className="h-4 w-4 text-fg-subtle" />
-        <span className="font-medium">{label}</span>
+        <span className="font-medium sm:hidden">{shortLabel}</span>
+        <span className="hidden font-medium sm:inline">{label}</span>
       </button>
 
       {mounted &&

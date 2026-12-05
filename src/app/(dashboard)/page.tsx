@@ -1002,21 +1002,23 @@ export default async function DashboardPage({ searchParams }: PageProps) {
             </div>
           </div>
 
-          <div className="card bg-surface-raised p-3.5 flex flex-col justify-between border border-line-subtle rounded-xl">
-            <div className="flex items-center justify-between">
-              <span className="text-micro uppercase text-fg-subtle font-semibold flex items-center gap-1.5">
-                <Clock size={13} className="text-fg-muted" />
-                Aguardando Abordagem
-              </span>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                Fila
-              </span>
+          {!isInfoproduto && (
+            <div className="card bg-surface-raised p-3.5 flex flex-col justify-between border border-line-subtle rounded-xl">
+              <div className="flex items-center justify-between">
+                <span className="text-micro uppercase text-fg-subtle font-semibold flex items-center gap-1.5">
+                  <Clock size={13} className="text-fg-muted" />
+                  Aguardando atendimento
+                </span>
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                  Fila
+                </span>
+              </div>
+              <div className="mt-2">
+                <span className="num text-metric-sm font-bold text-fg block">{panelAwaitingCount}</span>
+                <span className="text-[11px] text-fg-faint mt-0.5 block">No banco, mas nenhuma mensagem enviada ainda</span>
+              </div>
             </div>
-            <div className="mt-2">
-              <span className="num text-metric-sm font-bold text-fg block">{panelAwaitingCount}</span>
-              <span className="text-[11px] text-fg-faint mt-0.5 block">{isInfoproduto ? 'Não se aplica ao checkout' : 'No banco, mas nenhuma mensagem enviada ainda'}</span>
-            </div>
-          </div>
+          )}
         </div>
       </div>
 
