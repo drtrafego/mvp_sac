@@ -553,7 +553,7 @@ export function KanbanBoard({
 
       {/* Barra Superior: Filtros e Botão + Nova Etapa */}
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 sm:gap-3 bg-surface-raised border border-line-subtle rounded-[var(--r-md)] p-2 sm:p-3">
-        <div className="flex max-w-full items-center gap-2 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:pb-1 sm:flex-wrap scroll-thin">
+        <div className="pipeline-scroll-chain flex max-w-full items-center gap-2 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:pb-1 sm:flex-wrap scroll-thin">
           <span className="hidden items-center gap-1.5 text-micro font-medium uppercase text-fg-subtle mr-1 sm:inline-flex">
             <Filter size={13} />
             Filtros:
@@ -614,7 +614,7 @@ export function KanbanBoard({
       </div>
 
       {/* Quadro de Colunas Kanban com Altura Total e Rolagem Suave */}
-      <div className="flex-1 min-h-0 flex gap-3 overflow-x-auto pb-2 scroll-thin items-stretch max-sm:snap-x max-sm:snap-mandatory">
+      <div className="pipeline-scroll-chain flex-1 min-h-0 flex gap-3 overflow-x-auto pb-2 scroll-thin items-stretch max-sm:snap-x max-sm:snap-mandatory">
         {stages.map((stage, index) => {
           const stageLeads = filteredLeads.filter((l) => l.stage === stage.id)
           const stageTotalValue = stageLeads.reduce((acc, curr) => acc + (curr.productValue || 0), 0)
@@ -729,7 +729,7 @@ export function KanbanBoard({
               </div>
 
               {/* Lista de Cards da Coluna com rolagem independente */}
-              <div className="flex-1 p-2 space-y-2 overflow-y-auto scroll-thin">
+              <div className="pipeline-scroll-chain flex-1 p-2 space-y-2 overflow-y-auto scroll-thin">
                 {stageLeads.length === 0 ? (
                   <div className="flex items-center justify-center h-28 border border-dashed border-line-subtle rounded-[var(--r-sm)] text-micro text-fg-faint select-none">
                     Arraste leads para cá
