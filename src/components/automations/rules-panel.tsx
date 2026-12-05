@@ -197,7 +197,7 @@ export function RulesPanel({
                       className={cn(
                         'focus-ring flex items-center justify-center min-h-11 md:min-h-9 rounded-lg border text-micro font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
                         pressed
-                          ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
+                          ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-800 dark:text-cyan-200'
                           : 'border-line-subtle bg-surface-raised text-fg-subtle hover:text-fg',
                       )}
                     >
@@ -207,7 +207,7 @@ export function RulesPanel({
                 })}
               </div>
               {daysHint ? (
-                <p id={daysErrorId} role="alert" className="text-micro text-amber-300">
+                <p id={daysErrorId} role="alert" className="text-micro text-amber-700 dark:text-amber-300">
                   {daysHint}
                 </p>
               ) : null}
@@ -244,7 +244,7 @@ export function RulesPanel({
             </div>
 
             {windowError ? (
-              <p id={timeErrorId} role="alert" className="text-micro text-rose-400">
+              <p id={timeErrorId} role="alert" className="text-micro text-rose-600 dark:text-rose-400">
                 {windowError}
               </p>
             ) : null}

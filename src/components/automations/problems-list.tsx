@@ -67,8 +67,8 @@ export function ProblemsList({
           'w-full rounded-xl border text-left transition-colors flex items-start gap-2.5',
           compact ? 'px-3 py-2 text-micro' : 'px-3.5 py-2.5 text-micro',
           isError
-            ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
-            : 'border-amber-500/25 bg-amber-500/10 text-amber-200',
+            ? 'border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+            : 'border-amber-500/25 bg-amber-500/10 text-amber-800 dark:text-amber-200',
           onSelectBlock &&
             (isError
               ? 'focus-ring hover:bg-rose-500/15 cursor-pointer'
@@ -80,13 +80,13 @@ export function ProblemsList({
             {isError ? (
               <AlertCircle
                 size={15}
-                className="shrink-0 text-rose-400 mt-0.5"
+                className="shrink-0 text-rose-600 dark:text-rose-400 mt-0.5"
                 aria-hidden="true"
               />
             ) : (
               <AlertTriangle
                 size={15}
-                className="shrink-0 text-amber-400 mt-0.5"
+                className="shrink-0 text-amber-600 dark:text-amber-400 mt-0.5"
                 aria-hidden="true"
               />
             )}
@@ -97,7 +97,7 @@ export function ProblemsList({
                   <span
                     className={cn(
                       'text-[10px] uppercase font-bold',
-                      isError ? 'text-rose-300' : 'text-amber-300',
+                      isError ? 'text-rose-700 dark:text-rose-300' : 'text-amber-700 dark:text-amber-300',
                     )}
                   >
                     {isError ? 'Erro' : 'Aviso'}

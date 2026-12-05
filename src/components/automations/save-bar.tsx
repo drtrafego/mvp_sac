@@ -16,11 +16,11 @@ const STATUS_LABELS: Record<AutomationStatus, { label: string; className: string
   },
   ativa: {
     label: 'Ativa',
-    className: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+    className: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20',
   },
   pausada: {
     label: 'Pausada',
-    className: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+    className: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20',
   },
   arquivada: {
     label: 'Arquivada',
@@ -95,7 +95,7 @@ export function SaveBar({
       className={cn(
         'flex flex-wrap items-center gap-2',
         isMobileSticky &&
-          'lg:hidden sticky bottom-0 z-30 -mx-4 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-line-subtle bg-surface-panel/95 backdrop-blur-sm justify-between shadow-lg',
+          'lg:hidden sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 -mx-4 px-4 pt-3 pb-3 border-t border-line-subtle bg-surface-panel/95 backdrop-blur-sm justify-between shadow-lg',
       )}
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -111,7 +111,7 @@ export function SaveBar({
         ) : null}
 
         {!somenteLeitura && sujo && !salvando ? (
-          <span className="text-micro font-medium text-amber-300">
+          <span className="text-micro font-medium text-amber-700 dark:text-amber-300">
             Alterações não salvas
           </span>
         ) : null}
@@ -123,14 +123,14 @@ export function SaveBar({
             className={cn(
               'focus-ring inline-flex items-center gap-1.5 min-h-11 md:min-h-9 px-3 rounded-[var(--r-md)] border text-micro font-semibold transition-colors cursor-pointer',
               errosCount > 0
-                ? 'border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/15'
-                : 'border-amber-500/25 bg-amber-500/10 text-amber-300 hover:bg-amber-500/15',
+                ? 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15'
+                : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15',
             )}
           >
             {errosCount > 0 ? (
-              <AlertCircle size={14} className="shrink-0 text-rose-400" aria-hidden="true" />
+              <AlertCircle size={14} className="shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
             ) : (
-              <AlertTriangle size={14} className="shrink-0 text-amber-400" aria-hidden="true" />
+              <AlertTriangle size={14} className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
             )}
             <span>{problemsButtonLabel}</span>
           </button>

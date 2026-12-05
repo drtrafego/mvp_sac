@@ -63,19 +63,19 @@ export function WaitPill({
         className={cn(
           'nodrag nopan focus-ring inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 md:py-1.5 min-h-[44px] md:min-h-[30px] text-micro font-medium transition-all cursor-pointer',
           hasErrors
-            ? 'border-rose-500/50 bg-rose-500/10 text-rose-300 hover:bg-rose-500/15'
-            : 'border-amber-500/20 bg-amber-500/10 text-amber-300 hover:bg-amber-500/15',
+            ? 'border-rose-500/50 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15'
+            : 'border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15',
           selecionado && 'ring-2 ring-cyan-400/60',
         )}
       >
         {hasErrors ? (
-          <AlertCircle size={13} className="shrink-0 text-rose-400" aria-hidden="true" />
+          <AlertCircle size={13} className="shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
         ) : (
-          <Clock size={13} className="shrink-0 text-amber-400" aria-hidden="true" />
+          <Clock size={13} className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
         )}
         <span>{waitText}</span>
         {hasErrors ? (
-          <span className="ml-0.5 text-[10px] font-semibold text-rose-300">
+          <span className="ml-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
             · {problemas.erros} a resolver
           </span>
         ) : null}

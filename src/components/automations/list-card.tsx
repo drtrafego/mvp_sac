@@ -16,11 +16,11 @@ const STATUS_STYLE: Record<
   },
   ativa: {
     label: 'Ativa',
-    className: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+    className: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20',
   },
   pausada: {
     label: 'Pausada',
-    className: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+    className: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20',
   },
   arquivada: {
     label: 'Arquivada',
@@ -88,7 +88,7 @@ export function AutomationListCard({
               >
                 {statusInfo.label}
               </span>
-              <span className="text-[9px] uppercase font-bold px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-300 border border-violet-500/20">
+              <span className="text-[9px] uppercase font-bold px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/20">
                 {platformLabel}
               </span>
             </div>
@@ -115,7 +115,7 @@ export function AutomationListCard({
                 disabled={busy}
                 aria-label={`Arquivar ${automacao.nome}`}
                 title="Arquivar automação"
-                className="focus-ring inline-flex items-center justify-center min-h-11 min-w-11 md:min-h-9 md:min-w-9 rounded-xl bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                className="focus-ring inline-flex items-center justify-center min-h-11 min-w-11 md:min-h-9 md:min-w-9 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 <Trash2 size={15} aria-hidden="true" />
               </button>
@@ -145,8 +145,8 @@ export function AutomationListCard({
         </div>
 
         {automacao.erros > 0 ? (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-micro text-rose-300">
-            <AlertTriangle size={14} className="shrink-0 text-rose-400" aria-hidden="true" />
+          <div className="flex items-center gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-micro text-rose-700 dark:text-rose-300">
+            <AlertTriangle size={14} className="shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
             <span>
               {automacao.erros === 1
                 ? '1 ponto a resolver antes de ativar'
@@ -154,8 +154,8 @@ export function AutomationListCard({
             </span>
           </div>
         ) : automacao.avisos > 0 ? (
-          <div className="flex items-center gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-micro text-amber-300">
-            <AlertTriangle size={14} className="shrink-0 text-amber-400" aria-hidden="true" />
+          <div className="flex items-center gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-micro text-amber-700 dark:text-amber-300">
+            <AlertTriangle size={14} className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
             <span>
               {automacao.avisos === 1
                 ? '1 aviso para revisar'
@@ -169,7 +169,7 @@ export function AutomationListCard({
         <span>Atualizada em {formatUpdatedAt(automacao.atualizadoEm)}</span>
         <Link
           href={`/automacoes/${automacao.id}`}
-          className="focus-ring inline-flex items-center gap-1 font-semibold text-fg hover:text-cyan-400 transition-colors py-1 px-1.5 -mr-1.5 rounded-md"
+          className="focus-ring inline-flex items-center gap-1 font-semibold text-fg hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors py-1 px-1.5 -mr-1.5 rounded-md"
         >
           {isArchived ? 'Abrir leitura' : 'Abrir editor'}
         </Link>

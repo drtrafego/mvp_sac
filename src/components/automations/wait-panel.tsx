@@ -145,8 +145,8 @@ export function WaitPanel({
       </div>
 
       {/* Resumo acumulado */}
-      <div className="flex items-center gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 px-3.5 py-2.5 text-micro text-amber-200">
-        <Clock size={14} className="shrink-0 text-amber-400" aria-hidden="true" />
+      <div className="flex items-center gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 px-3.5 py-2.5 text-micro text-amber-800 dark:text-amber-200">
+        <Clock size={14} className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
         <span>{cumulativeSentence}</span>
       </div>
 
@@ -154,17 +154,17 @@ export function WaitPanel({
         <div
           id={errorId}
           role="alert"
-          className="space-y-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-micro text-rose-200"
+          className="space-y-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-micro text-rose-800 dark:text-rose-200"
         >
           {waitErrors.map((err, index) => (
             <div key={`${err.codigo}-${index}`} className="flex items-start gap-2">
-              <AlertCircle size={14} className="shrink-0 text-rose-400 mt-0.5" aria-hidden="true" />
+              <AlertCircle size={14} className="shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" aria-hidden="true" />
               <span>{err.mensagem}</span>
             </div>
           ))}
           {exceeds30Days ? (
             <div className="flex items-start gap-2">
-              <AlertCircle size={14} className="shrink-0 text-rose-400 mt-0.5" aria-hidden="true" />
+              <AlertCircle size={14} className="shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" aria-hidden="true" />
               <span>
                 O fluxo inteiro passa de 30 dias ({formatDurationPtBr(totalFlowMinutes)} no total).
                 Diminua este intervalo para conseguir salvar.

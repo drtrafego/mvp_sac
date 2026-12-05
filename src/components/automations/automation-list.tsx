@@ -240,7 +240,7 @@ export function AutomationList() {
           className="rounded-2xl border border-rose-500/30 bg-surface-raised p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
         >
           <div className="flex items-start gap-3">
-            <AlertCircle size={20} className="shrink-0 text-rose-400 mt-0.5" aria-hidden="true" />
+            <AlertCircle size={20} className="shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" aria-hidden="true" />
             <div className="space-y-1">
               <h2 className="text-h3 text-fg font-semibold">
                 Não foi possível carregar as automações
@@ -260,7 +260,7 @@ export function AutomationList() {
         </section>
       ) : automacoes.length === 0 ? (
         <section className="rounded-2xl border border-line-subtle bg-surface-raised p-8 text-center space-y-4">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-500/10 border border-violet-500/20 text-violet-300">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-500/10 border border-violet-500/20 text-violet-700 dark:text-violet-300">
             <Workflow size={22} aria-hidden="true" />
           </div>
           <div className="space-y-1.5 max-w-xl mx-auto">
@@ -322,7 +322,7 @@ export function AutomationList() {
                     <span className="text-[9px] uppercase font-bold px-2 py-0.5 rounded-full bg-surface-raised text-fg-subtle border border-line-subtle">
                       Somente leitura
                     </span>
-                    <span className="text-[9px] uppercase font-bold px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/20">
+                    <span className="text-[9px] uppercase font-bold px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20">
                       {fluxo.tipo}
                     </span>
                   </div>
@@ -376,9 +376,9 @@ export function AutomationList() {
           {archiveError ? (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-micro text-rose-300"
+              className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-micro text-rose-700 dark:text-rose-300"
             >
-              <AlertCircle size={15} className="shrink-0 text-rose-400 mt-0.5" aria-hidden="true" />
+              <AlertCircle size={15} className="shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" aria-hidden="true" />
               <span>{archiveError}</span>
             </div>
           ) : null}

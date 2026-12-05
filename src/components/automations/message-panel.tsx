@@ -100,7 +100,7 @@ export function MessagePanel({
             className={cn(
               'focus-ring flex items-center justify-center gap-1.5 min-h-11 md:min-h-9 px-3 rounded-xl border text-micro font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
               step.tipo === 'modelo'
-                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
                 : 'border-line-subtle bg-surface-inset text-fg-muted hover:text-fg',
             )}
           >
@@ -116,7 +116,7 @@ export function MessagePanel({
             className={cn(
               'focus-ring flex items-center justify-center gap-1.5 min-h-11 md:min-h-9 px-3 rounded-xl border text-micro font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
               step.tipo === 'texto'
-                ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
+                ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-800 dark:text-cyan-200'
                 : 'border-line-subtle bg-surface-inset text-fg-muted hover:text-fg',
             )}
           >

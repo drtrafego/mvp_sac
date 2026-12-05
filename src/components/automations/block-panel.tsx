@@ -162,16 +162,16 @@ export function BlockPanel({
 
   const headerIconClass =
     selecionado === 'gatilho'
-      ? 'bg-violet-500/10 text-violet-400 border-violet-500/20'
+      ? 'bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20'
       : selecionado === 'regras'
-        ? 'bg-sky-500/10 text-sky-400 border-sky-500/20'
+        ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20'
         : selecionado === 'fim'
           ? 'bg-surface-inset text-fg-subtle border-line-subtle'
           : isWait
-            ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+            ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
             : selectedStep?.tipo === 'texto'
-              ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20'
-              : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+              ? 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20'
+              : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
 
   return (
     <div className="rounded-2xl border border-line-subtle bg-surface-raised p-5 space-y-4">
@@ -300,7 +300,7 @@ export function BlockPanel({
             type="button"
             variant="outline"
             onClick={() => onRequestDeleteStep(selectedStep.chave)}
-            className="focus-ring w-full h-11 md:h-9 border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 hover:text-rose-200 cursor-pointer"
+            className="focus-ring w-full h-11 md:h-9 border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 hover:text-rose-800 dark:hover:text-rose-200 cursor-pointer"
           >
             <Trash2 size={14} aria-hidden="true" />
             <span>Apagar mensagem</span>

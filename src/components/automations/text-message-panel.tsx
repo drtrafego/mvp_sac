@@ -91,9 +91,9 @@ export function TextMessagePanel({
       {isOfficialMetaProvider ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-micro text-rose-200"
+          className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-micro text-rose-800 dark:text-rose-200"
         >
-          <AlertCircle size={15} className="shrink-0 text-rose-400 mt-0.5" aria-hidden="true" />
+          <AlertCircle size={15} className="shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" aria-hidden="true" />
           <span>
             No WhatsApp oficial, quem só gerou um boleto nunca conversou com vocês, então a Meta só
             deixa enviar modelo aprovado.
@@ -158,7 +158,7 @@ export function TextMessagePanel({
                 role={prob.gravidade === 'erro' ? 'alert' : undefined}
                 className={cn(
                   'flex items-start gap-1.5 text-micro leading-snug',
-                  prob.gravidade === 'erro' ? 'text-rose-400' : 'text-amber-300',
+                  prob.gravidade === 'erro' ? 'text-rose-600 dark:text-rose-400' : 'text-amber-700 dark:text-amber-300',
                 )}
               >
                 {prob.gravidade === 'erro' ? (

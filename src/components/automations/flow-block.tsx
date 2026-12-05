@@ -24,22 +24,22 @@ const BLOCK_VISUAL: Record<
 > = {
   gatilho: {
     icon: Zap,
-    iconBoxClass: 'bg-violet-500/10 text-violet-400 border-violet-500/20',
+    iconBoxClass: 'bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20',
     kindLabel: 'Gatilho',
   },
   regras: {
     icon: ShieldCheck,
-    iconBoxClass: 'bg-sky-500/10 text-sky-400 border-sky-500/20',
+    iconBoxClass: 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20',
     kindLabel: 'Regras de envio',
   },
   modelo: {
     icon: Layers,
-    iconBoxClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+    iconBoxClass: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20',
     kindLabel: 'Modelo aprovado',
   },
   texto: {
     icon: MessageSquare,
-    iconBoxClass: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20',
+    iconBoxClass: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20',
     kindLabel: 'Texto livre',
   },
   fim: {
@@ -127,13 +127,13 @@ export function FlowBlock({
               ) : null}
 
               {hasErrors ? (
-                <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
-                  <AlertCircle size={11} className="shrink-0 text-rose-400" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                  <AlertCircle size={11} className="shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
                   <span>{problemas.erros} a resolver</span>
                 </span>
               ) : hasWarnings ? (
-                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                  <AlertTriangle size={11} className="shrink-0 text-amber-400" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                  <AlertTriangle size={11} className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                   <span>
                     {problemas.avisos === 1 ? '1 aviso' : `${problemas.avisos} avisos`}
                   </span>

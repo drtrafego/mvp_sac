@@ -764,7 +764,7 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
           className="rounded-2xl border border-rose-500/30 bg-surface-raised p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
         >
           <div className="flex items-start gap-3">
-            <AlertCircle size={20} className="shrink-0 text-rose-400 mt-0.5" aria-hidden="true" />
+            <AlertCircle size={20} className="shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" aria-hidden="true" />
             <div className="space-y-1">
               <h2 className="text-h3 text-fg font-semibold">Erro ao abrir o editor</h2>
               <p className="text-body text-fg-muted">{loadError}</p>
@@ -844,9 +844,9 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
       {somenteLeitura ? (
         <div
           role="status"
-          className="flex items-start gap-2.5 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4 text-micro text-amber-200"
+          className="flex items-start gap-2.5 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4 text-micro text-amber-800 dark:text-amber-200"
         >
-          <Archive size={16} className="shrink-0 text-amber-400 mt-0.5" aria-hidden="true" />
+          <Archive size={16} className="shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" aria-hidden="true" />
           <span>
             Esta automação está arquivada e aberta somente para leitura. Nenhum campo pode ser
             alterado.
@@ -858,9 +858,9 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
       {state.erroSalvar ? (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-micro text-rose-200"
+          className="flex items-start gap-2.5 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-micro text-rose-800 dark:text-rose-200"
         >
-          <AlertCircle size={16} className="shrink-0 text-rose-400 mt-0.5" aria-hidden="true" />
+          <AlertCircle size={16} className="shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" aria-hidden="true" />
           <span>{state.erroSalvar}</span>
         </div>
       ) : null}
@@ -869,9 +869,9 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
       {saveWarnings.includes('modelos_nao_conferidos') ? (
         <div
           role="status"
-          className="flex items-start gap-2.5 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-3.5 text-micro text-amber-200"
+          className="flex items-start gap-2.5 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-3.5 text-micro text-amber-800 dark:text-amber-200"
         >
-          <AlertTriangle size={15} className="shrink-0 text-amber-400 mt-0.5" aria-hidden="true" />
+          <AlertTriangle size={15} className="shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" aria-hidden="true" />
           <span>
             O rascunho foi salvo, mas não foi possível conferir os modelos na Meta agora. Você pode
             salvar de novo quando a conexão com a Meta estiver ativa.

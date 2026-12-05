@@ -105,7 +105,7 @@ export function WhatsAppPreview({
         </div>
 
         {error ? (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
             <span>{error} Mostrando dados de exemplo.</span>
             {onReload ? (
               <Button
@@ -148,7 +148,7 @@ export function WhatsAppPreview({
                     <mark
                       key={index}
                       title="Sem valor para este contato"
-                      className="rounded px-1 py-0.5 bg-rose-500/20 text-rose-300 border border-rose-500/30 font-medium"
+                      className="rounded px-1 py-0.5 bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/30 font-medium"
                     >
                       {parte.token}
                     </mark>
@@ -171,12 +171,12 @@ export function WhatsAppPreview({
       {/* Resumo acessível (aria-live somente no resumo, nunca no corpo inteiro) */}
       <div role="status" aria-live="polite" className="min-h-5 text-micro">
         {!hasContent ? null : summaryParts.length > 0 ? (
-          <p className="inline-flex items-center gap-1.5 text-rose-300 font-medium">
-            <AlertCircle size={14} className="shrink-0 text-rose-400" aria-hidden="true" />
+          <p className="inline-flex items-center gap-1.5 text-rose-700 dark:text-rose-300 font-medium">
+            <AlertCircle size={14} className="shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
             <span>{summaryParts.join(' · ')}</span>
           </p>
         ) : (
-          <p className="inline-flex items-center gap-1.5 text-emerald-400">
+          <p className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
             <CheckCircle2 size={14} className="shrink-0" aria-hidden="true" />
             <span>Prévia pronta com todas as variáveis preenchidas.</span>
           </p>

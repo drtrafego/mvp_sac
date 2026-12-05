@@ -265,9 +265,9 @@ function ProductVariablesFormContent({
         {serverError ? (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-micro text-rose-200"
+            className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-micro text-rose-800 dark:text-rose-200"
           >
-            <AlertCircle size={15} className="shrink-0 text-rose-400 mt-0.5" aria-hidden="true" />
+            <AlertCircle size={15} className="shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" aria-hidden="true" />
             <span>{serverError}</span>
           </div>
         ) : null}
@@ -280,7 +280,7 @@ function ProductVariablesFormContent({
             <p className="text-micro text-fg-subtle">
               Exemplo: nome <code className="font-mono text-fg-muted">link_grupo</code> e valor{' '}
               <code className="font-mono text-fg-muted">https://chat.whatsapp.com/...</code> para
-              usar <code className="font-mono text-cyan-300">{'{produto.link_grupo}'}</code> nas
+              usar <code className="font-mono text-cyan-700 dark:text-cyan-300">{'{produto.link_grupo}'}</code> nas
               mensagens.
             </p>
           </div>
@@ -325,7 +325,7 @@ function ProductVariablesFormContent({
                         só letras minúsculas, números e _
                       </p>
                       {err?.key ? (
-                        <p id={keyErrId} role="alert" className="text-[11px] text-rose-400">
+                        <p id={keyErrId} role="alert" className="text-[11px] text-rose-600 dark:text-rose-400">
                           {err.key}
                         </p>
                       ) : null}
@@ -345,7 +345,7 @@ function ProductVariablesFormContent({
                         className="bg-surface-inset border-line-subtle h-11 md:h-9"
                       />
                       {err?.value ? (
-                        <p id={valErrId} role="alert" className="text-[11px] text-rose-400">
+                        <p id={valErrId} role="alert" className="text-[11px] text-rose-600 dark:text-rose-400">
                           {err.value}
                         </p>
                       ) : null}
@@ -359,7 +359,7 @@ function ProductVariablesFormContent({
                         disabled={saving}
                         onClick={() => handleRemoveRow(row.id)}
                         aria-label={`Remover variável ${trimmedKey || index + 1}`}
-                        className="text-fg-subtle hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                        className="text-fg-subtle hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                       >
                         <Trash2 size={16} aria-hidden="true" />
                       </Button>
@@ -371,7 +371,7 @@ function ProductVariablesFormContent({
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="text-[11px] text-fg-subtle shrink-0">Token para usar:</span>
                       {token ? (
-                        <code className="rounded-md border border-violet-500/25 bg-violet-500/10 px-2 py-0.5 font-mono text-xs text-violet-200 truncate">
+                        <code className="rounded-md border border-violet-500/25 bg-violet-500/10 px-2 py-0.5 font-mono text-xs text-violet-800 dark:text-violet-200 truncate">
                           {token}
                         </code>
                       ) : (
@@ -393,7 +393,7 @@ function ProductVariablesFormContent({
                       >
                         {isCopied ? (
                           <>
-                            <Check size={12} className="text-emerald-400" aria-hidden="true" />
+                            <Check size={12} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                             <span>Copiado</span>
                           </>
                         ) : (

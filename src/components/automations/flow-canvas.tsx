@@ -414,7 +414,7 @@ function CanvasViewportController({
         className={cn(
           'focus-ring inline-flex items-center gap-1.5 h-9 md:h-8 px-2.5 rounded-xl border text-[11px] font-medium transition-colors cursor-pointer backdrop-blur-xs',
           zoomUnlocked
-            ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
+            ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
             : 'border-line-subtle bg-surface-overlay/90 text-fg-subtle hover:text-fg',
         )}
       >
@@ -709,7 +709,8 @@ export function FlowCanvas({
                 preventScrolling={zoomUnlocked}
                 minZoom={0.6}
                 maxZoom={1.35}
-                className="bg-transparent"
+                // Sem arrastar/selecionar/conectar o React Flow desliga o clique nos blocos (pointer-events: none).
+                className="bg-transparent [&_.react-flow__node]:!pointer-events-auto"
               >
                 <Background
                   variant={BackgroundVariant.Dots}

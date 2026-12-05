@@ -113,7 +113,7 @@ export function ProductTable({ initialProducts }: ProductTableProps) {
                   className="border-t border-line-subtle hover:bg-surface-inset/40 transition-colors"
                 >
                   <td className="px-4 py-3 whitespace-nowrap">
-                    <span className="inline-flex items-center rounded-full border border-violet-500/20 bg-violet-500/10 px-2.5 py-0.5 text-[10px] font-bold uppercase text-violet-300">
+                    <span className="inline-flex items-center rounded-full border border-violet-500/20 bg-violet-500/10 px-2.5 py-0.5 text-[10px] font-bold uppercase text-violet-700 dark:text-violet-300">
                       {getPlatformLabel(product.platform)}
                     </span>
                   </td>

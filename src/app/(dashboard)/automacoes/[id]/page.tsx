@@ -27,7 +27,7 @@ export default async function AutomacaoEditorPage({ params }: PageProps) {
             icon={<Workflow size={18} />}
           />
           <section className="rounded-2xl border border-line-subtle bg-surface-raised p-6 flex items-start gap-3">
-            <ShieldAlert size={20} className="shrink-0 text-amber-400 mt-0.5" aria-hidden="true" />
+            <ShieldAlert size={20} className="shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" aria-hidden="true" />
             <div className="space-y-1">
               <h2 className="text-h3 text-fg font-semibold">Permissão necessária</h2>
               <p className="text-body text-fg-muted">

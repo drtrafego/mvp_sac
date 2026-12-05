@@ -165,7 +165,7 @@ export function NewAutomationDialog({ open, onOpenChange }: NewAutomationDialogP
               className="bg-surface-inset border-line-subtle h-11 md:h-9"
             />
             {nameError ? (
-              <p id={nameErrorId} role="alert" className="text-micro text-rose-400">
+              <p id={nameErrorId} role="alert" className="text-micro text-rose-600 dark:text-rose-400">
                 {nameError}
               </p>
             ) : null}
@@ -232,9 +232,9 @@ export function NewAutomationDialog({ open, onOpenChange }: NewAutomationDialogP
           {serverError ? (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-micro text-rose-300"
+              className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-micro text-rose-700 dark:text-rose-300"
             >
-              <AlertCircle size={15} className="shrink-0 text-rose-400 mt-0.5" aria-hidden="true" />
+              <AlertCircle size={15} className="shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" aria-hidden="true" />
               <span>{serverError}</span>
             </div>
           ) : null}

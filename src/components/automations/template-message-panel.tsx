@@ -255,9 +255,9 @@ export function TemplateMessagePanel({
 
       {/* Aviso quando Meta não está configurada ou falhou ao listar */}
       {!metaConfigurada || metaTemplatesStatus === 'not_configured' ? (
-        <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3.5 space-y-2 text-micro text-amber-200">
+        <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3.5 space-y-2 text-micro text-amber-800 dark:text-amber-200">
           <div className="flex items-start gap-2">
-            <AlertTriangle size={15} className="shrink-0 text-amber-400 mt-0.5" aria-hidden="true" />
+            <AlertTriangle size={15} className="shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" aria-hidden="true" />
             <p className="leading-relaxed">
               O WhatsApp oficial (Meta) não está configurado nesta empresa.
               {whatsappProvider.trim().toLowerCase() === 'uazapi'
@@ -278,8 +278,8 @@ export function TemplateMessagePanel({
           </Link>
         </div>
       ) : metaTemplatesStatus === 'error' ? (
-        <div className="flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-micro text-amber-200">
-          <AlertTriangle size={15} className="shrink-0 text-amber-400 mt-0.5" aria-hidden="true" />
+        <div className="flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-micro text-amber-800 dark:text-amber-200">
+          <AlertTriangle size={15} className="shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" aria-hidden="true" />
           <span>
             Não foi possível buscar os modelos na Meta agora. Você ainda pode editar o rascunho e
             salvar normalmente.
@@ -334,7 +334,7 @@ export function TemplateMessagePanel({
                   event.preventDefault()
                   onNavigateInternal('/automacoes/produtos')
                 }}
-                className="focus-ring inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-400 hover:text-cyan-300 rounded-md py-0.5"
+                className="focus-ring inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300 rounded-md py-0.5"
               >
                 <span>Produtos e variáveis</span>
                 <ExternalLink size={11} aria-hidden="true" />
@@ -360,7 +360,7 @@ export function TemplateMessagePanel({
                     role={prob.gravidade === 'erro' ? 'alert' : undefined}
                     className={cn(
                       'flex items-start gap-1.5 text-micro leading-snug',
-                      prob.gravidade === 'erro' ? 'text-rose-400' : 'text-amber-300',
+                      prob.gravidade === 'erro' ? 'text-rose-600 dark:text-rose-400' : 'text-amber-700 dark:text-amber-300',
                     )}
                   >
                     {prob.gravidade === 'erro' ? (

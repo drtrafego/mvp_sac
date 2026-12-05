@@ -131,7 +131,7 @@ export function TriggerPanel({
           className="bg-surface-inset border-line-subtle h-11 md:h-9"
         />
         {nameIsEmpty ? (
-          <p id={nameErrorId} role="alert" className="text-micro text-rose-400">
+          <p id={nameErrorId} role="alert" className="text-micro text-rose-600 dark:text-rose-400">
             Digite um nome para poder salvar o rascunho.
           </p>
         ) : null}
@@ -233,7 +233,7 @@ export function TriggerPanel({
                 event.preventDefault()
                 onNavigateInternal('/automacoes/produtos')
               }}
-              className="focus-ring inline-flex items-center gap-1.5 text-micro font-semibold text-cyan-400 hover:text-cyan-300 rounded-md py-1"
+              className="focus-ring inline-flex items-center gap-1.5 text-micro font-semibold text-cyan-600 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300 rounded-md py-1"
             >
               <span>Produtos e variáveis</span>
               <ExternalLink size={12} aria-hidden="true" />
@@ -314,7 +314,7 @@ export function TriggerPanel({
                   event.preventDefault()
                   onNavigateInternal('/automacoes/produtos')
                 }}
-                className="focus-ring inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-400 hover:text-cyan-300 rounded-md py-1"
+                className="focus-ring inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300 rounded-md py-1"
               >
                 <span>Produtos e variáveis</span>
                 <ExternalLink size={11} aria-hidden="true" />

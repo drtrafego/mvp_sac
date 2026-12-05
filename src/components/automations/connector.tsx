@@ -133,7 +133,7 @@ export function FlowConnectorEdge({
                     setOpenEdgeId(null)
                     onAddMessage(depoisDe, 'modelo')
                   }}
-                  className="focus-ring inline-flex items-center justify-center gap-1.5 min-h-11 md:min-h-8 px-3 py-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-micro font-medium text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap transition-colors cursor-pointer"
+                  className="focus-ring inline-flex items-center justify-center gap-1.5 min-h-11 md:min-h-8 px-3 py-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-micro font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap transition-colors cursor-pointer"
                 >
                   <Layers size={13} aria-hidden="true" />
                   <span>Mensagem com modelo aprovado</span>
@@ -146,7 +146,7 @@ export function FlowConnectorEdge({
                     setOpenEdgeId(null)
                     onAddMessage(depoisDe, 'texto')
                   }}
-                  className="focus-ring inline-flex items-center justify-center gap-1.5 min-h-11 md:min-h-8 px-3 py-1.5 rounded-xl border border-cyan-500/25 bg-cyan-500/10 text-micro font-medium text-cyan-300 hover:bg-cyan-500/20 whitespace-nowrap transition-colors cursor-pointer"
+                  className="focus-ring inline-flex items-center justify-center gap-1.5 min-h-11 md:min-h-8 px-3 py-1.5 rounded-xl border border-cyan-500/25 bg-cyan-500/10 text-micro font-medium text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20 whitespace-nowrap transition-colors cursor-pointer"
                 >
                   <MessageSquare size={13} aria-hidden="true" />
                   <span>Mensagem de texto</span>
@@ -162,7 +162,7 @@ export function FlowConnectorEdge({
                 title={`Adicionar mensagem depois de ${afterLabel}`}
                 className={cn(
                   'focus-ring flex items-center justify-center rounded-full border border-line-subtle bg-surface-raised text-fg-muted shadow-xs transition-all cursor-pointer',
-                  'size-11 md:size-7 hover:border-cyan-400/60 hover:text-cyan-300 hover:bg-surface-overlay',
+                  'size-11 md:size-7 hover:border-cyan-400/60 hover:text-cyan-700 dark:hover:text-cyan-300 hover:bg-surface-overlay',
                 )}
               >
                 <Plus size={15} aria-hidden="true" />
