@@ -684,8 +684,9 @@ function GraphCanvasInner(props: GraphCanvasProps) {
   return (
     <CanvasContext.Provider value={contexto}>
     <div className="flex flex-col gap-2">
+    <div className="flex items-start gap-2">
     {!somenteLeitura ? (
-      <div className="flex gap-1.5 overflow-x-auto p-0.5 md:flex-wrap md:overflow-visible" role="toolbar" aria-label="Adicionar bloco ao quadro">
+      <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto p-0.5 md:flex-wrap md:overflow-visible" role="toolbar" aria-label="Adicionar bloco ao quadro">
         {PALETA.map(item => {
           const motivo = props.motivoNaoAdicionar(item.tipo)
           const Icone = item.icone
@@ -705,7 +706,14 @@ function GraphCanvasInner(props: GraphCanvasProps) {
           )
         })}
       </div>
-    ) : null}
+    ) : <div className="flex-1" />}
+    <div className="p-0.5">
+      <button type="button" onClick={() => props.onSelect('regras')} className={botaoBase}>
+        <ShieldCheck size={14} aria-hidden="true" />
+        <span>Regras de envio</span>
+      </button>
+    </div>
+    </div>
       <div
         ref={areaRef}
         onKeyDown={onKeyDown}
@@ -757,13 +765,6 @@ function GraphCanvasInner(props: GraphCanvasProps) {
           proOptions={{ hideAttribution: true }}
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
-
-          <Panel position="top-right" className="!m-2">
-            <button type="button" onClick={() => props.onSelect('regras')} className={botaoBase}>
-              <ShieldCheck size={14} aria-hidden="true" />
-              <span>Regras de envio</span>
-            </button>
-          </Panel>
 
           <Panel position="bottom-right" className="!m-2">
             <div className="flex gap-1.5">
