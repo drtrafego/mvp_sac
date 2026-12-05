@@ -24,6 +24,8 @@ import {
 } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { HealthFeaturesSection } from '@/components/settings/HealthFeaturesSection'
+import { HomeLayoutSection } from '@/components/settings/HomeLayoutSection'
+import { homeLayoutFromRow, type HomeLayout } from '@/lib/dashboard/home-layout'
 
 const GABI_AVISO = 'A pausa valeu no SAC, mas a Gabi (WhatsApp do restaurante) NÃO foi avisada. Repita a ação em instantes; o sistema também tenta refazer sozinho.'
 
@@ -82,6 +84,8 @@ interface SettingsData {
   facebookPageId: string
   instagramAppSecret: string
   instagramInboxPlacement: 'general' | 'exclusive'
+  // Tela inicial da empresa (Configurações > Tela inicial). Nulo = a primeira tela de sempre.
+  homeLayout: HomeLayout | null
   sidebarConfig?: {
     showVisaoGeral?: boolean
     showConversas?: boolean
@@ -160,6 +164,7 @@ const defaults: SettingsData = {
   facebookPageId: '',
   instagramAppSecret: '',
   instagramInboxPlacement: 'general',
+  homeLayout: null,
 }
 
 function SecretInput({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
@@ -1091,6 +1096,7 @@ export default function ConfiguracoesPage() {
         facebookPageId: data.facebookPageId ?? data.instagramPageId ?? '',
         instagramAppSecret: data.instagramAppSecret ?? '',
         instagramInboxPlacement: data.instagramInboxPlacement === 'exclusive' ? 'exclusive' : 'general',
+        homeLayout: homeLayoutFromRow(data.homeLayout),
         sidebarConfig: data.sidebarConfig ?? null,
       })
   }, [])
@@ -1218,6 +1224,9 @@ export default function ConfiguracoesPage() {
 
       {/* Aparência & Tema */}
       <AparenciaSection />
+
+      {/* Tela inicial (Início) desta empresa: escolha manual */}
+      <HomeLayoutSection value={form.homeLayout} onChange={next => set('homeLayout', next)} />
 
       {/* Pausar Tudo */}
       {slug && <PausarTudoSection slug={slug} />}
@@ -1998,7 +2007,8 @@ export default function ConfiguracoesPage() {
         </div>
       </section>
 
-      <div className="pt-2 flex items-center gap-3">
+      {/* No celular a barra de salvar fica fixa logo acima da barra de abas, com o mesmo deslocamento do editor de automações (components/automations/save-bar.tsx); no computador volta a ser a linha de sempre. */}
+      <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 flex flex-wrap items-center gap-3 rounded-2xl border border-line-subtle bg-surface-panel/95 p-3 shadow-lg backdrop-blur-sm lg:static lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:pt-2 lg:shadow-none lg:backdrop-blur-none">
         <Button onClick={handleSave} disabled={saving} className="focus-ring flex h-11 items-center gap-2 bg-brand-solid text-on-accent lg:h-9 cursor-pointer">
           <Save size={15} />
           {saving ? 'Salvando...' : saved ? 'Salvo com Sucesso!' : 'Salvar Configurações'}

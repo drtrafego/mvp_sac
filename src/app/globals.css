@@ -763,6 +763,14 @@ html:root {
   background: var(--line-strong);
 }
 
+/* Quadro do CRM no computador: só a rolagem para o lado do quadro (não a vertical de cada coluna), mais grossa e escura para ser vista */
+@media (min-width: 1024px) {
+  .scroll-thin.pipeline-scroll-chain.overflow-x-auto {
+    scrollbar-width: auto;
+    scrollbar-color: var(--fg-faint) var(--surface-inset);
+  }
+}
+
 /* Anel de foco visível em qualquer controle, sem depender do componente */
 .focus-ring:focus-visible {
   outline: none;

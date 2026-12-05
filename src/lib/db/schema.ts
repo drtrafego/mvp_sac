@@ -150,6 +150,9 @@ export const settings = pgTable('settings', {
   aiAgentKey: text('ai_agent_key'),
   // Explicit opt-in: custom Pipeline IDs whose active leads require a return.
   sacFollowupStageIds: jsonb('sac_followup_stage_ids').$type<string[]>().notNull().default([]),
+  // Primeira tela (Início) desta empresa. Escolha MANUAL em Configurações (ordem do Gastão, 05/12/2026: nada de
+  // escolha automática por tipo de empresa). 'atendimento' | 'vendas'; NULL = a tela de hoje, sem mudança.
+  homeLayout: text('home_layout'),
   updatedAt: timestamp('updated_at').defaultNow(),
 }, (table) => [
   uniqueIndex('settings_meta_phone_number_id_unique').on(table.metaPhoneNumberId),

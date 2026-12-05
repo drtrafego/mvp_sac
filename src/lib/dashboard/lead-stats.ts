@@ -117,6 +117,16 @@ export function dashboardBusinessWonSql(model: DashboardBusinessModel): SQL {
   return sql`${statusLower} in ('converted', 'completed', 'approved') or ${eventLower} = 'compra_aprovada' or ${stageLower} in ('fechado', 'contrato_fechado')`
 }
 
+// Definição ÚNICA de "recuperado pelas mensagens": a compra converteu um evento de abandono (boleto, pix, carrinho,
+// cartão) DEPOIS de uma mensagem nossa (`converted_from` = "msg_N"). `converted_from` = "webhook" ou nulo é venda que
+// aconteceu sem mensagem nossa. O Dashboard e a tela Início usam esta mesma expressão (valor em centavos de product_value).
+export function recoveredLeadStatsSelect() {
+  return {
+    recoveredCount: sql<number>`cast(count(*) filter (where ${statusLower} = 'converted' and ${recoveryLeads.convertedFrom} like 'msg_%' and ${eventLower} in ('boleto','pix','carrinho_abandonado','cartao_recusado')) as int)`,
+    recoveredValueCents: sql<number>`cast(coalesce(sum(${recoveryLeads.productValue}) filter (where ${statusLower} = 'converted' and ${recoveryLeads.convertedFrom} like 'msg_%' and ${eventLower} in ('boleto','pix','carrinho_abandonado','cartao_recusado')), 0) as bigint)`,
+  }
+}
+
 export function dashboardLeadStatsSelect(model: DashboardBusinessModel) {
   const stage = dashboardFunnelStageSql(model)
   const won = dashboardBusinessWonSql(model)
@@ -160,8 +170,7 @@ export function dashboardLeadStatsSelect(model: DashboardBusinessModel) {
     // funil de checkout (inclusive o card "Compra Aprovada" que ja existia)
     // ficava zerado sempre que a empresa nao tinha conversa de WhatsApp
     // associada ao evento, mesmo com vendas reais aprovadas na plataforma.
-    recoveredCount: sql<number>`cast(count(*) filter (where ${statusLower} = 'converted' and ${recoveryLeads.convertedFrom} like 'msg_%' and ${eventLower} in ('boleto','pix','carrinho_abandonado','cartao_recusado')) as int)`,
-    recoveredValueCents: sql<number>`cast(coalesce(sum(${recoveryLeads.productValue}) filter (where ${statusLower} = 'converted' and ${recoveryLeads.convertedFrom} like 'msg_%' and ${eventLower} in ('boleto','pix','carrinho_abandonado','cartao_recusado')), 0) as bigint)`,
+    ...recoveredLeadStatsSelect(),
     boleto: sql<number>`cast(count(*) filter (where ${eventLower} = 'boleto') as int)`,
     pix: sql<number>`cast(count(*) filter (where ${eventLower} = 'pix') as int)`,
     carrinho: sql<number>`cast(count(*) filter (where ${eventLower} = 'carrinho_abandonado') as int)`,

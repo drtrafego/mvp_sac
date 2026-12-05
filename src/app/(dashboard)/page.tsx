@@ -49,6 +49,9 @@ import { gramadoInboundConversationInPeriodSql, gramadoMessageCountSql, gramadoR
 import { hasDashboardOrigin, loadDashboardOriginPills } from '@/lib/dashboard/origin-pills'
 import { inferPipelineStage } from '@/lib/pipeline-stage'
 import { loadAgentMetrics } from '@/lib/agent-metrics'
+import { HomeStart } from '@/components/dashboard/home/HomeStart'
+import { loadHomeLayout, loadHomeStart } from '@/lib/dashboard/home-data'
+import { backToStartHref } from '@/lib/dashboard/home-view'
 
 function splitMoney(cents: number): { inteiro: string; centavos: string } {
   const [inteiro, centavos] = (cents / 100)
@@ -66,11 +69,32 @@ function tint(cssVar: string, pct: number): string {
 }
 
 interface PageProps {
-  searchParams: Promise<{ period?: string; from?: string; to?: string; source?: string }>
+  searchParams: Promise<{ period?: string; from?: string; to?: string; source?: string; detalhes?: string }>
 }
+
+type DashboardParams = Awaited<PageProps['searchParams']>
 
 export default async function DashboardPage({ searchParams }: PageProps) {
   const [company, params] = await Promise.all([requireCompany(), searchParams])
+
+  // Tela inicial escolhida em Configurações (escolha MANUAL por empresa, ordem do Gastão em 05/12/2026; nunca por slug).
+  // Sem escolha (nulo) ou com `?detalhes=1` renderiza exatamente a página completa de sempre, logo abaixo.
+  if (params.detalhes !== '1') {
+    // Se a leitura da escolha falhar (banco, coluna ainda não criada), o painel completo de sempre segue abrindo.
+    const homeLayout = await loadHomeLayout(db, company.id).catch((error: unknown) => {
+      console.error('[inicio] não consegui ler a tela inicial da empresa; abrindo o painel completo', error)
+      return null
+    })
+    if (homeLayout) {
+      const view = await loadHomeStart(db, { layout: homeLayout, companyId: company.id, params })
+      return <HomeStart view={view} />
+    }
+  }
+
+  return renderFullDashboard(company, params)
+}
+
+async function renderFullDashboard(company: Awaited<ReturnType<typeof requireCompany>>, params: DashboardParams) {
   const cid = company.id
 
   const { from, to } = resolvePeriod(params)
@@ -104,6 +128,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
     if (params.to) q.set('to', params.to)
     if (params.period) q.set('period', params.period)
     if (currentSource !== src) q.set('source', src)
+    if (params.detalhes === '1') q.set('detalhes', '1')
     const s = q.toString()
     return s ? `/?${s}` : '/'
   }
@@ -514,6 +539,11 @@ export default async function DashboardPage({ searchParams }: PageProps) {
 
   return (
     <div className="dashboard-studio flex flex-col gap-[var(--space-section)]">
+      {params.detalhes === '1' && (
+        <Link href={backToStartHref(params)} className="focus-ring inline-flex h-11 w-fit items-center gap-1 text-sm font-semibold text-brand-ink hover:underline">
+          ← Voltar ao Início
+        </Link>
+      )}
       {/* 1. Cabeçalho da Empresa Ativa & Filtro de Datas */}
       <div className="rise rise-1 flex flex-col gap-3">
         <PageHeader

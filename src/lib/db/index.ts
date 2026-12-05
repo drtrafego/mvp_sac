@@ -185,6 +185,24 @@ export function ensureSchema(client: any): Promise<void> {
         await client`ALTER TABLE message_jobs ADD COLUMN IF NOT EXISTS idempotency_key text`
         await client`CREATE UNIQUE INDEX IF NOT EXISTS message_jobs_idempotency_key_unique ON message_jobs (idempotency_key)`
 
+        // Tela inicial por empresa. Fica neste bloco sequencial (e não no lote best-effort) porque toda leitura de
+        // `settings` seleciona as colunas do schema: com a coluna ausente a tela inteira cairia em SQLSTATE 42703.
+        // Mesmo SQL de drizzle/0056_home_layout.sql, idempotente. NULL = comportamento de sempre.
+        await client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS home_layout TEXT`
+        await client`
+          DO $$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'settings_home_layout_check' AND conrelid = 'settings'::regclass
+            ) THEN
+              ALTER TABLE settings ADD CONSTRAINT settings_home_layout_check
+                CHECK (home_layout IS NULL OR home_layout IN ('atendimento', 'vendas'));
+            END IF;
+          END
+          $$
+        `
+
         // Keep this DDL sequential: the indexes depend on the table and must
         // not race it inside the best-effort batch below.
         await client`

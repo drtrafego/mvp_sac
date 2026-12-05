@@ -8,6 +8,7 @@ import { maskSettingsRow, shouldWriteSettingsField } from '@/lib/settings-mask'
 import { parseAgentDisplayName } from '@/lib/agent-display-name'
 import { parseSacObject, getCompanyPipelineStageIds, SacInputError } from '@/lib/sac-access'
 import { isInstagramInboxPlacement } from '@/lib/instagram-inbox-placement'
+import { homeLayoutFromRow, isHomeLayout } from '@/lib/dashboard/home-layout'
 
 /**
  * Token da barreira de webhooks, devolvido SÓ para admin.
@@ -68,6 +69,8 @@ const WRITABLE_SETTING_FIELDS = [
   ['instagramInboxPlacement', 'string'],
   ['sidebarConfig', 'present'],
   ['sacFollowupStageIds', 'present'],
+  // Tela inicial da empresa: 'atendimento' | 'vendas' | null (padrão atual). Validada em PUT; só admin grava (campo administrativo).
+  ['homeLayout', 'present'],
 ] as const
 
 function buildWritableSettingsFields(body: Record<string, unknown>): Record<string, unknown> {
@@ -106,6 +109,7 @@ export async function GET(): Promise<NextResponse> {
       agentDisplayName: company.agentDisplayName ?? '',
       webhookUrlToken,
       sacFollowupStageIds: [],
+      homeLayout: null,
       hotmartEnabled: true,
       hotmartWebhookToken: '',
       hotmartClientId: '',
@@ -163,6 +167,7 @@ export async function GET(): Promise<NextResponse> {
     instagramVerifyToken: row.instagramVerifyToken ?? '',
     facebookPageId: row.facebookPageId ?? '',
     sidebarConfig: row.sidebarConfig ?? null,
+    homeLayout: homeLayoutFromRow(row.homeLayout),
   })
 }
 
@@ -174,6 +179,9 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
     body = normalizeLegacyPageField(parseSacObject(await req.json().catch(() => null)))
     if (body.instagramInboxPlacement !== undefined && !isInstagramInboxPlacement(body.instagramInboxPlacement)) {
       throw new SacInputError('A posição da caixa do Instagram é inválida.')
+    }
+    if (body.homeLayout !== undefined && body.homeLayout !== null && !isHomeLayout(body.homeLayout)) {
+      throw new SacInputError('A tela inicial escolhida não existe.')
     }
     if (body.sacFollowupStageIds !== undefined) {
       const ids = body.sacFollowupStageIds
