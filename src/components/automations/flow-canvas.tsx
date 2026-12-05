@@ -18,12 +18,11 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
-  applyNodeChanges,
   useReactFlow,
   type EdgeTypes,
-  type NodeChange,
   type NodeProps,
   type NodeTypes,
+  type OnNodesChange,
 } from '@xyflow/react'
 import { ArrowDown, Flag, GripVertical, Maximize2, Minus, Plus, Trash2 } from 'lucide-react'
 import {
@@ -543,17 +542,10 @@ export function FlowCanvas({
     setNodes(layout.nodes)
   }
 
-  const handleNodesChange = useCallback((changes: NodeChange<AutomationFlowNode>[]) => {
-    setNodes(current =>
-      applyNodeChanges(
-        changes.map(change =>
-          change.type === 'position' && change.position
-            ? { ...change, position: lockHorizontal(change.position, 0) }
-            : change,
-        ),
-        current,
-      ),
-    )
+  // @xyflow/react 13: onNodesChange entrega um NodeChangeset (não existe mais applyNodeChanges); applyTo aplica as mudanças aos nós.
+  // O bloco só sobe e desce: depois de aplicar, o x volta para a coluna do desenho (todos os nós ficam em x = 0).
+  const handleNodesChange: OnNodesChange<AutomationFlowNode> = useCallback(changes => {
+    setNodes(current => changes.applyTo(current).map(node => ({ ...node, position: lockHorizontal(node.position, 0) })))
   }, [])
 
   const handleNodeDragStop = useCallback(
