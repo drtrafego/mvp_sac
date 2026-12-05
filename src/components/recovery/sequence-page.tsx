@@ -5,8 +5,6 @@ import { useState, useEffect, useCallback, useMemo, Fragment } from 'react'
 import { useSearchParams } from 'next/navigation'
 import {
   Plus,
-  Copy,
-  Check,
   X,
   ShieldCheck,
   Zap,
@@ -213,8 +211,6 @@ export function SequencePage({ eventType, title, description }: SequencePageProp
   const [editingMessage, setEditingMessage] = useState<Message | null>(null)
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
-  const [copiedUrl, setCopiedUrl] = useState<string | null>(null)
-  const [flashUrl, setFlashUrl] = useState<string | null>(null)
   const [productFilter, setProductFilter] = useState<string>('')
   const [savingFilter, setSavingFilter] = useState(false)
   const [upsellMessage, setUpsellMessage] = useState<string>('')
@@ -240,15 +236,7 @@ export function SequencePage({ eventType, title, description }: SequencePageProp
 
   const isRecovery = ['boleto', 'pix', 'carrinho_abandonado', 'cartao_recusado'].includes(eventType)
 
-  const [companySlug, setCompanySlug] = useState<string | null>(null)
   const [whatsappProvider, setWhatsappProvider] = useState<string>('meta')
-
-  const origin = typeof window !== 'undefined' ? window.location.origin : ''
-  const hotmartWebhookUrl = companySlug ? `${origin}/api/webhooks/hotmart/${companySlug}` : null
-  const greennWebhookUrl = companySlug ? `${origin}/api/webhooks/greenn/${companySlug}` : null
-  const zoutiWebhookUrl = companySlug ? `${origin}/api/webhooks/zouti/${companySlug}` : null
-  const kiwifyWebhookUrl = companySlug ? `${origin}/api/webhooks/kiwify/${companySlug}` : null
-  const metaWebhookUrl = `${origin}/api/webhooks/whatsapp`
 
   const fetchLeads = useCallback((fromDateStr: string, toDateStr: string, product?: string) => {
     setLeadsLoading(true)
@@ -277,7 +265,6 @@ export function SequencePage({ eventType, title, description }: SequencePageProp
       setProductFilter(seqData.sequence?.productFilter ?? '')
       setUpsellMessage(seqData.sequence?.upsellMessage ?? '')
       setUpsellDelayMinutes(seqData.sequence?.upsellDelayMinutes ?? 1440)
-      setCompanySlug(settingsData.companySlug ?? null)
       const provider = settingsData.whatsappProvider || 'meta'
       setWhatsappProvider(provider)
       if (provider === 'meta') {
@@ -493,14 +480,6 @@ export function SequencePage({ eventType, title, description }: SequencePageProp
     setDialogOpen(true)
   }
 
-  async function copyWebhook(url: string) {
-    await navigator.clipboard.writeText(url)
-    setCopiedUrl(url)
-    setFlashUrl(url)
-    setTimeout(() => setFlashUrl(null), 400)
-    setTimeout(() => setCopiedUrl(null), 2000)
-  }
-
   function setButton(index: number, label: string) {
     setForm(f => {
       const updated = [...f.buttons]
@@ -581,16 +560,6 @@ export function SequencePage({ eventType, title, description }: SequencePageProp
   const selectedMetaTemplateKey = form.templateName
     ? metaTemplateKey({ name: form.templateName, language: form.templateLanguage || 'pt_BR' })
     : ''
-
-  const webhookRows = [
-    { label: 'Hotmart', url: hotmartWebhookUrl, dot: 'bg-plat-hotmart' },
-    { label: 'Greenn', url: greennWebhookUrl, dot: 'bg-plat-greenn' },
-    { label: 'Zouti', url: zoutiWebhookUrl, dot: 'bg-plat-zouti' },
-    { label: 'Kiwify', url: kiwifyWebhookUrl, dot: 'bg-plat-kiwify' },
-    ...(whatsappProvider === 'meta'
-      ? [{ label: 'WhatsApp Meta', url: metaWebhookUrl, dot: 'bg-st-info' }]
-      : []),
-  ].filter((row): row is { label: string; url: string; dot: string } => Boolean(row.url))
 
   return (
     <div className="space-y-6">
@@ -1052,43 +1021,6 @@ export function SequencePage({ eventType, title, description }: SequencePageProp
                     onDelete={handleDelete}
                     onToggle={handleToggleMessage}
                   />
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* URLs de Webhooks */}
-          <div className="panel p-5 rounded-[var(--r-lg)] border border-line-subtle bg-surface-panel space-y-3">
-            <div>
-              <h3 className="text-h3 text-fg font-semibold">URLs de Webhook para Integração</h3>
-              <p className="text-micro text-fg-subtle">Copie e cole estas URLs nas configurações de webhook das suas plataformas de pagamento.</p>
-            </div>
-
-            {!companySlug && (
-              <p className="text-micro text-st-atencao">Configure o slug da empresa em Ajustes para gerar as URLs personalizadas.</p>
-            )}
-
-            {webhookRows.length > 0 && (
-              <div className="space-y-1.5 pt-1">
-                {webhookRows.map((row) => (
-                  <div
-                    key={row.label}
-                    className={cn(
-                      'flex items-center gap-3 rounded-[var(--r-md)] border border-line-subtle bg-surface-inset px-3 py-2 transition-colors duration-200',
-                      flashUrl === row.url && 'bg-[var(--brand-glow)]'
-                    )}
-                  >
-                    <span className={cn('h-2 w-2 rounded-full shrink-0', row.dot)} />
-                    <span className="w-24 shrink-0 font-medium text-micro text-fg">{row.label}</span>
-                    <code className="num text-micro min-w-0 flex-1 truncate text-fg-subtle select-all font-mono">{row.url}</code>
-                    <button
-                      onClick={() => copyWebhook(row.url)}
-                      title={`Copiar URL da ${row.label}`}
-                      className="focus-ring flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--r-md)] text-fg-subtle transition-colors hover:bg-surface-raised hover:text-fg"
-                    >
-                      {copiedUrl === row.url ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
-                    </button>
-                  </div>
                 ))}
               </div>
             )}
