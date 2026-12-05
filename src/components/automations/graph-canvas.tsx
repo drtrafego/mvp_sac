@@ -666,11 +666,46 @@ function GraphCanvasInner(props: GraphCanvasProps) {
     [handleDeleteEdge, linhaSelecionada, props, somenteLeitura],
   )
 
+  // O enquadramento inicial roda antes de os blocos terem tamanho: refaz quando a quantidade de blocos muda.
+  // fitView fica numa ref para o efeito rodar só quando a quantidade muda, nunca a cada arrasto.
+  const totalDeBlocos = nos.length
+  const fitViewRef = useRef(fitView)
+  useEffect(() => {
+    fitViewRef.current = fitView
+  }, [fitView])
+  useEffect(() => {
+    const espera = setTimeout(() => void fitViewRef.current({ padding: 0.25, maxZoom: 1 }), 150)
+    return () => clearTimeout(espera)
+  }, [totalDeBlocos])
+
   const botaoBase =
     'focus-ring inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-line-subtle bg-surface-raised px-3 text-micro font-semibold text-fg shadow-xs hover:bg-surface-inset disabled:cursor-not-allowed disabled:opacity-50 md:h-9'
 
   return (
     <CanvasContext.Provider value={contexto}>
+    <div className="flex flex-col gap-2">
+    {!somenteLeitura ? (
+      <div className="flex gap-1.5 overflow-x-auto p-0.5 md:flex-wrap md:overflow-visible" role="toolbar" aria-label="Adicionar bloco ao quadro">
+        {PALETA.map(item => {
+          const motivo = props.motivoNaoAdicionar(item.tipo)
+          const Icone = item.icone
+          return (
+            <button
+              key={item.tipo}
+              type="button"
+              disabled={motivo !== null}
+              title={motivo ?? undefined}
+              onClick={() => adicionarNoCentro(item.tipo)}
+              className={botaoBase}
+            >
+              <Plus size={14} aria-hidden="true" />
+              <Icone size={14} aria-hidden="true" />
+              <span>{item.rotulo}</span>
+            </button>
+          )
+        })}
+      </div>
+    ) : null}
       <div
         ref={areaRef}
         onKeyDown={onKeyDown}
@@ -723,31 +758,6 @@ function GraphCanvasInner(props: GraphCanvasProps) {
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
 
-          <Panel position="top-left" className="!m-2 max-w-[calc(100%-1rem)]">
-            {!somenteLeitura ? (
-              <div className="flex gap-1.5 overflow-x-auto pb-1" role="toolbar" aria-label="Adicionar bloco ao quadro">
-                {PALETA.map(item => {
-                  const motivo = props.motivoNaoAdicionar(item.tipo)
-                  const Icone = item.icone
-                  return (
-                    <button
-                      key={item.tipo}
-                      type="button"
-                      disabled={motivo !== null}
-                      title={motivo ?? undefined}
-                      onClick={() => adicionarNoCentro(item.tipo)}
-                      className={botaoBase}
-                    >
-                      <Plus size={14} aria-hidden="true" />
-                      <Icone size={14} aria-hidden="true" />
-                      <span>{item.rotulo}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            ) : null}
-          </Panel>
-
           <Panel position="top-right" className="!m-2">
             <button type="button" onClick={() => props.onSelect('regras')} className={botaoBase}>
               <ShieldCheck size={14} aria-hidden="true" />
@@ -779,15 +789,6 @@ function GraphCanvasInner(props: GraphCanvasProps) {
               </button>
             </div>
           </Panel>
-
-          {!somenteLeitura ? (
-            <Panel position="bottom-left" className="!m-2 max-w-[min(20rem,calc(100%-1rem))]">
-              <p className="rounded-xl border border-line-subtle bg-surface-raised/90 px-3 py-2 text-micro text-fg-muted shadow-xs">
-                Puxe a linha da bolinha até outro bloco. Solte no espaço vazio para criar um bloco novo.
-                <span className="mt-1 block">Toque na bolinha de saída e depois no bloco de destino.</span>
-              </p>
-            </Panel>
-          ) : null}
 
           {aviso ? (
             <Panel position="bottom-center" className="!mb-14 max-w-[90%]">
@@ -831,6 +832,13 @@ function GraphCanvasInner(props: GraphCanvasProps) {
           </div>
         ) : null}
       </div>
+    {!somenteLeitura ? (
+      <p className="text-micro text-fg-muted">
+        <span className="hidden md:inline">Puxe a linha da bolinha até outro bloco. Solte no espaço vazio para criar um bloco novo.</span>
+        <span className="md:hidden">Toque na bolinha de saída e depois no bloco de destino.</span>
+      </p>
+    ) : null}
+    </div>
     </CanvasContext.Provider>
   )
 }

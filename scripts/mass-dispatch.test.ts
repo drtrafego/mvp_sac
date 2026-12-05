@@ -167,7 +167,7 @@ test('cron mantém a pausa no gate da IA e não usa botPaused para bloquear lote
   const aiSource = readFileSync(resolve(process.cwd(), 'src/lib/ai/ai-reply-flow.ts'), 'utf8')
 
   // A resposta automática continua protegida pela pausa do bot no fluxo de IA.
-  assert.match(aiSource, /if \(!lead \|\| lead\.botPaused\) return|if \(lead\.botPaused\) \{/)
+  assert.match(aiSource, /if \(!lead \|\| lead\.botPaused\) return|if \(lead\.botPaused\) \{|if \(isLeadPauseBlockingChannel\(/)
   // A campanha/lote/follow-up só respeita opt-out, nunca botPaused como bloqueio.
   assert.match(cronSource, /isOptOutPause\(lead\)/)
   assert.doesNotMatch(cronSource, /isBotBlocked/)
