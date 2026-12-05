@@ -109,7 +109,7 @@ function formatRulesSummary(data: RulesFlowNode['data']): string {
         .map(day => DAY_SHORT_LABELS[day] ?? '')
         .filter(Boolean)
         .join(', ')} · ${data.regras.janela.inicio}–${data.regras.janela.fim}`
-    : 'Horário de atendimento da empresa'
+    : 'Sem restrição de horário'
 
   const stopReasons: string[] = []
   if (isRecoveryTrigger(data.evento) && data.regras.pararQuando.pagamento) {
@@ -120,7 +120,9 @@ function formatRulesSummary(data: RulesFlowNode['data']): string {
 
   const stopText =
     stopReasons.length > 0 ? `Para se ${stopReasons.join(', ')}` : 'Sem parada automática'
-  const limitText = `Máx. ${data.regras.maxPor24h}/24h`
+  const limitText = isRecoveryTrigger(data.evento)
+    ? `Máx. ${data.regras.maxPor24h}/24h`
+    : 'Sem limite por contato'
 
   return `${windowText} · ${stopText} · ${limitText}`
 }

@@ -25,8 +25,14 @@ export const MIN_FIRST_RECOVERY_DELAY_MINUTES = 30
 // Intervalo mínimo entre o envio de uma etapa e a etapa seguinte da mesma inscrição.
 export const MIN_STEP_SPACING_MINUTES = 5
 
-// Piso próprio de horário silencioso do motor (America/Sao_Paulo), aplicado mesmo se a grade da empresa ou regra for mais ampla (S3).
-export const SEND_FLOOR = { inicio: '08:00', fim: '21:00' } as const
+// Fatia 10 (decisão do dono, 05/12/2026): não existe mais horário global de envio. Cada automação tem a sua janela
+// opcional (send_window) e, sem janela, não há restrição de horário.
+
+// "Pausar tudo": automação atrasada além desta tolerância (minutos) é espalhada quando a empresa reativa tudo.
+export const AUTOMATION_UNPAUSE_TOLERANCE_MINUTES = 60
+
+// Intervalo (minutos) entre um envio e o seguinte ao espalhar as automações atrasadas pela pausa. Nunca rajada.
+export const AUTOMATION_UNPAUSE_SPREAD_MINUTES = 2
 
 // Escopo de parada quando chega pagamento: 'produto' para só o mesmo produto ou transação; 'telefone' imita o legado (S1).
 export const AUTOMATION_STOP_SCOPE: 'produto' | 'telefone' = 'produto'

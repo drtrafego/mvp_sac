@@ -1191,7 +1191,7 @@ export async function POST(
       const produto = draft.productName ?? ''
       const valor = fmtCurrency(draft.productValue)
       const msg = `*${label} (Kiwify)*\nNome: ${nome}\nProduto: ${produto}\nValor: ${valor}\nTel: ${draft.phone}`
-      sendWhatsAppMessage(config.notificationPhone, { type: 'text', content: msg }, company.id).catch(() => {})
+      sendWhatsAppMessage(config.notificationPhone, { type: 'text', content: msg }, company.id, { origin: 'internal' }).catch(() => {})
     }
 
     await logReceived({

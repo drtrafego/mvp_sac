@@ -143,10 +143,10 @@ export function RulesPanel({
             />
             <div className="space-y-0.5">
               <span className="block text-body font-medium text-fg">
-                Usar o horário de atendimento da empresa
+                Sem restrição de horário
               </span>
               <span className="block text-micro text-fg-subtle">
-                Segue o expediente configurado para esta empresa.
+                Cada mensagem sai no momento previsto, de dia ou de noite.
               </span>
             </div>
           </label>
@@ -167,7 +167,7 @@ export function RulesPanel({
             <div className="space-y-0.5">
               <span className="block text-body font-medium text-fg">Só neste horário</span>
               <span className="block text-micro text-fg-subtle">
-                Fuso fixo de Brasília (America/Sao_Paulo).
+                Fuso fixo de Brasília (America/Sao_Paulo). Fora do horário, a mensagem espera a próxima abertura.
               </span>
             </div>
           </label>
@@ -318,9 +318,10 @@ export function RulesPanel({
         </div>
       </fieldset>
 
-      {/* Limite por 24h */}
+      {/* Limite por 24h: só lembretes de pagamento (compra aprovada sai na hora e não entra na conta) */}
+      {recovery ? (
       <div className="space-y-1.5 pt-3 border-t border-line-subtle">
-        <Label htmlFor={max24hId}>Limite de mensagens automáticas por pessoa</Label>
+        <Label htmlFor={max24hId}>Limite de lembretes de pagamento por pessoa</Label>
         <Select
           value={String(regras.maxPor24h)}
           onValueChange={value => {
@@ -348,6 +349,11 @@ export function RulesPanel({
           </SelectContent>
         </Select>
       </div>
+      ) : (
+        <p className="pt-3 border-t border-line-subtle text-micro text-fg-muted">
+          Compra aprovada sai na hora e não entra no limite de mensagens por pessoa.
+        </p>
+      )}
 
       {/* Aviso fixo */}
       <div className="flex items-center gap-2 rounded-xl border border-line-subtle bg-surface-inset/70 px-3 py-2.5 text-micro text-fg-muted">

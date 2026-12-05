@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, mock, test } from 'node:test'
-import { DEFAULT_AVAILABILITY_SCHEDULE } from '../src/lib/agenda-schedule'
 import { renderMetaTemplateBody } from '../src/lib/meta-template-utils'
 import { AUTOMATION_TRIGGERS, isRecoveryTrigger } from '../src/lib/automations/catalog'
 import {
@@ -610,95 +609,79 @@ describe('Políticas puras do motor das Automações de venda (POL-1 a POL-14)',
     )
   })
 
-  test('POL-6: buildSendSchedule e evaluateAutomationWindow respeitam grade, piso 08h-21h, dias bloqueados e domingo', () => {
-    const defaultCompanySchedule = DEFAULT_AVAILABILITY_SCHEDULE
+  test('POL-6: buildSendSchedule e evaluateAutomationWindow respeitam só a janela da automação (sem piso nem grade da empresa)', () => {
+    // Sem janela: devolve null e libera em qualquer horário (22:00, 07:30, 03:00 e domingo).
+    const noWindow = buildSendSchedule({ sendWindow: null })
+    assert.equal(noWindow, null)
+    assert.deepEqual(
+      evaluateAutomationWindow({ schedule: noWindow, now: new Date('2026-12-08T01:00:00.000Z') }),
+      { allowed: true },
+    )
+    assert.deepEqual(
+      evaluateAutomationWindow({ schedule: noWindow, now: new Date('2026-12-07T10:30:00.000Z') }),
+      { allowed: true },
+    )
+    assert.deepEqual(
+      evaluateAutomationWindow({ schedule: noWindow, now: new Date('2026-12-08T06:00:00.000Z') }),
+      { allowed: true },
+    )
+    assert.deepEqual(
+      evaluateAutomationWindow({ schedule: noWindow, now: new Date('2026-12-06T13:00:00.000Z') }),
+      { allowed: true },
+    )
 
-    // Grade padrão da empresa (seg-sex 08-12h): domingo 10:00 Brasília -> segunda 08:00 Brasília (11:00Z).
-    const companyOnly = buildSendSchedule({
-      sendWindow: null,
-      companySchedule: defaultCompanySchedule,
-    })
-    const sundayRes = evaluateAutomationWindow({
-      schedule: companyOnly,
-      blockedDates: new Set(),
-      now: new Date('2026-12-06T13:00:00.000Z'), // domingo 10:00 Brasília
-    })
-    assert.equal(sundayRes.allowed, false)
-    if (!sundayRes.allowed) {
-      assert.equal(sundayRes.retryAt.toISOString(), '2026-12-07T11:00:00.000Z')
-    }
-
-    // Janela da regra dias [1..5] 09:00-12:00 às 08:30 Brasília -> retryAt 09:00 Brasília (12:00Z).
+    // Janela da regra seg a sex 09:00 às 18:00: sábado 10:00 adia para segunda 09:00 Brasília.
     const ruleWindowSchedule = buildSendSchedule({
-      sendWindow: { dias: [1, 2, 3, 4, 5], inicio: '09:00', fim: '12:00' },
-      companySchedule: defaultCompanySchedule,
+      sendWindow: { dias: [1, 2, 3, 4, 5], inicio: '09:00', fim: '18:00' },
     })
-    const beforeNine = evaluateAutomationWindow({
+    assert.notEqual(ruleWindowSchedule, null)
+    const saturday = evaluateAutomationWindow({
       schedule: ruleWindowSchedule,
-      blockedDates: new Set(),
-      now: new Date('2026-12-07T11:30:00.000Z'), // segunda 08:30 Brasília
+      now: new Date('2026-12-12T13:00:00.000Z'), // sábado 10:00 Brasília
     })
-    assert.equal(beforeNine.allowed, false)
-    if (!beforeNine.allowed) {
-      assert.equal(beforeNine.retryAt.toISOString(), '2026-12-07T12:00:00.000Z')
+    assert.equal(saturday.allowed, false)
+    if (!saturday.allowed) {
+      assert.equal(saturday.retryAt.toISOString(), '2026-12-14T12:00:00.000Z') // segunda 09:00 Brasília
     }
 
-    // Janela 00:00-23:59 todos os dias às 22:00 Brasília -> piso 08h-21h adia para 08:00 do dia seguinte.
-    const wideSchedule = buildSendSchedule({
-      sendWindow: { dias: [0, 1, 2, 3, 4, 5, 6], inicio: '00:00', fim: '23:59' },
-      companySchedule: defaultCompanySchedule,
+    // Mesma janela na segunda 22:00 Brasília -> adia para terça 09:00 Brasília.
+    const mondayNight = evaluateAutomationWindow({
+      schedule: ruleWindowSchedule,
+      now: new Date('2026-12-08T01:00:00.000Z'),
     })
-    const lateNight = evaluateAutomationWindow({
-      schedule: wideSchedule,
-      blockedDates: new Set(),
-      now: new Date('2026-12-08T01:00:00.000Z'), // segunda 22:00 Brasília
-    })
-    assert.equal(lateNight.allowed, false)
-    if (!lateNight.allowed) {
-      assert.equal(lateNight.retryAt.toISOString(), '2026-12-08T11:00:00.000Z') // terça 08:00 Brasília
+    assert.equal(mondayNight.allowed, false)
+    if (!mondayNight.allowed) {
+      assert.equal(mondayNight.retryAt.toISOString(), '2026-12-08T12:00:00.000Z')
     }
 
-    // Janela 07:00-09:00 é recortada para 08:00-09:00.
-    const earlySchedule = buildSendSchedule({
-      sendWindow: { dias: [1], inicio: '07:00', fim: '09:00' },
-      companySchedule: defaultCompanySchedule,
+    // Bordas: 18:00 exatos bloqueia (fim exclusivo); 17:59 e 09:00 exatos liberam.
+    const atEnd = evaluateAutomationWindow({
+      schedule: ruleWindowSchedule,
+      now: new Date('2026-12-07T21:00:00.000Z'), // segunda 18:00 Brasília
     })
-    const at0730 = evaluateAutomationWindow({
-      schedule: earlySchedule,
-      blockedDates: new Set(),
-      now: new Date('2026-12-07T10:30:00.000Z'), // segunda 07:30 Brasília
-    })
-    assert.equal(at0730.allowed, false)
-    if (!at0730.allowed) {
-      assert.equal(at0730.retryAt.toISOString(), '2026-12-07T11:00:00.000Z') // segunda 08:00 Brasília
-    }
-    const at0830 = evaluateAutomationWindow({
-      schedule: earlySchedule,
-      blockedDates: new Set(),
-      now: new Date('2026-12-07T11:30:00.000Z'), // segunda 08:30 Brasília
-    })
-    assert.deepEqual(at0830, { allowed: true })
+    assert.equal(atEnd.allowed, false)
+    assert.deepEqual(
+      evaluateAutomationWindow({
+        schedule: ruleWindowSchedule,
+        now: new Date('2026-12-07T20:59:00.000Z'), // segunda 17:59 Brasília
+      }),
+      { allowed: true },
+    )
+    assert.deepEqual(
+      evaluateAutomationWindow({
+        schedule: ruleWindowSchedule,
+        now: new Date('2026-12-07T12:00:00.000Z'), // segunda 09:00 Brasília
+      }),
+      { allowed: true },
+    )
 
-    // Dia em agenda_blocked_dates é pulado.
-    const blockedMonday = evaluateAutomationWindow({
-      schedule: companyOnly,
-      blockedDates: new Set(['2026-12-07']),
-      now: T0, // segunda 10:00 Brasília
-    })
-    assert.equal(blockedMonday.allowed, false)
-    if (!blockedMonday.allowed) {
-      assert.equal(blockedMonday.retryAt.toISOString(), '2026-12-08T11:00:00.000Z') // terça 08:00 Brasília
-    }
-
-    // sendWindow com dias [0] (domingo) funciona.
+    // sendWindow com dias [0] (domingo) funciona sem recorte.
     const sundayOnly = buildSendSchedule({
       sendWindow: { dias: [0], inicio: '09:00', fim: '12:00' },
-      companySchedule: defaultCompanySchedule,
     })
     assert.deepEqual(
       evaluateAutomationWindow({
         schedule: sundayOnly,
-        blockedDates: new Set(),
         now: new Date('2026-12-06T13:00:00.000Z'), // domingo 10:00 Brasília
       }),
       { allowed: true },
@@ -989,7 +972,7 @@ describe('Políticas puras do motor das Automações de venda (POL-1 a POL-14)',
       false,
     )
   })
-  test('POL-15: robustez pedida pelo qa (slug nulo, snapshot inválido, token sobrando, telefone sem 55, piso em Brasília)', () => {
+  test('POL-15: robustez pedida pelo qa (slug nulo, snapshot inválido, token sobrando, telefone sem 55)', () => {
     // D1: sem slug conhecido o motor nunca liga, nem com o id na lista; slug isolado em maiúsculas também fica bloqueado.
     const env = { AUTOMATION_ENGINE_COMPANY_IDS: '7' }
     assert.equal(isAutomationEngineEnabledFor(7, null, env), false)
@@ -1032,15 +1015,5 @@ describe('Políticas puras do motor das Automações de venda (POL-1 a POL-14)',
     // QA pedaço 2 (D1): número de outro país de 11 dígitos mantém a grafia original.
     assert.ok(getAutomationPhoneVariants('15551234567').includes('15551234567'))
     assert.ok(getAutomationPhoneVariants('15551234567').includes('5515551234567'))
-
-    // R1: empresa em UTC com grade 05-23h: às 06:00 de Brasília (09:00Z) o piso de Brasília ainda barra... e às 12:00Z (09:00 em Brasília) libera.
-    const utcSchedule = { ...DEFAULT_AVAILABILITY_SCHEDULE, timezone: 'UTC' } as typeof DEFAULT_AVAILABILITY_SCHEDULE
-    for (const key of ['segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'domingo'] as const) {
-      ;(utcSchedule as unknown as Record<string, unknown>)[key] = [{ inicio: '00:00', fim: '23:59' }]
-    }
-    const cedo = evaluateAutomationWindow({ schedule: utcSchedule, blockedDates: new Set(), now: new Date('2026-12-07T09:00:00Z') })
-    assert.equal(cedo.allowed, false, '06:00 em Brasília fica fora do piso mesmo com a grade da empresa em UTC')
-    const manha = evaluateAutomationWindow({ schedule: utcSchedule, blockedDates: new Set(), now: new Date('2026-12-07T12:00:00Z') })
-    assert.equal(manha.allowed, true)
   })
 })

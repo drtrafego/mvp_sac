@@ -9,7 +9,7 @@ import {
   recoveryLeads,
   sacAuditEvents,
 } from '@/lib/db/schema'
-import { OPT_OUT_PAUSE_REASONS } from '@/lib/message-job-class'
+import { hasPhoneOptOut } from '@/lib/phone-opt-out'
 import { hasApprovedPurchaseForOrder } from '@/lib/order-paid-check'
 import { formatBrazilianPhone } from '@/lib/phone'
 import { isRecoveryTrigger, type AutomationPlatform, type AutomationTrigger } from './catalog'
@@ -24,6 +24,7 @@ import {
   type AutomationStopReason,
 } from './constants'
 import { isAutomationEngineEnabledFor } from './engine-flag'
+import { isAutomationPausedForCompany } from './pause'
 import {
   mapHotmartAutomationEvent,
   type HotmartAutomationEventInput,
@@ -58,6 +59,7 @@ export type EnrollSkipReason =
   | 'pedido_ja_pago'
   | 'carrinho_bloqueado'
   | 'cobranca_vencida'
+  | 'pausa_geral'
 
 export type EnrollOutcome =
   | {
@@ -249,39 +251,9 @@ async function recordEnrollSkipped(args: {
   return { status: 'ignorado', reason: args.reason }
 }
 
-/**
- * Confere se QUALQUER lead do mesmo telefone (nas duas grafias com e sem o 9, mesmo com máscara)
- * nesta empresa pediu opt-out ou está em revisão de possível opt-out.
- * Cobre a lacuna do legado, onde um lead recém-criado nasce com consentimento 'unknown'.
- */
-export async function hasPhoneOptOut(companyId: number, phone: string): Promise<boolean> {
-  const variants = getAutomationPhoneVariants(phone)
-  if (variants.length === 0) return false
-
-  const variantsSql = sql.join(
-    variants.map(variant => sql`${variant}`),
-    sql`, `,
-  )
-  const reasons = Array.from(OPT_OUT_PAUSE_REASONS)
-  const reasonsSql = sql.join(
-    reasons.map(reason => sql`${reason}`),
-    sql`, `,
-  )
-
-  const result = await db.execute<{ found: number }>(sql`
-    SELECT 1 AS found
-    FROM recovery_leads
-    WHERE company_id = ${companyId}
-      AND regexp_replace(phone, '[^0-9]', '', 'g') IN (${variantsSql})
-      AND (
-        whatsapp_consent_status = 'opted_out'
-        OR (bot_paused = true AND bot_paused_by IN (${reasonsSql}))
-      )
-    LIMIT 1
-  `)
-
-  return extractRows<{ found: number }>(result).length > 0
-}
+// Fatia 10: a conferência de opt-out por telefone mora em src/lib/phone-opt-out.ts, porque a trava central de envio
+// (outbound-opt-out-guard.ts) também usa. Reexportada aqui para os chamadores e testes antigos continuarem iguais.
+export { hasPhoneOptOut }
 
 /**
  * Inscreve um evento da Hotmart na regra ativa mais específica da empresa e agenda todos
@@ -295,6 +267,18 @@ export async function enrollFromPlatformEvent(
   // 1. Interruptor do motor: primeira linha para garantir ZERO consultas quando desligado.
   if (!isAutomationEngineEnabledFor(input.company.id, input.company.slug, env)) {
     return { status: 'ignorado', reason: 'motor_desligado' }
+  }
+
+  // 1b. "Pausar tudo" da empresa (decisão do dono, 05/12/2026): enquanto estiver ligado, ninguém novo entra.
+  // Fica DEPOIS do interruptor para o motor desligado continuar com zero consultas.
+  // As paradas (pagamento, reembolso, opt-out) NÃO passam por aqui e continuam funcionando durante a pausa.
+  if (await isAutomationPausedForCompany(input.company.id)) {
+    return await recordEnrollSkipped({
+      companyId: input.company.id,
+      leadId: input.lead.id,
+      reason: 'pausa_geral',
+      trigger: input.trigger,
+    })
   }
 
   // 2. Carrinho abandonado nasce bloqueado por padrão (S2).

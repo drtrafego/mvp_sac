@@ -99,7 +99,7 @@ function makeSummaryLines(): SummaryLine[] {
       id: 'horario',
       titulo: 'Horário',
       texto:
-        'Segue o horário de atendimento da empresa. Nunca envia antes das 08:00 nem depois das 21:00 (Brasília).',
+        'Sem restrição de horário: cada mensagem sai no momento previsto, de dia ou de noite.',
     },
     {
       id: 'motor',

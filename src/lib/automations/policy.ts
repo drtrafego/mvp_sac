@@ -4,7 +4,6 @@ import { phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
 import {
   AUTOMATION_BLOCK_CODES,
   MIN_FIRST_RECOVERY_DELAY_MINUTES,
-  SEND_FLOOR,
   STALE_EVENT_GRACE_MINUTES,
   type AutomationBlockCode,
 } from './constants'
@@ -181,108 +180,53 @@ export function isEventBeforeActivation(
   return null
 }
 
-// Grade fixa de Brasília, todos os dias, só com o piso de envio: segunda camada de proteção.
-const BRASILIA_FLOOR_SCHEDULE: AvailabilitySchedule = {
-  ...DEFAULT_AVAILABILITY_SCHEDULE,
-  timezone: 'America/Sao_Paulo',
-  segunda: [{ inicio: SEND_FLOOR.inicio, fim: SEND_FLOOR.fim }],
-  terca: [{ inicio: SEND_FLOOR.inicio, fim: SEND_FLOOR.fim }],
-  quarta: [{ inicio: SEND_FLOOR.inicio, fim: SEND_FLOOR.fim }],
-  quinta: [{ inicio: SEND_FLOOR.inicio, fim: SEND_FLOOR.fim }],
-  sexta: [{ inicio: SEND_FLOOR.inicio, fim: SEND_FLOOR.fim }],
-  sabado: [{ inicio: SEND_FLOOR.inicio, fim: SEND_FLOOR.fim }],
-  domingo: [{ inicio: SEND_FLOOR.inicio, fim: SEND_FLOOR.fim }],
-}
-
-function clipRangeToSendFloor(range: ScheduleRange): ScheduleRange | null {
-  const inicio = range.inicio > SEND_FLOOR.inicio ? range.inicio : SEND_FLOOR.inicio
-  const fim = range.fim < SEND_FLOOR.fim ? range.fim : SEND_FLOOR.fim
-  if (inicio >= fim) return null
-  return { inicio, fim }
-}
-
-function clipDayRanges(ranges: readonly ScheduleRange[] | null | undefined): ScheduleRange[] | null {
-  if (!Array.isArray(ranges) || ranges.length === 0) return null
-  const clipped: ScheduleRange[] = []
-  for (const range of ranges) {
-    const next = clipRangeToSendFloor(range)
-    if (next) clipped.push(next)
-  }
-  return clipped.length > 0 ? clipped : null
-}
-
 /**
- * Monta a grade efetiva de envio da automação a partir de send_window (quando definido)
- * ou da grade da empresa, sempre recortando cada faixa pelo piso silencioso SEND_FLOOR (08:00-21:00).
+ * Monta a grade de envio da automação a partir da janela PRÓPRIA dela (send_window).
+ * Sem janela (null) devolve null: sem restrição de horário, a mensagem sai na hora prevista, de dia ou de noite.
+ * A empresa não impõe horário nenhum aqui (decisão do dono em 05/12/2026): não há piso de 08h às 21h,
+ * nem grade de atendimento, nem datas bloqueadas.
  *
- * Reaproveita o formato de AvailabilitySchedule (segunda..domingo + timezone, conforme schema.ts)
- * para delegar o cálculo de janela diretamente a evaluateDispatchWindow sem alterar o legado (C11).
+ * Reaproveita o formato de AvailabilitySchedule (segunda..domingo + timezone) para delegar o cálculo da próxima
+ * abertura a evaluateDispatchWindow sem alterar o legado (C11). O fuso é sempre America/Sao_Paulo.
  */
 export function buildSendSchedule(input: {
   sendWindow: SendWindow | null
-  companySchedule: AvailabilitySchedule
-}): AvailabilitySchedule {
+}): AvailabilitySchedule | null {
+  if (input.sendWindow === null) return null
+
+  const allowedDays = new Set(input.sendWindow.dias)
   const days = {} as Record<ScheduleDayKey, ScheduleRange[] | null>
-
-  if (input.sendWindow !== null) {
-    const allowedDays = new Set(input.sendWindow.dias)
-    const rawRange: ScheduleRange = {
-      inicio: input.sendWindow.inicio,
-      fim: input.sendWindow.fim,
-    }
-    const clippedRange = clipDayRanges([rawRange])
-
-    for (let dayIndex = 0; dayIndex < SCHEDULE_DAY_KEYS.length; dayIndex++) {
-      const key = SCHEDULE_DAY_KEYS[dayIndex]
-      days[key] =
-        allowedDays.has(dayIndex) && clippedRange
-          ? clippedRange.map(range => ({ ...range }))
-          : null
-    }
-
-    return {
-      ...input.companySchedule,
-      ...days,
-      timezone: 'America/Sao_Paulo',
-    }
-  }
-
-  for (const key of SCHEDULE_DAY_KEYS) {
-    const existing = input.companySchedule[key] as readonly ScheduleRange[] | null | undefined
-    days[key] = clipDayRanges(existing)
+  for (let dayIndex = 0; dayIndex < SCHEDULE_DAY_KEYS.length; dayIndex++) {
+    const key = SCHEDULE_DAY_KEYS[dayIndex]
+    days[key] = allowedDays.has(dayIndex)
+      ? [{ inicio: input.sendWindow.inicio, fim: input.sendWindow.fim }]
+      : null
   }
 
   return {
-    ...input.companySchedule,
+    ...DEFAULT_AVAILABILITY_SCHEDULE,
     ...days,
+    timezone: 'America/Sao_Paulo',
   }
 }
 
 /**
- * Confere se o instante atual está dentro da grade e fora de datas bloqueadas.
- * Delega a evaluateDispatchWindow; quando retryAt vier nulo, adia 24h por segurança.
+ * Confere se o instante atual está dentro da janela própria da automação.
+ * Sem janela (schedule nulo) libera sempre. Delega a evaluateDispatchWindow; quando retryAt vier nulo,
+ * adia 24h por segurança. Fora da janela, o envio vai para a próxima abertura: nunca é descartado.
  */
 export function evaluateAutomationWindow(input: {
-  schedule: AvailabilitySchedule
-  blockedDates: ReadonlySet<string>
+  schedule: AvailabilitySchedule | null
   now: Date
 }): { allowed: true } | { allowed: false; retryAt: Date; reason: string } {
+  if (input.schedule === null) return { allowed: true }
+
   const decision = evaluateDispatchWindow({
     schedule: input.schedule,
-    blockedDates: new Set(input.blockedDates),
+    blockedDates: new Set<string>(),
     now: input.now,
   })
-
-  if (decision.allowed) {
-    // O piso 08h-21h vale no horário de Brasília mesmo quando a grade da empresa usa outro fuso (S3).
-    const floor = evaluateDispatchWindow({ schedule: BRASILIA_FLOOR_SCHEDULE, blockedDates: new Set<string>(), now: input.now })
-    if (floor.allowed) return { allowed: true }
-    return {
-      allowed: false,
-      retryAt: floor.retryAt ?? new Date(input.now.getTime() + DAY_MS),
-      reason: floor.reason,
-    }
-  }
+  if (decision.allowed) return { allowed: true }
 
   return {
     allowed: false,

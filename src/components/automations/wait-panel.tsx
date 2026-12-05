@@ -1,9 +1,10 @@
 'use client'
 
 import { useId, useState } from 'react'
-import { AlertCircle, Clock } from 'lucide-react'
+import { AlertCircle, Clock, ShieldCheck } from 'lucide-react'
 import { isRecoveryTrigger, type AutomationTrigger } from '@/lib/automations/catalog'
 import { formatDurationPtBr } from '@/lib/automations/mapping'
+import { getPaymentCheckSentence } from '@/lib/automations/payment-check-text'
 import { MAX_TOTAL_DELAY_MINUTES } from '@/lib/automations/schemas'
 import type { Problema } from '@/lib/automations/validate'
 import { Input } from '@/components/ui/input'
@@ -62,6 +63,7 @@ export function WaitPanel({
   const waitErrors = problemas.filter(p => p.gravidade === 'erro')
   const hasInlineError = waitErrors.length > 0 || exceeds30Days
   const recovery = isRecoveryTrigger(evento)
+  const paymentCheckSentence = getPaymentCheckSentence(evento, minutosDesdeEvento, stepIndex === 0)
 
   const cumulativeSentence =
     minutosDesdeEvento === 0
@@ -149,6 +151,14 @@ export function WaitPanel({
         <Clock size={14} className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
         <span>{cumulativeSentence}</span>
       </div>
+
+      {/* Conferência de pagamento (somente exibição; a regra roda no envio) */}
+      {paymentCheckSentence ? (
+        <div className="flex items-center gap-2 rounded-xl border border-cyan-500/20 bg-cyan-500/10 px-3.5 py-2.5 text-micro text-cyan-800 dark:text-cyan-200">
+          <ShieldCheck size={14} className="shrink-0 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+          <span>{paymentCheckSentence}</span>
+        </div>
+      ) : null}
 
       {hasInlineError ? (
         <div

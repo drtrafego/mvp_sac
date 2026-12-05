@@ -1,6 +1,7 @@
 import type { NextResponse } from 'next/server'
 import { requireCompanyRole } from '@/lib/auth'
 import { getEngineStatusForCompany } from '@/lib/automations/engine-status'
+import { readPauseAllFlag } from '@/lib/automations/pause'
 import { automationErrorResponse, jsonNoStore, readJson } from '@/lib/automations/http'
 import { createAutomation, listAutomations } from '@/lib/automations/repository'
 import { CreateAutomationSchema } from '@/lib/automations/schemas'
@@ -13,7 +14,13 @@ export async function GET(request: Request): Promise<NextResponse> {
     const url = new URL(request.url)
     const incluirArquivadas = url.searchParams.get('arquivadas') === '1'
     const data = await listAutomations(company.id, { incluirArquivadas })
-    const motor = { estado: getEngineStatusForCompany(company.id, company.slug) }
+    const estado = getEngineStatusForCompany(company.id, company.slug)
+    // O aviso de "Pausar tudo" só existe com o motor ligado: desligado, não há consulta nem chave nova na resposta.
+    const pausaGeral = estado === 'ligado' ? await readPauseAllFlag(company.id) : undefined
+    const motor = {
+      estado,
+      ...(pausaGeral === undefined ? {} : { pausaGeral }),
+    }
     return jsonNoStore({ ...data, motor }, 200)
   } catch (error) {
     return automationErrorResponse(error, 'automacoes GET')

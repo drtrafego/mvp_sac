@@ -228,6 +228,14 @@ const store: OutboundSendStore = {
   },
 }
 
+/**
+ * Erro de transporte que o provedor ou o SAC recusou de forma definitiva (a mensagem NÃO saiu e pode ser tratada como falha).
+ * Fatia 10: "Envio bloqueado:" é a recusa da trava de opt-out; sem isto ela viraria "incerta" e ninguém saberia se saiu.
+ */
+export function isDefinitiveTransportError(message: string): boolean {
+  return /^(?:Envio bloqueado:|Meta API (?:erro|rate limit) \d+|UazAPI \w+ erro \d+|WhatsApp não configurado|Meta Cloud API não configurada|UazAPI não configurada|Provedor desconhecido)/.test(message)
+}
+
 async function transport(input: OutboundSendInput, channel: 'whatsapp' | 'instagram' | 'email'): Promise<TransportResult> {
   if (channel === 'instagram') {
     const result = await sendInstagramMessage({
@@ -255,11 +263,11 @@ async function transport(input: OutboundSendInput, channel: 'whatsapp' | 'instag
       templateLanguage: input.templateLanguage || undefined,
       templateVariableValues: input.templateVariableValues,
       templateVariableNames: input.templateVariableNames,
-    }, input.companyId)
+    }, input.companyId, { origin: input.sentBy === 'human' ? 'human' : 'automatic' })
     return { ok: true, externalId }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    const definitive = /^(?:Meta API (?:erro|rate limit) \d+|UazAPI \w+ erro \d+|WhatsApp não configurado|Meta Cloud API não configurada|UazAPI não configurada|Provedor desconhecido)/.test(message)
+    const definitive = isDefinitiveTransportError(message)
     return { ok: false, error, uncertain: !definitive, isTimeout: isOutboundTimeout(error) }
   }
 }

@@ -4,7 +4,6 @@ import { getPlatformLabel, getTriggerLabel, isRecoveryTrigger } from './catalog'
 import {
   MIN_FIRST_RECOVERY_DELAY_MINUTES,
   MIN_STEP_SPACING_MINUTES,
-  SEND_FLOOR,
 } from './constants'
 import type { EngineStatus } from './engine-status'
 import { buildExampleLead } from './example-lead'
@@ -54,8 +53,10 @@ export interface SimulationInput {
   flow: FlowSave
   templateBodies: ReadonlyMap<string, string | null>
   produto: { nome: string | null; variaveis: Record<string, string> } | null
-  companySchedule: AvailabilitySchedule
-  blockedDates: ReadonlySet<string>
+  /** Ignorado desde a fatia 10 (a empresa não impõe horário ao motor). Opcional só para os chamadores antigos. */
+  companySchedule?: AvailabilitySchedule
+  /** Ignorado desde a fatia 10. */
+  blockedDates?: ReadonlySet<string>
   now: Date
   horizonDays?: number
 }
@@ -74,6 +75,8 @@ export interface SimulatedSend {
   texto: string
   variaveisSemValor: string[]
   semCorpoDoModelo: boolean
+  /** Lembrete de pagamento: antes de enviar, o motor confere se a pessoa já pagou (portão 7). */
+  confereSePagou?: boolean
 }
 
 export interface SimulationScenario {
@@ -133,10 +136,13 @@ function nextBrasiliaNightEventAt(now: Date): Date {
 
 function describeDeferralReason(
   motivo: SimulatedSend['motivoAdiamento'],
+  janela: FlowSave['regras']['janela'],
 ): string | null {
   switch (motivo) {
     case 'fora_do_horario':
-      return `Adiado: fora do horário de envio (${SEND_FLOOR.inicio} às ${SEND_FLOOR.fim} de Brasília).`
+      return janela
+        ? `Adiado: fora do horário de envio desta automação (${janela.inicio} às ${janela.fim} de Brasília).`
+        : 'Adiado: fora do horário de envio.'
     case 'limite_24h':
       return 'Adiado: limite de mensagens por contato em 24 horas.'
     case 'intervalo_minimo':
@@ -160,7 +166,7 @@ function simulateScenario(
   eventAt: Date,
   input: SimulationInput,
   delays: readonly number[],
-  schedule: AvailabilitySchedule,
+  schedule: AvailabilitySchedule | null,
   lead: TemplateLead,
   horizonLimitMs: number,
 ): SimulationScenario {
@@ -206,7 +212,6 @@ function simulateScenario(
 
       const windowDecision = evaluateAutomationWindow({
         schedule,
-        blockedDates: input.blockedDates,
         now: candidate,
       })
       if (!windowDecision.allowed) {
@@ -215,16 +220,18 @@ function simulateScenario(
         continue
       }
 
-      const sentAtDesc = [...enviados].sort((a, b) => b.getTime() - a.getTime())
-      const limitDecision = evaluateContactLimit({
-        sentAtDesc,
-        max: input.flow.regras.maxPor24h,
-        now: candidate,
-      })
-      if (!limitDecision.allowed) {
-        candidate = limitDecision.retryAt
-        motivo ??= 'limite_24h'
-        continue
+      if (recovery) {
+        const sentAtDesc = [...enviados].sort((a, b) => b.getTime() - a.getTime())
+        const limitDecision = evaluateContactLimit({
+          sentAtDesc,
+          max: input.flow.regras.maxPor24h,
+          now: candidate,
+        })
+        if (!limitDecision.allowed) {
+          candidate = limitDecision.retryAt
+          motivo ??= 'limite_24h'
+          continue
+        }
       }
 
       resolved = true
@@ -272,10 +279,11 @@ function simulateScenario(
       previstoEmBrasilia: formatBrasiliaDateTime(finalDate),
       adiado,
       motivoAdiamento: adiado ? motivo : null,
-      adiadoParaTexto: adiado ? describeDeferralReason(motivo) : null,
+      adiadoParaTexto: adiado ? describeDeferralReason(motivo, input.flow.regras.janela) : null,
       texto: rendered.texto,
       variaveisSemValor,
       semCorpoDoModelo,
+      confereSePagou: recovery && input.flow.regras.pararQuando.pagamento,
     })
   }
 
@@ -300,7 +308,6 @@ export function simulateActivation(input: SimulationInput): SimulationResult {
   )
   const schedule = buildSendSchedule({
     sendWindow: input.flow.regras.janela,
-    companySchedule: input.companySchedule,
   })
   const lead = buildSimulationLead(input)
   const horizonDays = input.horizonDays ?? 7
@@ -421,29 +428,37 @@ export function buildActivationSummary(input: {
   })
 
   // 3. Horário
-  let horarioBase: string
+  let horarioTexto: string
   if (flow.regras.janela) {
     const diasOrdenados = Array.from(new Set(flow.regras.janela.dias))
       .filter(dia => dia >= 0 && dia <= 6)
       .sort((a, b) => a - b)
     const diasTexto = diasOrdenados.map(dia => SUMMARY_DAY_NAMES[dia]).join(', ')
-    horarioBase = `Só envia ${diasTexto} das ${flow.regras.janela.inicio} às ${flow.regras.janela.fim} (horário de Brasília).`
+    horarioTexto = `Só envia ${diasTexto} das ${flow.regras.janela.inicio} às ${flow.regras.janela.fim} (horário de Brasília). Fora desse horário, a mensagem espera a próxima abertura.`
   } else {
-    horarioBase = 'Segue o horário de atendimento da empresa.'
+    horarioTexto = 'Sem restrição de horário: cada mensagem sai no momento previsto, de dia ou de noite.'
   }
   linhas.push({
     id: 'horario',
     titulo: 'Horário',
-    texto: `${horarioBase} Nunca envia antes das ${SEND_FLOOR.inicio} nem depois das ${SEND_FLOOR.fim} (Brasília).`,
+    texto: horarioTexto,
   })
 
-  // 4. Primeira mensagem (somente gatilhos de recuperação)
+  // 4. Primeira mensagem e conferência de pagamento (somente gatilhos de recuperação)
   if (recovery) {
     linhas.push({
       id: 'primeira',
       titulo: 'Primeira mensagem',
       texto: `A primeira mensagem sai no mínimo ${MIN_FIRST_RECOVERY_DELAY_MINUTES} minutos depois do evento.`,
     })
+    if (flow.regras.pararQuando.pagamento) {
+      linhas.push({
+        id: 'confere_pagamento',
+        titulo: 'Confere se pagou',
+        texto:
+          'Antes de cada mensagem, o sistema confere se a pessoa já pagou. Se pagou, a mensagem não sai e a sequência para.',
+      })
+    }
   }
 
   // 5. Paradas
@@ -457,15 +472,17 @@ export function buildActivationSummary(input: {
   linhas.push({
     id: 'paradas',
     titulo: 'Para quando',
-    texto: `${prefixoParadas}Quem pedir para parar nunca mais recebe, em nenhuma automação.`,
+    texto: `${prefixoParadas}Quem pedir para parar não recebe mais nenhuma mensagem automática, de nenhuma linha, até a empresa liberar de novo.`,
   })
 
-  // 6. Limite
+  // 6. Limite (só lembretes de pagamento; compra aprovada sai na hora e não entra na conta)
   const max24h = flow.regras.maxPor24h
   linhas.push({
     id: 'limite',
     titulo: 'Limite',
-    texto: `No máximo ${max24h} ${max24h === 1 ? 'mensagem' : 'mensagens'} por contato em 24 horas.`,
+    texto: recovery
+      ? `No máximo ${max24h} ${max24h === 1 ? 'mensagem' : 'mensagens'} por contato em 24 horas (vale só para lembretes de pagamento).`
+      : 'Compra aprovada sai na hora e não entra no limite de mensagens por contato.',
   })
 
   // 7. Retroativo

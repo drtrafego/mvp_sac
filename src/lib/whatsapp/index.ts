@@ -3,6 +3,10 @@ import { settings } from '@/lib/db/schema'
 import { eq } from 'drizzle-orm'
 import { sendMetaText, sendMetaMedia, sendMetaInteractiveButtons, sendMetaTemplate, type MetaTemplateDocumentHeader } from './meta'
 import { sendUazApiText, sendUazApiMedia, sendUazApiButtons } from './uazapi'
+import {
+  assertWhatsAppSendAllowed,
+  type WhatsAppSendOrigin,
+} from '@/lib/outbound-opt-out-guard'
 
 export interface ButtonOption {
   id: string
@@ -26,12 +30,26 @@ interface MessagePayload {
 import { formatBrazilianPhone } from '@/lib/phone'
 export { formatBrazilianPhone }
 
+export interface SendWhatsAppOptions {
+  /**
+   * Quem está enviando. 'automatic' (padrão) = automação, bot, follow-up, lote: barra quem pediu para parar.
+   * 'human' = atendente respondendo no Inbox: só passa se a pessoa escreveu nas últimas 24 horas.
+   * 'internal' = aviso interno para o telefone do dono ou da operação: não é mensagem para cliente, não confere opt-out.
+   */
+  origin?: WhatsAppSendOrigin
+}
+
 // Retorna o WAMID (apenas Meta retorna; UazAPI retorna null)
 export async function sendWhatsAppMessage(
   phone: string,
   message: MessagePayload,
-  companyId: number
+  companyId: number,
+  options?: SendWhatsAppOptions,
 ): Promise<string | null> {
+  // Fatia 10 (D4): ponto único de envio de WhatsApp do SAC. Quem pediu para parar não recebe nada por aqui,
+  // em nenhuma linha da empresa. A conferência vem ANTES de ler a configuração e de chamar qualquer provedor.
+  await assertWhatsAppSendAllowed({ companyId, phone, origin: options?.origin })
+
   const [config] = await db.select().from(settings).where(eq(settings.companyId, companyId))
   if (!config) throw new Error('WhatsApp não configurado para esta empresa')
 

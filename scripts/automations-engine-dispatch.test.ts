@@ -983,26 +983,18 @@ describe('Motor de Automações — Avaliação de Envio (DSP-1 a DSP-16)', () =
     expectSend(await evaluateDefault(targetJobs[0]))
   })
 
-  test('DSP-13: horário da empresa, piso 08h-21h, bloqueios, send_window, agenda nativa e janela vazia cancela (R2)', async () => {
+  test('DSP-13: sem janela envia em qualquer horário; send_window da regra adia fora dela e janela vazia cancela (R2)', async () => {
     const { jobs, ruleId } = await createEnrolledJobs({ mode: 'text' })
 
-    // Domingo 10:00 Brasília com grade padrão -> adia para segunda 08:00 Brasília
+    // Sem send_window: domingo 10:00, sábado 10:00, segunda 10:00, segunda 22:00 e data bloqueada enviam na hora.
     const sunday10 = new Date('2026-12-06T13:00:00.000Z')
-    const monday08 = '2026-12-07T11:00:00.000Z'
-    const sunRes = expectDefer(await evaluateDefault(jobs[0], { now: sunday10 }))
-    assert.equal(sunRes.code, 'fora_da_janela')
-    assert.equal(sunRes.retryAt.toISOString(), monday08)
+    expectSend(await evaluateDefault(jobs[0], { now: sunday10 }))
 
-    // Sábado 10:00 Brasília -> adia para segunda 08:00 Brasília
     const saturday10 = new Date('2026-12-05T13:00:00.000Z')
-    const satRes = expectDefer(await evaluateDefault(jobs[0], { now: saturday10 }))
-    assert.equal(satRes.code, 'fora_da_janela')
-    assert.equal(satRes.retryAt.toISOString(), monday08)
+    expectSend(await evaluateDefault(jobs[0], { now: saturday10 }))
 
-    // Segunda 10:00 Brasília -> envia
     expectSend(await evaluateDefault(jobs[0], { now: TEST_T0 }))
 
-    // Segunda 22:00 Brasília com grade 00:00-23:59 -> piso S3 adia para terça 08:00 Brasília
     const fullSchedule = {
       segunda: [{ inicio: '00:00', fim: '23:59' }],
       terca: [{ inicio: '00:00', fim: '23:59' }],
@@ -1015,24 +1007,18 @@ describe('Motor de Automações — Avaliação de Envio (DSP-1 a DSP-16)', () =
       duracaoSlotMinutos: 30,
     }
     const monday22 = new Date('2026-12-08T01:00:00.000Z')
-    const tuesday08 = '2026-12-08T11:00:00.000Z'
-    const lateRes = expectDefer(
+    expectSend(
       await evaluateDefault(jobs[0], { now: monday22, availabilitySchedule: fullSchedule }),
     )
-    assert.equal(lateRes.code, 'fora_da_janela')
-    assert.equal(lateRes.retryAt.toISOString(), tuesday08)
 
-    // Data em agenda_blocked_dates (2026-12-07) -> adia para 2026-12-08 08:00 Brasília
-    const blockedRes = expectDefer(
+    expectSend(
       await evaluateDefault(jobs[0], {
         now: TEST_T0,
         blockedDates: new Set<string>(['2026-12-07']),
       }),
     )
-    assert.equal(blockedRes.code, 'fora_da_janela')
-    assert.equal(blockedRes.retryAt.toISOString(), tuesday08)
 
-    // send_window da regra (seg-sex 09:00-12:00) vence grade da empresa (08:00-12:00) às 08:30
+    // send_window da regra (seg-sex 09:00-12:00) adia às 08:30 para 09:00 Brasília.
     await harness.db
       .update(schema.automationRules)
       .set({ sendWindow: { dias: [1, 2, 3, 4, 5], inicio: '09:00', fim: '12:00' } })
@@ -1043,16 +1029,25 @@ describe('Motor de Automações — Avaliação de Envio (DSP-1 a DSP-16)', () =
     assert.equal(winRes.code, 'fora_da_janela')
     assert.equal(winRes.retryAt.toISOString(), monday0900)
 
-    // Janela sem NENHUMA faixa válida (ex.: 22:00-23:00 recortada pelo piso 08h-21h -> todos os dias nulos)
-    // NUNCA adia para sempre: deve CANCELAR com fora_da_janela (risco R2).
+    // Janela 22:00-23:00 passa a ser válida: às 10:00 adia até 22:00 do mesmo dia Brasília; às 22:30 envia.
     await harness.db
       .update(schema.automationRules)
       .set({ sendWindow: { dias: [1, 2, 3, 4, 5], inicio: '22:00', fim: '23:00' } })
       .where(eq(schema.automationRules.id, ruleId))
+    const nightWait = expectDefer(await evaluateDefault(jobs[0], { now: TEST_T0 }))
+    assert.equal(nightWait.code, 'fora_da_janela')
+    assert.equal(nightWait.retryAt.toISOString(), '2026-12-08T01:00:00.000Z')
+    expectSend(await evaluateDefault(jobs[0], { now: new Date('2026-12-08T01:30:00.000Z') }))
+
+    // Janela sem nenhum dia aberto NUNCA adia para sempre: cancela com fora_da_janela (risco R2).
+    await harness.db
+      .update(schema.automationRules)
+      .set({ sendWindow: { dias: [], inicio: '09:00', fim: '12:00' } })
+      .where(eq(schema.automationRules.id, ruleId))
     const emptyWindow = expectCancel(await evaluateDefault(jobs[0], { now: TEST_T0 }))
     assert.equal(emptyWindow.code, 'fora_da_janela')
 
-    // Dr. Lucas e Gramado usam grade nativa via resolveCompanyDispatchSchedule igual ao legado
+    // Dr. Lucas e Gramado: grade nativa da empresa não bloqueia automação sem send_window.
     const nativeOnly = {
       segunda: [{ inicio: '14:00', fim: '18:00' }],
       terca: [{ inicio: '14:00', fim: '18:00' }],
@@ -1081,8 +1076,7 @@ describe('Motor de Automações — Avaliação de Envio (DSP-1 a DSP-16)', () =
       leadOverrides: { transactionId: 'HP-GRAMADO-1' },
       ruleOverrides: { companyId: COMPANY_GRAMADO.id },
     })
-    // Gramado ignora manualOverride=true (sem write-through Hermes) e usa grade nativa (14:00-18:00): às 10:00 adia para 14:00
-    const gramadoRes = expectDefer(
+    expectSend(
       await evaluateDefault(gramadoJobs[0], {
         company: COMPANY_GRAMADO,
         availabilitySchedule: storedDifferent,
@@ -1091,16 +1085,13 @@ describe('Motor de Automações — Avaliação de Envio (DSP-1 a DSP-16)', () =
         now: TEST_T0,
       }),
     )
-    assert.equal(gramadoRes.code, 'fora_da_janela')
-    assert.equal(gramadoRes.retryAt.toISOString(), '2026-12-07T17:00:00.000Z')
 
     const { jobs: drLucasJobs } = await createEnrolledJobs({
       company: COMPANY_DRLUCAS,
       leadOverrides: { transactionId: 'HP-DRLUCAS-1' },
       ruleOverrides: { companyId: COMPANY_DRLUCAS.id },
     })
-    // Dr. Lucas sem manualOverride usa grade nativa (14:00-18:00) -> adia às 10:00; com manualOverride=true usa stored (08:00-12:00) -> envia às 10:00
-    const drLucasNative = expectDefer(
+    expectSend(
       await evaluateDefault(drLucasJobs[0], {
         company: COMPANY_DRLUCAS,
         availabilitySchedule: storedDifferent,
@@ -1109,8 +1100,6 @@ describe('Motor de Automações — Avaliação de Envio (DSP-1 a DSP-16)', () =
         now: TEST_T0,
       }),
     )
-    assert.equal(drLucasNative.code, 'fora_da_janela')
-    assert.equal(drLucasNative.retryAt.toISOString(), '2026-12-07T17:00:00.000Z')
 
     expectSend(
       await evaluateDefault(drLucasJobs[0], {
@@ -1449,7 +1438,11 @@ describe('Motor de Automações — Avaliação de Envio (DSP-1 a DSP-16)', () =
     expectSend(await evaluateDefault(enr1.jobs[0]))
     assert.deepEqual(await snapshotTables(harness.pg), beforeState)
 
-    // Caso 'defer' (fora da janela no domingo)
+    // Caso 'defer' (fora da janela da própria regra: seg a sex 09:00-12:00; domingo 10:00 Brasília)
+    await harness.db
+      .update(schema.automationRules)
+      .set({ sendWindow: { dias: [1, 2, 3, 4, 5], inicio: '09:00', fim: '12:00' } })
+      .where(eq(schema.automationRules.id, enr1.ruleId))
     expectDefer(
       await evaluateDefault(enr1.jobs[0], { now: new Date('2026-12-06T13:00:00.000Z') }),
     )

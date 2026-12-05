@@ -30,6 +30,7 @@ import { isRecoveryTrigger, type AutomationTrigger } from './catalog'
 import {
   AUTOMATION_STOP_SCOPE,
   MIN_STEP_SPACING_MINUTES,
+  RECOVERY_TRIGGERS,
   type AutomationBlockCode,
   type AutomationStopReason,
 } from './constants'
@@ -640,8 +641,9 @@ export async function evaluateAutomationJob(
     }
   }
 
-  // Portão 12: horário de envio (send_window da regra ou grade da empresa, sempre sob o piso 08h-21h).
-  // Janela sem nenhuma faixa válida (todos os dias nulos) NUNCA pode adiar para sempre: cancela (risco R2).
+  // Portão 12: horário de envio. Vale SÓ a janela própria da automação (send_window).
+  // Sem janela, sem restrição: sai na hora prevista, de dia ou de noite (decisão do dono, 05/12/2026).
+  // Janela inválida ou sem nenhum dia aberto NUNCA adia para sempre: cancela (risco R2).
   let parsedSendWindow = null
   if (rule.sendWindow !== null && rule.sendWindow !== undefined) {
     const validatedWindow = SendWindowSchema.safeParse(rule.sendWindow)
@@ -655,42 +657,39 @@ export async function evaluateAutomationJob(
     parsedSendWindow = validatedWindow.data
   }
 
-  const companySchedule = resolveCompanyDispatchSchedule({
-    companySlug: input.company.slug,
-    availabilitySchedule: input.availabilitySchedule,
-    availabilityScheduleManual: input.availabilityScheduleManual,
-    nativeAvailabilitySchedule: input.nativeAvailabilitySchedule,
-  })
-  const effectiveSchedule = buildSendSchedule({
-    sendWindow: parsedSendWindow,
-    companySchedule,
-  })
-
-  if (!hasAnyOpenRange(effectiveSchedule)) {
-    return {
-      action: 'cancel',
-      code: 'fora_da_janela',
-      reason: 'janela de envio sem nenhuma faixa válida dentro do horário permitido',
+  const effectiveSchedule = buildSendSchedule({ sendWindow: parsedSendWindow })
+  if (effectiveSchedule !== null) {
+    if (!hasAnyOpenRange(effectiveSchedule)) {
+      return {
+        action: 'cancel',
+        code: 'fora_da_janela',
+        reason: 'janela de envio sem nenhuma faixa válida dentro do horário permitido',
+      }
     }
-  }
 
-  const windowDecision = evaluateAutomationWindow({
-    schedule: effectiveSchedule,
-    blockedDates: input.blockedDates,
-    now: input.now,
-  })
-  if (!windowDecision.allowed) {
-    return {
-      action: 'defer',
-      code: 'fora_da_janela',
-      reason: windowDecision.reason,
-      retryAt: windowDecision.retryAt,
+    const windowDecision = evaluateAutomationWindow({
+      schedule: effectiveSchedule,
+      now: input.now,
+    })
+    if (!windowDecision.allowed) {
+      return {
+        action: 'defer',
+        code: 'fora_da_janela',
+        reason: windowDecision.reason,
+        retryAt: windowDecision.retryAt,
+      }
     }
   }
 
   // Portão 13: limite de envios do próprio motor por telefone nas últimas 24h (S6).
+  // Fatia 10: vale SÓ para gatilhos de recuperação (boleto, Pix, carrinho, cartão recusado, compra cancelada) e conta
+  // SÓ envios anteriores de recuperação. Compra aprovada não conta e não é barrada: sai na hora.
   // sent_at é TIMESTAMP sem fuso gravado em UTC: convertemos explicitamente para UTC (risco R10).
-  if (phoneVariants.length > 0) {
+  if (isRecoveryTrigger(triggerEvent) && phoneVariants.length > 0) {
+    const recoveryTriggersSql = sql.join(
+      RECOVERY_TRIGGERS.map(trigger => sql`${trigger}::text`),
+      sql`, `,
+    )
     const variantsSql = sql.join(
       phoneVariants.map(variant => sql`${variant}`),
       sql`, `,
@@ -703,6 +702,7 @@ export async function evaluateAutomationJob(
       JOIN automation_enrollments e ON e.id = j.automation_enrollment_id
       WHERE e.company_id = ${input.company.id}
         AND e.phone IN (${variantsSql})
+        AND e.trigger_event IN (${recoveryTriggersSql})
         AND j.status IN ('sent', 'sent_unconfirmed')
         AND j.sent_at IS NOT NULL
         AND j.sent_at > (${cutoff24hIso}::timestamptz AT TIME ZONE 'UTC')

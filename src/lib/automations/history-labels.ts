@@ -1,7 +1,6 @@
 import {
   AUTOMATION_BLOCK_CODES,
   MIN_STEP_SPACING_MINUTES,
-  SEND_FLOOR,
   type AutomationBlockCode,
   type AutomationStopReason,
 } from './constants'
@@ -109,7 +108,7 @@ export const HISTORY_CODE_LABELS: Record<AutomationBlockCode, CodeLabel> = {
     cancelada: {
       grupo: 'bloqueada',
       situacao: 'Bloqueada: horário de envio sem faixa válida',
-      motivo: `A janela de envio desta automação não deixa nenhum horário livre dentro do limite de ${SEND_FLOOR.inicio} às ${SEND_FLOOR.fim} (Brasília).`,
+      motivo: 'A janela de envio desta automação não tem nenhum dia ou horário livre, então a mensagem foi cancelada.',
     },
     adiada: {
       situacao: 'Adiada: fora do horário de envio',

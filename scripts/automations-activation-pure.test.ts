@@ -15,7 +15,6 @@ import { AUTOMATION_TRIGGERS, type AutomationPlatform } from '../src/lib/automat
 import {
   AUTOMATION_CART_ENABLED,
   AUTOMATION_ENGINE_COMPANIES_ENV,
-  SEND_FLOOR,
 } from '../src/lib/automations/constants'
 import { getEngineStatusForCompany } from '../src/lib/automations/engine-status'
 import { buildExampleLead } from '../src/lib/automations/example-lead'
@@ -1020,16 +1019,16 @@ describe('SIM: simulateActivation (função pura de 7 dias)', () => {
     )
   })
 
-  test('SIM-17: data bloqueada em blockedDates empurra envio para o dia seguinte', () => {
+  test('SIM-17: blockedDates é ignorado na fatia 10 e envio sai no momento previsto', () => {
     const res = simulateActivation(
       makeSimulationInput({
         blockedDates: new Set<string>(['2026-12-07']),
       }),
     )
     const envio = res.cenarios[0].envios[0]
-    assert.equal(envio.adiado, true)
-    assert.equal(envio.motivoAdiamento, 'fora_do_horario')
-    assert.equal(envio.previstoEmBrasilia, 'ter 08/12/2026 08:00')
+    assert.equal(envio.adiado, false)
+    assert.equal(envio.motivoAdiamento, null)
+    assert.equal(envio.previstoEmBrasilia, 'seg 07/12/2026 10:30')
   })
 
   test('SIM-18: notas fixas exatamente nas frases e na ordem de D.4', () => {
@@ -1052,7 +1051,7 @@ describe('SUM: buildActivationSummary', () => {
     })
     assert.deepEqual(
       boletoSummary.map(l => l.id),
-      ['quando', 'mensagens', 'horario', 'primeira', 'paradas', 'limite', 'retroativo', 'motor'],
+      ['quando', 'mensagens', 'horario', 'primeira', 'confere_pagamento', 'paradas', 'limite', 'retroativo', 'motor'],
     )
 
     const aprovadaSummary = buildActivationSummary({
@@ -1074,15 +1073,17 @@ describe('SUM: buildActivationSummary', () => {
     )
   })
 
-  test('SUM-2: linha horario sempre cita SEND_FLOOR e lista dias certos com domingo = 0', () => {
+  test('SUM-2: linha horario mostra sem restrição quando nula e cita dias e horários da regra quando definida', () => {
     const semJanela = buildActivationSummary({
       flow: makeBaseFlow(),
       produtos: [],
       motor: 'ligado',
       plataformaTemMotor: true,
     }).find(l => l.id === 'horario')!
-    assert.ok(semJanela.texto.includes(SEND_FLOOR.inicio))
-    assert.ok(semJanela.texto.includes(SEND_FLOOR.fim))
+    assert.equal(
+      semJanela.texto,
+      'Sem restrição de horário: cada mensagem sai no momento previsto, de dia ou de noite.',
+    )
 
     const comJanela = buildActivationSummary({
       flow: makeBaseFlow({
@@ -1101,8 +1102,9 @@ describe('SUM: buildActivationSummary', () => {
     assert.ok(comJanela.texto.includes('sexta'))
     assert.ok(comJanela.texto.includes('09:00'))
     assert.ok(comJanela.texto.includes('19:00'))
-    assert.ok(comJanela.texto.includes(SEND_FLOOR.inicio))
-    assert.ok(comJanela.texto.includes(SEND_FLOOR.fim))
+    assert.ok(comJanela.texto.includes('Fora desse horário, a mensagem espera a próxima abertura.'))
+    assert.equal(comJanela.texto.includes('08:00'), false)
+    assert.equal(comJanela.texto.includes('21:00'), false)
   })
 
   test('SUM-3: paradas sempre traz opt-out; pagar e responder conforme configuração', () => {
@@ -1118,7 +1120,11 @@ describe('SUM: buildActivationSummary', () => {
       motor: 'ligado',
       plataformaTemMotor: true,
     }).find(l => l.id === 'paradas')!
-    assert.ok(comResposta.texto.includes('Quem pedir para parar nunca mais recebe'))
+    assert.ok(
+      comResposta.texto.includes(
+        'Quem pedir para parar não recebe mais nenhuma mensagem automática, de nenhuma linha, até a empresa liberar de novo.',
+      ),
+    )
     assert.ok(comResposta.texto.includes('pagar'))
     assert.ok(comResposta.texto.includes('o cliente responder'))
 
@@ -1135,7 +1141,11 @@ describe('SUM: buildActivationSummary', () => {
       motor: 'ligado',
       plataformaTemMotor: true,
     }).find(l => l.id === 'paradas')!
-    assert.ok(semPagamento.texto.includes('Quem pedir para parar nunca mais recebe'))
+    assert.ok(
+      semPagamento.texto.includes(
+        'Quem pedir para parar não recebe mais nenhuma mensagem automática, de nenhuma linha, até a empresa liberar de novo.',
+      ),
+    )
     assert.equal(semPagamento.texto.includes('pagar'), false)
     assert.equal(semPagamento.texto.includes('o cliente responder'), false)
   })

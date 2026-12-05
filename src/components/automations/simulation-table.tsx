@@ -65,6 +65,9 @@ function SituationCell({ envio }: { envio: SimulatedSend }) {
           Modelo sem texto conferido
         </p>
       ) : null}
+      {envio.confereSePagou ? (
+        <p className="text-fg-muted">Confere se já pagou antes de enviar</p>
+      ) : null}
     </div>
   )
 }

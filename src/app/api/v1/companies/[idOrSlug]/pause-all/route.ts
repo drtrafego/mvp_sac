@@ -7,6 +7,7 @@ import { authenticateAgentRequest, logAgentActivity } from '@/lib/agent-auth'
 import { eq, and, sql } from 'drizzle-orm'
 import { getPauseSwitchMap, setPauseSwitch } from '@/lib/bot-pause'
 import { propagateCentralBotPause } from '@/lib/central-bot-pause'
+import { respreadOverdueAutomationJobsAfterUnpause } from '@/lib/automations/pause'
 
 type Params = { params: Promise<{ idOrSlug: string }> }
 
@@ -59,6 +60,17 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
   // novo escapa na janela); despausar desliga a chave ANTES de liberar.
   await setPauseSwitch({ companyId, scope: 'all', active: action === 'pause', by: actionBy, reason })
 
+  // Fatia 10 (D2): ao reativar tudo, as automações de venda que ficaram atrasadas pela pausa são espalhadas
+  // (uma a cada poucos minutos), para não sair uma rajada. Falha aqui nunca derruba o "Reativar tudo".
+  let automationsRespread = 0
+  if (action === 'unpause') {
+    try {
+      automationsRespread = (await respreadOverdueAutomationJobsAfterUnpause({ companyId, now })).rescheduled
+    } catch (respreadError) {
+      console.error('[pause-all] falha ao espalhar automações atrasadas', respreadError instanceof Error ? respreadError.name : 'erro')
+    }
+  }
+
   const updated = action === 'pause'
     ? await db
         .update(recoveryLeads)
@@ -100,7 +112,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
     action: action === 'pause' ? 'pause_all' : 'unpause_all',
     entityType: 'company',
     entityId: String(companyId),
-    details: { reason, affected: updated.length, scope: 'all', switchActive: action === 'pause', actionBy },
+    details: { reason, affected: updated.length, scope: 'all', switchActive: action === 'pause', actionBy, automationsRespread },
   })
 
   // Gramado Plaza: a Gabi roda fora do SAC e lê a pausa no banco central. Sem

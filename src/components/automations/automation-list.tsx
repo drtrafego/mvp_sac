@@ -28,6 +28,7 @@ import type {
 } from '@/lib/automations/history-types'
 import type { CountersLoadState } from './automation-counters'
 import { EngineBanner } from './engine-banner'
+import { PauseBanner, readPausaGeralFromMotor, shouldShowListPauseBanner } from './pause-banner'
 import { AutomationListCard } from './list-card'
 import { NewAutomationDialog } from './new-automation-dialog'
 import type {
@@ -110,6 +111,7 @@ export function AutomationList() {
   const [automacoes, setAutomacoes] = useState<AutomationListItemDto[]>([])
   const [fluxosAntigos, setFluxosAntigos] = useState<LegacySequenceSummaryDto[]>([])
   const [motor, setMotor] = useState<EngineState | null>(null)
+  const [pausaGeral, setPausaGeral] = useState(false)
   const [mostrarArquivadas, setMostrarArquivadas] = useState(false)
   const [reloadToken, setReloadToken] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -164,6 +166,7 @@ export function AutomationList() {
         setAutomacoes(Array.isArray(payload.automacoes) ? payload.automacoes : [])
         setFluxosAntigos(Array.isArray(payload.fluxosAntigos) ? payload.fluxosAntigos : [])
         setMotor(payload.motor?.estado ?? null)
+        setPausaGeral(readPausaGeralFromMotor(payload.motor))
         setLoading(false)
       } catch (error) {
         if (!active || (error instanceof DOMException && error.name === 'AbortError')) return
@@ -336,6 +339,10 @@ export function AutomationList() {
       motor !== 'ligado' &&
       automacoes.some(item => item.status === 'ativa') ? (
         <EngineBanner estado={motor} variant="lista" />
+      ) : null}
+
+      {!loading && !errorMessage && shouldShowListPauseBanner(pausaGeral, automacoes.map(item => item.status)) ? (
+        <PauseBanner variant="lista" />
       ) : null}
 
       {/* Estados principais: carregando / erro / vazio / lista */}

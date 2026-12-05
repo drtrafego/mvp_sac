@@ -41,7 +41,7 @@ type Notify = (input: { phone: string; message: string; companyId: number }) => 
 
 const defaultNotify: Notify = async ({ phone, message, companyId }) => {
   try {
-    await sendWhatsAppMessage(phone, { type: 'text', content: message }, companyId)
+    await sendWhatsAppMessage(phone, { type: 'text', content: message }, companyId, { origin: 'internal' })
     return { ok: true }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }

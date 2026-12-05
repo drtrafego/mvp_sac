@@ -557,7 +557,7 @@ export async function POST(
     const produto = data?.product?.name ?? ''
     const valor = fmtCurrency(productValue)
     const msg = `*${label} (Hotmart)*\nNome: ${nome}\nProduto: ${produto}\nValor: ${valor}\nTel: ${phone}`
-    sendWhatsAppMessage(config.notificationPhone, { type: 'text', content: msg }, company.id).catch(() => {})
+    sendWhatsAppMessage(config.notificationPhone, { type: 'text', content: msg }, company.id, { origin: 'internal' }).catch(() => {})
   }
 
   await logReceived({

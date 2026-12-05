@@ -214,7 +214,7 @@ describe('Motor de Automações: Rota Webhook Kiwify (KIW-1 a KIW-16)', () => {
     assert.equal(jobs[0].automationEnrollmentId, null)
   })
 
-  test('KIW-3: flag + regra boleto ativa sem sequência antiga inscreve com platform kiwify, position com lacuna (L9) e piso 08h-21h (M22)', async () => {
+  test('KIW-3: flag + regra boleto ativa sem sequência antiga inscreve com platform kiwify, position com lacuna (L9) e sem restrição de horário', async () => {
     const { ruleId, stepIds } = await seedBoletoRuleFixture(harness.pg, {
       companyId: COMPANY_A.id,
       platform: 'kiwify',
@@ -253,7 +253,7 @@ describe('Motor de Automações: Rota Webhook Kiwify (KIW-1 a KIW-16)', () => {
     const positions = jobs.map(j => AutomationJobSnapshotSchema.parse(j.messageSnapshot).position)
     assert.deepEqual(positions, [1, 3], 'position no snapshot deve preservar a posição do editor sem renumerar')
 
-    // Prova M22: piso 08h-21h bloqueia disparo às 22h de Brasília mesmo com grade 00:00-23:59
+    // Fatia 10 (sem restrição de horário): sem janela na regra, o disparo às 22h de Brasília sai normalmente
     const openAllDay = [{ inicio: '00:00', fim: '23:59' }]
     const nightDecision = await dispatchMod.evaluateAutomationJob({
       job: jobs[0],
@@ -276,10 +276,7 @@ describe('Motor de Automações: Rota Webhook Kiwify (KIW-1 a KIW-16)', () => {
       lastInboundAt: null,
       now: new Date('2026-12-08T01:00:00.000Z'), // 22:00 America/Sao_Paulo
     })
-    assert.equal(nightDecision.action, 'defer')
-    if (nightDecision.action === 'defer') {
-      assert.equal(nightDecision.code, 'fora_da_janela')
-    }
+    assert.equal(nightDecision.action, 'send')
   })
 
   test('KIW-4: exclusividade com sequência antiga ativa do boleto abstém motor com fluxo_antigo_em_uso (M17)', async () => {

@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url'
 import {
   AUTOMATION_BLOCK_CODES,
   MIN_STEP_SPACING_MINUTES,
-  SEND_FLOOR,
   type AutomationBlockCode,
   type AutomationStopReason,
 } from '../src/lib/automations/constants'
@@ -163,7 +162,7 @@ const EXPECTED_CANCEL_LABELS: Record<
   fora_da_janela: {
     grupo: 'bloqueada',
     situacao: 'Bloqueada: horário de envio sem faixa válida',
-    motivo: `A janela de envio desta automação não deixa nenhum horário livre dentro do limite de ${SEND_FLOOR.inicio} às ${SEND_FLOOR.fim} (Brasília).`,
+    motivo: 'A janela de envio desta automação não tem nenhum dia ou horário livre, então a mensagem foi cancelada.',
   },
   janela_24h_meta: {
     grupo: 'bloqueada',
@@ -667,12 +666,11 @@ describe('HLB: tabela de rótulos e describeJob', () => {
     }
   })
 
-  test('HLB-6 fora_da_janela e aguardando_passo_anterior derivam de SEND_FLOOR e MIN_STEP_SPACING_MINUTES sem literais soltos', () => {
+  test('HLB-6 fora_da_janela não cita horário fixo e aguardando_passo_anterior deriva de MIN_STEP_SPACING_MINUTES', () => {
     const fora = HISTORY_CODE_LABELS.fora_da_janela.cancelada.motivo
-    assert.ok(fora.includes('08:00'))
-    assert.ok(fora.includes('21:00'))
-    assert.ok(fora.includes(SEND_FLOOR.inicio))
-    assert.ok(fora.includes(SEND_FLOOR.fim))
+    assert.equal(fora.includes('08:00'), false)
+    assert.equal(fora.includes('21:00'), false)
+    assert.doesNotMatch(fora, /\d{2}:\d{2}/)
 
     const aguardando = HISTORY_CODE_LABELS.aguardando_passo_anterior.adiada?.motivo ?? ''
     assert.ok(aguardando.includes('5 minutos'))
@@ -684,6 +682,7 @@ describe('HLB: tabela de rótulos e describeJob', () => {
     )
     assert.equal(source.includes('08:00'), false)
     assert.equal(source.includes('21:00'), false)
+    assert.equal(source.includes('SEND_FLOOR'), false)
   })
 
   test('HLB-7 toBlockCode aceita exatamente os 23 códigos sem trim nem caixa alta', () => {
