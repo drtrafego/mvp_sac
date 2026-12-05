@@ -1,0 +1,3210 @@
+{
+  "kiwify:flag_vazia": {
+    "responses": [
+      {
+        "label": "boleto",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 1
+            }
+          ]
+        }
+      },
+      {
+        "label": "pix",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 2
+            }
+          ]
+        }
+      },
+      {
+        "label": "cartao_recusado",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 3
+            }
+          ]
+        }
+      },
+      {
+        "label": "compra_aprovada",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 4
+            }
+          ]
+        }
+      },
+      {
+        "label": "reembolso",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 5
+            }
+          ]
+        }
+      },
+      {
+        "label": "carrinho",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 6
+            }
+          ]
+        }
+      }
+    ],
+    "leads": [
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "boleto",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "KW-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/kw",
+        "boletoExpiryOffsetMs": 309540000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "pix",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "KW-GOLD-PIX",
+        "paymentType": "pix",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": "00020126580014BR.GOV.BCB.PIX0136kw-pix-teste",
+        "pixExpiryOffsetMs": 136740000,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "cartao_recusado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 3,
+        "transactionId": "KW-GOLD-CARD",
+        "paymentType": "credit_card",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "compra_aprovada",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "KW-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/kw",
+        "boletoExpiryOffsetMs": 309540000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": 0,
+        "status": "completed",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "disputa",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "KW-GOLD-REF",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/kw",
+        "boletoExpiryOffsetMs": 309540000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "carrinho_abandonado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": null,
+        "priority": 1,
+        "transactionId": "KW-GOLD-AB",
+        "paymentType": null,
+        "installments": null,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": "https://pay.kiwify.com.br/curso-exemplo-kw",
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      }
+    ],
+    "jobs": [
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": "Pagamento confirmado antes da execução do follow-up de recuperação",
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 2,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": "Pagamento confirmado antes da execução do follow-up de recuperação",
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 86410000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": "Pagamento confirmado antes da execução do follow-up de recuperação",
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      }
+    ],
+    "audits": [],
+    "sentWhatsApp": []
+  },
+  "kiwify:flag_outra_empresa": {
+    "responses": [
+      {
+        "label": "boleto",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 1
+            }
+          ]
+        }
+      },
+      {
+        "label": "pix",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 2
+            }
+          ]
+        }
+      },
+      {
+        "label": "cartao_recusado",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 3
+            }
+          ]
+        }
+      },
+      {
+        "label": "compra_aprovada",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 4
+            }
+          ]
+        }
+      },
+      {
+        "label": "reembolso",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 5
+            }
+          ]
+        }
+      },
+      {
+        "label": "carrinho",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 6
+            }
+          ]
+        }
+      }
+    ],
+    "leads": [
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "boleto",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "KW-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/kw",
+        "boletoExpiryOffsetMs": 309540000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "pix",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "KW-GOLD-PIX",
+        "paymentType": "pix",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": "00020126580014BR.GOV.BCB.PIX0136kw-pix-teste",
+        "pixExpiryOffsetMs": 136740000,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "cartao_recusado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 3,
+        "transactionId": "KW-GOLD-CARD",
+        "paymentType": "credit_card",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "compra_aprovada",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "KW-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/kw",
+        "boletoExpiryOffsetMs": 309540000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": 0,
+        "status": "completed",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "disputa",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "KW-GOLD-REF",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/kw",
+        "boletoExpiryOffsetMs": 309540000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "carrinho_abandonado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": null,
+        "priority": 1,
+        "transactionId": "KW-GOLD-AB",
+        "paymentType": null,
+        "installments": null,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": "https://pay.kiwify.com.br/curso-exemplo-kw",
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      }
+    ],
+    "jobs": [
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": "Pagamento confirmado antes da execução do follow-up de recuperação",
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 2,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": "Pagamento confirmado antes da execução do follow-up de recuperação",
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 86410000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": "Pagamento confirmado antes da execução do follow-up de recuperação",
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      }
+    ],
+    "audits": [],
+    "sentWhatsApp": []
+  },
+  "kiwify:flag_empresa_sem_regra_com_legado": {
+    "responses": [
+      {
+        "label": "boleto",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 1
+            }
+          ]
+        }
+      },
+      {
+        "label": "pix",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 2
+            }
+          ]
+        }
+      },
+      {
+        "label": "cartao_recusado",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 3
+            }
+          ]
+        }
+      },
+      {
+        "label": "compra_aprovada",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 4
+            }
+          ]
+        }
+      },
+      {
+        "label": "reembolso",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 5
+            }
+          ]
+        }
+      },
+      {
+        "label": "carrinho",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 6
+            }
+          ]
+        }
+      }
+    ],
+    "leads": [
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "boleto",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "KW-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/kw",
+        "boletoExpiryOffsetMs": 309540000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "pix",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "KW-GOLD-PIX",
+        "paymentType": "pix",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": "00020126580014BR.GOV.BCB.PIX0136kw-pix-teste",
+        "pixExpiryOffsetMs": 136740000,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "cartao_recusado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 3,
+        "transactionId": "KW-GOLD-CARD",
+        "paymentType": "credit_card",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "compra_aprovada",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "KW-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/kw",
+        "boletoExpiryOffsetMs": 309540000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": 0,
+        "status": "completed",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "disputa",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "KW-GOLD-REF",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/kw",
+        "boletoExpiryOffsetMs": 309540000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "carrinho_abandonado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": null,
+        "priority": 1,
+        "transactionId": "KW-GOLD-AB",
+        "paymentType": null,
+        "installments": null,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": "https://pay.kiwify.com.br/curso-exemplo-kw",
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      }
+    ],
+    "jobs": [
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": "Pagamento confirmado antes da execução do follow-up de recuperação",
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 2,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": "Pagamento confirmado antes da execução do follow-up de recuperação",
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 86410000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": "Pagamento confirmado antes da execução do follow-up de recuperação",
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      }
+    ],
+    "audits": [],
+    "sentWhatsApp": []
+  },
+  "kiwify:flag_empresa_com_regra_e_legado": {
+    "responses": [
+      {
+        "label": "boleto",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 1
+            }
+          ]
+        }
+      },
+      {
+        "label": "pix",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 2
+            }
+          ]
+        }
+      },
+      {
+        "label": "cartao_recusado",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 3
+            }
+          ]
+        }
+      },
+      {
+        "label": "compra_aprovada",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 4
+            }
+          ]
+        }
+      },
+      {
+        "label": "reembolso",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 5
+            }
+          ]
+        }
+      },
+      {
+        "label": "carrinho",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "results": [
+            {
+              "outcome": "processed",
+              "leadId": 6
+            }
+          ]
+        }
+      }
+    ],
+    "leads": [
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "boleto",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "KW-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/kw",
+        "boletoExpiryOffsetMs": 309540000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "pix",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "KW-GOLD-PIX",
+        "paymentType": "pix",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": "00020126580014BR.GOV.BCB.PIX0136kw-pix-teste",
+        "pixExpiryOffsetMs": 136740000,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "cartao_recusado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 3,
+        "transactionId": "KW-GOLD-CARD",
+        "paymentType": "credit_card",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "compra_aprovada",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "KW-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/kw",
+        "boletoExpiryOffsetMs": 309540000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": 0,
+        "status": "completed",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "disputa",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "KW-GOLD-REF",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/kw",
+        "boletoExpiryOffsetMs": 309540000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "kiwify",
+        "eventType": "carrinho_abandonado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "KW-PROD-1",
+        "productName": "Curso Exemplo Kiwify",
+        "productValue": null,
+        "priority": 1,
+        "transactionId": "KW-GOLD-AB",
+        "paymentType": null,
+        "installments": null,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": "https://pay.kiwify.com.br/curso-exemplo-kw",
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      }
+    ],
+    "jobs": [
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": "Pagamento confirmado antes da execução do follow-up de recuperação",
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 2,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": "Pagamento confirmado antes da execução do follow-up de recuperação",
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 86410000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": "Pagamento confirmado antes da execução do follow-up de recuperação",
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      }
+    ],
+    "audits": [],
+    "sentWhatsApp": []
+  },
+  "greenn:flag_vazia": {
+    "responses": [
+      {
+        "label": "boleto",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "pix",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "cartao_recusado",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "compra_aprovada",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "reembolso",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "skipped": true
+        }
+      },
+      {
+        "label": "carrinho",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      }
+    ],
+    "leads": [
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "boleto",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "GR-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/gr",
+        "boletoExpiryOffsetMs": 298740000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "pix",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "GR-GOLD-PIX",
+        "paymentType": "pix",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": "00020126580014BR.GOV.BCB.PIX0136gr-pix-teste",
+        "pixExpiryOffsetMs": 125940000,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "cartao_recusado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 3,
+        "transactionId": "GR-GOLD-CARD",
+        "paymentType": "credit_card",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "compra_aprovada",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "GR-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/gr",
+        "boletoExpiryOffsetMs": 298740000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "completed",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "carrinho_abandonado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 1,
+        "transactionId": null,
+        "paymentType": null,
+        "installments": null,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      }
+    ],
+    "jobs": [
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 2,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 86410000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": false,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 10000
+      }
+    ],
+    "audits": [
+      {
+        "companyId": 5329,
+        "type": "pix_followup_not_scheduled",
+        "actorType": "system",
+        "actorId": "pix_followup_60m",
+        "actorName": "SAC Pix follow-up",
+        "referenceType": "message_job",
+        "payload": {
+          "reason": "WhatsApp Meta não está configurado para o follow-up Pix"
+        }
+      }
+    ],
+    "sentWhatsApp": []
+  },
+  "greenn:flag_outra_empresa": {
+    "responses": [
+      {
+        "label": "boleto",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "pix",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "cartao_recusado",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "compra_aprovada",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "reembolso",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "skipped": true
+        }
+      },
+      {
+        "label": "carrinho",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      }
+    ],
+    "leads": [
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "boleto",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "GR-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/gr",
+        "boletoExpiryOffsetMs": 298740000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "pix",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "GR-GOLD-PIX",
+        "paymentType": "pix",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": "00020126580014BR.GOV.BCB.PIX0136gr-pix-teste",
+        "pixExpiryOffsetMs": 125940000,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "cartao_recusado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 3,
+        "transactionId": "GR-GOLD-CARD",
+        "paymentType": "credit_card",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "compra_aprovada",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "GR-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/gr",
+        "boletoExpiryOffsetMs": 298740000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "completed",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "carrinho_abandonado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 1,
+        "transactionId": null,
+        "paymentType": null,
+        "installments": null,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      }
+    ],
+    "jobs": [
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 2,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 86410000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": false,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 10000
+      }
+    ],
+    "audits": [
+      {
+        "companyId": 5329,
+        "type": "pix_followup_not_scheduled",
+        "actorType": "system",
+        "actorId": "pix_followup_60m",
+        "actorName": "SAC Pix follow-up",
+        "referenceType": "message_job",
+        "payload": {
+          "reason": "WhatsApp Meta não está configurado para o follow-up Pix"
+        }
+      }
+    ],
+    "sentWhatsApp": []
+  },
+  "greenn:flag_empresa_sem_regra_com_legado": {
+    "responses": [
+      {
+        "label": "boleto",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "pix",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "cartao_recusado",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "compra_aprovada",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "reembolso",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "skipped": true
+        }
+      },
+      {
+        "label": "carrinho",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      }
+    ],
+    "leads": [
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "boleto",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "GR-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/gr",
+        "boletoExpiryOffsetMs": 298740000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "pix",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "GR-GOLD-PIX",
+        "paymentType": "pix",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": "00020126580014BR.GOV.BCB.PIX0136gr-pix-teste",
+        "pixExpiryOffsetMs": 125940000,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "cartao_recusado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 3,
+        "transactionId": "GR-GOLD-CARD",
+        "paymentType": "credit_card",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "compra_aprovada",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "GR-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/gr",
+        "boletoExpiryOffsetMs": 298740000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "completed",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "carrinho_abandonado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 1,
+        "transactionId": null,
+        "paymentType": null,
+        "installments": null,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      }
+    ],
+    "jobs": [
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 2,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 86410000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": false,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 10000
+      }
+    ],
+    "audits": [
+      {
+        "companyId": 5329,
+        "type": "pix_followup_not_scheduled",
+        "actorType": "system",
+        "actorId": "pix_followup_60m",
+        "actorName": "SAC Pix follow-up",
+        "referenceType": "message_job",
+        "payload": {
+          "reason": "WhatsApp Meta não está configurado para o follow-up Pix"
+        }
+      }
+    ],
+    "sentWhatsApp": []
+  },
+  "greenn:flag_empresa_com_regra_e_legado": {
+    "responses": [
+      {
+        "label": "boleto",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "pix",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "cartao_recusado",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "compra_aprovada",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "reembolso",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "skipped": true
+        }
+      },
+      {
+        "label": "carrinho",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      }
+    ],
+    "leads": [
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "boleto",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "GR-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/gr",
+        "boletoExpiryOffsetMs": 298740000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "pix",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "GR-GOLD-PIX",
+        "paymentType": "pix",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": "00020126580014BR.GOV.BCB.PIX0136gr-pix-teste",
+        "pixExpiryOffsetMs": 125940000,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "cartao_recusado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 3,
+        "transactionId": "GR-GOLD-CARD",
+        "paymentType": "credit_card",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "compra_aprovada",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "GR-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/gr",
+        "boletoExpiryOffsetMs": 298740000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "completed",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "greenn",
+        "eventType": "carrinho_abandonado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "GR-PROD-1",
+        "productName": "Curso Exemplo Greenn",
+        "productValue": 49700,
+        "priority": 1,
+        "transactionId": null,
+        "paymentType": null,
+        "installments": null,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": null,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      }
+    ],
+    "jobs": [
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 2,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 86410000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": false,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 10000
+      }
+    ],
+    "audits": [
+      {
+        "companyId": 5329,
+        "type": "pix_followup_not_scheduled",
+        "actorType": "system",
+        "actorId": "pix_followup_60m",
+        "actorName": "SAC Pix follow-up",
+        "referenceType": "message_job",
+        "payload": {
+          "reason": "WhatsApp Meta não está configurado para o follow-up Pix"
+        }
+      }
+    ],
+    "sentWhatsApp": []
+  },
+  "zouti:flag_vazia": {
+    "responses": [
+      {
+        "label": "boleto",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "pix",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "cartao_recusado",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "compra_aprovada",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "reembolso",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "carrinho",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      }
+    ],
+    "leads": [
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "boleto",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "ZT-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/zt",
+        "boletoExpiryOffsetMs": 298740000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "pix",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "ZT-GOLD-PIX",
+        "paymentType": "pix",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": "00020126580014BR.GOV.BCB.PIX0136zt-pix-teste",
+        "pixExpiryOffsetMs": 125940000,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "cartao_recusado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 3,
+        "transactionId": "ZT-GOLD-CARD",
+        "paymentType": "credit_card",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "compra_aprovada",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "ZT-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/zt",
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": 10000,
+        "status": "completed",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "disputa",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "ZT-GOLD-REF",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/zt",
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "carrinho_abandonado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": null,
+        "priority": 1,
+        "transactionId": "ab_ZT-GOLD",
+        "paymentType": null,
+        "installments": null,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      }
+    ],
+    "jobs": [
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 2,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 86410000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": false,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 10000
+      }
+    ],
+    "audits": [
+      {
+        "companyId": 5329,
+        "type": "pix_followup_not_scheduled",
+        "actorType": "system",
+        "actorId": "pix_followup_60m",
+        "actorName": "SAC Pix follow-up",
+        "referenceType": "message_job",
+        "payload": {
+          "reason": "WhatsApp Meta não está configurado para o follow-up Pix"
+        }
+      }
+    ],
+    "sentWhatsApp": []
+  },
+  "zouti:flag_outra_empresa": {
+    "responses": [
+      {
+        "label": "boleto",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "pix",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "cartao_recusado",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "compra_aprovada",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "reembolso",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "carrinho",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      }
+    ],
+    "leads": [
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "boleto",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "ZT-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/zt",
+        "boletoExpiryOffsetMs": 298740000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "pix",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "ZT-GOLD-PIX",
+        "paymentType": "pix",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": "00020126580014BR.GOV.BCB.PIX0136zt-pix-teste",
+        "pixExpiryOffsetMs": 125940000,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "cartao_recusado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 3,
+        "transactionId": "ZT-GOLD-CARD",
+        "paymentType": "credit_card",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "compra_aprovada",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "ZT-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/zt",
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": 10000,
+        "status": "completed",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "disputa",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "ZT-GOLD-REF",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/zt",
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "carrinho_abandonado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": null,
+        "priority": 1,
+        "transactionId": "ab_ZT-GOLD",
+        "paymentType": null,
+        "installments": null,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      }
+    ],
+    "jobs": [
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 2,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 86410000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": false,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 10000
+      }
+    ],
+    "audits": [
+      {
+        "companyId": 5329,
+        "type": "pix_followup_not_scheduled",
+        "actorType": "system",
+        "actorId": "pix_followup_60m",
+        "actorName": "SAC Pix follow-up",
+        "referenceType": "message_job",
+        "payload": {
+          "reason": "WhatsApp Meta não está configurado para o follow-up Pix"
+        }
+      }
+    ],
+    "sentWhatsApp": []
+  },
+  "zouti:flag_empresa_sem_regra_com_legado": {
+    "responses": [
+      {
+        "label": "boleto",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "pix",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "cartao_recusado",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "compra_aprovada",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "reembolso",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "carrinho",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      }
+    ],
+    "leads": [
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "boleto",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "ZT-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/zt",
+        "boletoExpiryOffsetMs": 298740000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "pix",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "ZT-GOLD-PIX",
+        "paymentType": "pix",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": "00020126580014BR.GOV.BCB.PIX0136zt-pix-teste",
+        "pixExpiryOffsetMs": 125940000,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "cartao_recusado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 3,
+        "transactionId": "ZT-GOLD-CARD",
+        "paymentType": "credit_card",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "compra_aprovada",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "ZT-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/zt",
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": 10000,
+        "status": "completed",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "disputa",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "ZT-GOLD-REF",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/zt",
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "carrinho_abandonado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": null,
+        "priority": 1,
+        "transactionId": "ab_ZT-GOLD",
+        "paymentType": null,
+        "installments": null,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      }
+    ],
+    "jobs": [
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 2,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 86410000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": false,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 10000
+      }
+    ],
+    "audits": [
+      {
+        "companyId": 5329,
+        "type": "pix_followup_not_scheduled",
+        "actorType": "system",
+        "actorId": "pix_followup_60m",
+        "actorName": "SAC Pix follow-up",
+        "referenceType": "message_job",
+        "payload": {
+          "reason": "WhatsApp Meta não está configurado para o follow-up Pix"
+        }
+      }
+    ],
+    "sentWhatsApp": []
+  },
+  "zouti:flag_empresa_com_regra_e_legado": {
+    "responses": [
+      {
+        "label": "boleto",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "pix",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "cartao_recusado",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "compra_aprovada",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "reembolso",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "label": "carrinho",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      }
+    ],
+    "leads": [
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "boleto",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "ZT-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/zt",
+        "boletoExpiryOffsetMs": 298740000,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "pix",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 2,
+        "transactionId": "ZT-GOLD-PIX",
+        "paymentType": "pix",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": "00020126580014BR.GOV.BCB.PIX0136zt-pix-teste",
+        "pixExpiryOffsetMs": 125940000,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "converted",
+        "convertedFrom": "webhook",
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "cartao_recusado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 3,
+        "transactionId": "ZT-GOLD-CARD",
+        "paymentType": "credit_card",
+        "installments": 1,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "compra_aprovada",
+        "phone": "5511999990001",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "ZT-GOLD-BOL",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/zt",
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": 10000,
+        "status": "completed",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "disputa",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": 49700,
+        "priority": 0,
+        "transactionId": "ZT-GOLD-REF",
+        "paymentType": "boleto",
+        "installments": 1,
+        "boletoCode": "23793381286000000000300000000400184340000049700",
+        "boletoUrl": "https://exemplo.com/boleto/zt",
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      },
+      {
+        "companyId": 5329,
+        "platform": "zouti",
+        "eventType": "carrinho_abandonado",
+        "phone": "5511999990002",
+        "name": "Maria Silva",
+        "email": "maria.silva@example.com",
+        "productId": "ZT-PROD-1",
+        "productName": "Curso Exemplo Zouti",
+        "productValue": null,
+        "priority": 1,
+        "transactionId": "ab_ZT-GOLD",
+        "paymentType": null,
+        "installments": null,
+        "boletoCode": null,
+        "boletoUrl": null,
+        "boletoExpiryOffsetMs": null,
+        "pixCode": null,
+        "pixExpiryOffsetMs": null,
+        "checkoutUrl": null,
+        "orderDateOffsetMs": 0,
+        "approvedDateOffsetMs": null,
+        "status": "pending",
+        "convertedFrom": null,
+        "whatsappConsentStatus": "unknown"
+      }
+    ],
+    "jobs": [
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "cancelled",
+        "checkBeforeSend": true,
+        "messageOrder": 2,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 86410000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": true,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 1810000
+      },
+      {
+        "status": "pending",
+        "checkBeforeSend": false,
+        "messageOrder": 1,
+        "jobType": null,
+        "idempotencyKey": null,
+        "error": null,
+        "upsellContent": null,
+        "automationRuleId": null,
+        "automationStepId": null,
+        "automationEnrollmentId": null,
+        "scheduledForOffsetMs": 10000
+      }
+    ],
+    "audits": [
+      {
+        "companyId": 5329,
+        "type": "pix_followup_not_scheduled",
+        "actorType": "system",
+        "actorId": "pix_followup_60m",
+        "actorName": "SAC Pix follow-up",
+        "referenceType": "message_job",
+        "payload": {
+          "reason": "WhatsApp Meta não está configurado para o follow-up Pix"
+        }
+      }
+    ],
+    "sentWhatsApp": []
+  }
+}

@@ -440,8 +440,8 @@ describe('ACT-V: validateActivation (todos os códigos novos)', () => {
     assert.deepEqual(normalizedMeta, [])
   })
 
-  test('V-4: PLATAFORMA_SEM_MOTOR erro para kiwify, aviso para null e nada para hotmart', () => {
-    assert.ok(ENGINE_PLATFORMS.includes('hotmart'))
+  test('V-4: PLATAFORMA_SEM_MOTOR liberado para as 4 plataformas e aviso para null', () => {
+    assert.deepEqual([...ENGINE_PLATFORMS], ['hotmart', 'kiwify', 'greenn', 'zouti', 'api_propria'])
 
     const kiwify = validateActivation(
       makeActivationInput({
@@ -450,9 +450,10 @@ describe('ACT-V: validateActivation (todos os códigos novos)', () => {
         }),
       }),
     )
-    const err = kiwify.find(p => p.codigo === 'PLATAFORMA_SEM_MOTOR')
-    assert.ok(err)
-    assert.equal(err.gravidade, 'erro')
+    assert.equal(
+      kiwify.some(p => p.codigo === 'PLATAFORMA_SEM_MOTOR'),
+      false,
+    )
 
     const anyPlat = validateActivation(
       makeActivationInput({

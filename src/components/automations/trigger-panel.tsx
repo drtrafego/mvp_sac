@@ -8,6 +8,7 @@ import {
   AUTOMATION_TRIGGERS_CATALOG,
   getPlatformLabel,
   getTriggerCatalogItem,
+  isTriggerAvailableOnPlatform,
   type AutomationPlatform,
   type AutomationTrigger,
 } from '@/lib/automations/catalog'
@@ -30,9 +31,54 @@ const PLATFORM_ITEMS: Record<string, string> = {
   ...Object.fromEntries(AUTOMATION_PLATFORMS_CATALOG.map(item => [item.valor, item.rotulo])),
 }
 
-const TRIGGER_ITEMS: Record<string, string> = Object.fromEntries(
-  AUTOMATION_TRIGGERS_CATALOG.map(item => [item.valor, item.rotulo]),
-)
+export interface TriggerSelectOption {
+  valor: AutomationTrigger
+  rotulo: string
+  label: string
+  disponivel: boolean
+  disabled: boolean
+}
+
+export const TRIGGER_NAME_PLACEHOLDER = 'Ex.: Boleto gerado - Curso X'
+
+export function getTriggerSelectOptions(
+  plataforma: AutomationPlatform | null,
+): TriggerSelectOption[] {
+  const platformLabel = plataforma ? getPlatformLabel(plataforma) : null
+  return AUTOMATION_TRIGGERS_CATALOG.map(item => {
+    const disponivel = isTriggerAvailableOnPlatform(item.valor, plataforma)
+    const label =
+      disponivel || !platformLabel
+        ? item.rotulo
+        : `${item.rotulo} (não disponível na ${platformLabel})`
+    return {
+      valor: item.valor,
+      rotulo: item.rotulo,
+      label,
+      disponivel,
+      disabled: !disponivel,
+    }
+  })
+}
+
+export function getUnavailableTriggerWarning(
+  evento: AutomationTrigger,
+  plataforma: AutomationPlatform | null,
+): string | null {
+  if (plataforma === null || isTriggerAvailableOnPlatform(evento, plataforma)) {
+    return null
+  }
+  const triggerLabel = getTriggerCatalogItem(evento).rotulo
+  const platformLabel = getPlatformLabel(plataforma)
+  return `${triggerLabel} não chega pela ${platformLabel}; não dá para ativar assim.`
+}
+
+export function getProductSearchPlaceholder(plataforma: AutomationPlatform | null): string {
+  if (plataforma === null) {
+    return 'Escolha a plataforma primeiro ou busque por nome ou código...'
+  }
+  return `Buscar produto da ${getPlatformLabel(plataforma)} por nome ou código...`
+}
 
 function formatLastSeenShort(iso: string | null): string | null {
   if (!iso) return null
@@ -65,6 +111,7 @@ export function TriggerPanel({
   const platformId = useId()
   const eventId = useId()
   const eventDescId = useId()
+  const eventWarningId = useId()
   const allProductsId = useId()
   const searchId = useId()
 
@@ -72,6 +119,18 @@ export function TriggerPanel({
 
   const selectedTrigger = getTriggerCatalogItem(gatilho.evento)
   const nameIsEmpty = !nome.trim()
+  const triggerOptions = useMemo(
+    () => getTriggerSelectOptions(gatilho.plataforma),
+    [gatilho.plataforma],
+  )
+  const triggerItems = useMemo<Record<string, string>>(
+    () => Object.fromEntries(triggerOptions.map(option => [option.valor, option.label])),
+    [triggerOptions],
+  )
+  const unavailableTriggerWarning = getUnavailableTriggerWarning(
+    gatilho.evento,
+    gatilho.plataforma,
+  )
 
   // Produtos de outra plataforma não aparecem quando uma plataforma específica está escolhida
   const platformProducts = useMemo(() => {
@@ -125,13 +184,13 @@ export function TriggerPanel({
           onChange={e => onRename(e.target.value)}
           maxLength={120}
           disabled={somenteLeitura}
-          placeholder="Ex.: Boleto Hotmart — Curso X"
+          placeholder={TRIGGER_NAME_PLACEHOLDER}
           aria-invalid={nameIsEmpty}
           aria-describedby={nameIsEmpty ? nameErrorId : undefined}
           className="bg-surface-inset border-line-subtle h-11 md:h-9"
         />
         {nameIsEmpty ? (
-          <p id={nameErrorId} role="alert" className="text-micro text-rose-600 dark:text-rose-400">
+          <p id={nameErrorId} role="alert" className="text-micro text-rose-800 dark:text-rose-200">
             Digite um nome para poder salvar o rascunho.
           </p>
         ) : null}
@@ -174,24 +233,27 @@ export function TriggerPanel({
         <Select
           value={gatilho.evento}
           onValueChange={value => {
-            if (typeof value === 'string') {
-              onChangeTrigger({ evento: value as AutomationTrigger })
-            }
+            if (typeof value !== 'string') return
+            const nextEvent = value as AutomationTrigger
+            if (!isTriggerAvailableOnPlatform(nextEvent, gatilho.plataforma)) return
+            onChangeTrigger({ evento: nextEvent })
           }}
-          items={TRIGGER_ITEMS}
+          items={triggerItems}
           disabled={somenteLeitura}
         >
           <SelectTrigger
             id={eventId}
-            aria-describedby={eventDescId}
+            aria-describedby={
+              unavailableTriggerWarning ? `${eventDescId} ${eventWarningId}` : eventDescId
+            }
             className="w-full bg-surface-inset border-line-subtle h-11 md:h-9"
           >
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="bg-surface-overlay border-line-subtle">
-            {AUTOMATION_TRIGGERS_CATALOG.map(item => (
-              <SelectItem key={item.valor} value={item.valor}>
-                {item.rotulo}
+            {triggerOptions.map(option => (
+              <SelectItem key={option.valor} value={option.valor} disabled={option.disabled}>
+                {option.label}
               </SelectItem>
             ))}
           </SelectContent>
@@ -199,6 +261,15 @@ export function TriggerPanel({
         <p id={eventDescId} className="text-micro text-fg-subtle leading-relaxed">
           {selectedTrigger.descricao}
         </p>
+        {unavailableTriggerWarning ? (
+          <p
+            id={eventWarningId}
+            role="status"
+            className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-micro text-amber-800 dark:text-amber-200 leading-relaxed"
+          >
+            {unavailableTriggerWarning}
+          </p>
+        ) : null}
       </div>
 
       {/* Produtos */}
@@ -255,7 +326,7 @@ export function TriggerPanel({
                   id={searchId}
                   value={searchTerm}
                   onChange={e => setSearchTerm(e.target.value)}
-                  placeholder="Buscar produto por nome ou código..."
+                  placeholder={getProductSearchPlaceholder(gatilho.plataforma)}
                   className="bg-surface-inset border-line-subtle pl-9 h-11 md:h-9"
                 />
               </div>

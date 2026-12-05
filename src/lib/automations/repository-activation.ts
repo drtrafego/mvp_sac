@@ -355,7 +355,9 @@ export async function evaluateActivation(
 
   const productIds = Array.isArray(rule.productIds) ? rule.productIds : []
   const trigger = rule.triggerEvent as AutomationTrigger
-  const legacyEventType = LEGACY_EVENT_TYPE_BY_TRIGGER[trigger]
+  // A API própria nunca roda o fluxo legado de recuperação (a rota não consulta recovery_sequences): não há exclusividade a respeitar.
+  const legacyEventType =
+    rule.platform === 'api_propria' ? undefined : LEGACY_EVENT_TYPE_BY_TRIGGER[trigger]
   const startDateKey = formatSaoPauloDateKey(new Date(now.getTime() - DAY_MS))
   const endDateKey = formatSaoPauloDateKey(new Date(now.getTime() + 9 * DAY_MS))
 

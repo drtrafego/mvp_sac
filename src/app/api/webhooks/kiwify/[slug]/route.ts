@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'node:crypto'
 import { companies, settings, recoverySequences, sequenceMessages, recoveryLeads, messageJobs, webhookReceived, metaMessageTemplates, sacAuditEvents } from '@/lib/db/schema'
 import { db } from '@/lib/db'
-import { eq, and, inArray, desc, sql } from 'drizzle-orm'
+import { eq, and, inArray, isNull, desc, sql } from 'drizzle-orm'
 import { phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
 import { sendWhatsAppMessage, formatBrazilianPhone } from '@/lib/whatsapp'
 import { selectRecoverySequence } from '@/lib/recovery-sequence'
@@ -18,6 +18,7 @@ import { shouldScheduleKiwifyMessageJobs } from '@/lib/kiwify-purchase-policy'
 import { cancelPixFollowupsForPayment, schedulePixFollowup } from '@/lib/pix-followup'
 import { evaluateIsabelaForwardOnlyEvent } from '@/lib/isabela-forward-only-policy'
 import { hasApprovedPurchaseForOrder } from '@/lib/order-paid-check'
+import { runAutomationEngineForPlatform, runAutomationStopsForPlatform } from '@/lib/automations/platform-engine'
 
 // ─── Tipos do payload Kiwify ─────────────────────────────────────────────────
 // Fonte: docs.kiwify.com.br, exemplos oficiais de payload e captura real do
@@ -787,6 +788,16 @@ export async function POST(
       if (mappedType === 'compra_aprovada' && draft.phone) {
         await cancelPixFollowupsForPayment({ companyId: company.id, phone: draft.phone, transactionId: draft.transactionId })
       }
+      if (!isIsabela) {
+        await runAutomationStopsForPlatform({
+          platform: 'kiwify',
+          company: { id: company.id, slug: company.slug },
+          payload: item,
+          transactionId: draft.transactionId,
+          phone: draft.phone,
+          productId: draft.productId,
+        })
+      }
       await logReceived({
         companyId: company.id, slug, event: eventLabel, processed: false,
         skipReason: 'duplicate_transaction', rawBody: rawForLog, headers: headersObj,
@@ -823,7 +834,7 @@ export async function POST(
         await db.update(messageJobs).set({
           status: 'cancelled',
           error: 'Pagamento confirmado antes da execução do follow-up de recuperação',
-        }).where(and(inArray(messageJobs.leadId, leadIds), inArray(messageJobs.status, ['pending', 'processing'])))
+        }).where(and(inArray(messageJobs.leadId, leadIds), inArray(messageJobs.status, ['pending', 'processing']), isNull(messageJobs.automationEnrollmentId)))
         for (const boletoJob of boletoJobsToCancel) {
           if (boletoJob.leadId != null) {
             await auditBoletoFollowup({
@@ -1160,6 +1171,17 @@ export async function POST(
           if (!pixResult.scheduled) followupSkipReason = `pix_followup_nao_agendado:${pixResult.reason}`
         }
       }
+    }
+
+    // Motor de automações de venda (fatia 7): depois do fluxo legado, nunca derruba o webhook. Isabela fica no fluxo antigo.
+    if (!isIsabela) {
+      await runAutomationEngineForPlatform({
+        platform: 'kiwify',
+        company: { id: company.id, slug: company.slug },
+        leadId: lead.id,
+        legacySequenceMatched: sequence !== null,
+        payload: item,
+      })
     }
 
     // Notificação interna (fire-and-forget).

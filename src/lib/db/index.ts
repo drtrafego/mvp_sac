@@ -383,6 +383,32 @@ export function ensureSchema(client: any): Promise<void> {
           CREATE INDEX IF NOT EXISTS message_jobs_automation_rule_created_idx
             ON message_jobs (automation_rule_id, created_at) WHERE automation_rule_id IS NOT NULL
         `
+        await client`
+          CREATE TABLE IF NOT EXISTS automation_event_tokens (
+            id SERIAL PRIMARY KEY,
+            company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            token_hash TEXT NOT NULL,
+            token_prefix TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'ativo',
+            exige_consentimento BOOLEAN NOT NULL DEFAULT TRUE,
+            rate_window_start TIMESTAMPTZ,
+            rate_count INTEGER NOT NULL DEFAULT 0,
+            last_used_at TIMESTAMPTZ,
+            created_by TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            revoked_at TIMESTAMPTZ,
+            CONSTRAINT automation_event_tokens_status_check CHECK (status IN ('ativo','revogado'))
+          )
+        `
+        await client`
+          CREATE UNIQUE INDEX IF NOT EXISTS automation_event_tokens_hash_unique
+            ON automation_event_tokens (token_hash)
+        `
+        await client`
+          CREATE UNIQUE INDEX IF NOT EXISTS automation_event_tokens_company_active_unique
+            ON automation_event_tokens (company_id)
+            WHERE status = 'ativo'
+        `
 
         await Promise.allSettled([
           // recovery_leads

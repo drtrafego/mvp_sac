@@ -1338,6 +1338,26 @@ export const automationEnrollments = pgTable('automation_enrollments', {
   check('automation_enrollments_stop_reason_check', sql`${table.status} <> 'interrompida' or ${table.stopReason} is not null`),
 ])
 
+// Chaves da API de eventos das Automações de venda (fatia 8). Só o hash fica no banco.
+export const automationEventTokens = pgTable('automation_event_tokens', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }).notNull(),
+  tokenHash: text('token_hash').notNull(),
+  tokenPrefix: text('token_prefix').notNull(),
+  status: text('status').notNull().default('ativo'),
+  exigeConsentimento: boolean('exige_consentimento').notNull().default(true),
+  rateWindowStart: timestamp('rate_window_start', { withTimezone: true }),
+  rateCount: integer('rate_count').notNull().default(0),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  createdBy: text('created_by'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+}, table => [
+  uniqueIndex('automation_event_tokens_hash_unique').on(table.tokenHash),
+  uniqueIndex('automation_event_tokens_company_active_unique').on(table.companyId).where(sql`${table.status} = 'ativo'`),
+  check('automation_event_tokens_status_check', sql`${table.status} in ('ativo','revogado')`),
+])
+
 // Saúde operacional por empresa. A linha atual é atualizada a cada leitura do
 // painel; incidentes ficam separados para preservar o começo e a recuperação
 // de cada falha sem guardar segredos ou payloads de dependências.

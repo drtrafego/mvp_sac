@@ -63,7 +63,7 @@ export function ProductTable({ initialProducts }: ProductTableProps) {
   if (products.length === 0) {
     return (
       <div className="rounded-2xl border border-line-subtle bg-surface-raised p-6 text-body text-fg-muted">
-        Nenhum produto ainda. Assim que a Hotmart, a Kiwify, a Greenn ou a Zouti enviar um evento de
+        Nenhum produto ainda. Assim que uma plataforma de pagamento ou a sua API enviar um evento de
         compra, o produto aparece nesta lista automaticamente.
       </div>
     )

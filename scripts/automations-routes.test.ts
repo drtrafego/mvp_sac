@@ -950,7 +950,7 @@ describe('rotas /api/automacoes — integração PGlite', () => {
     assert.equal(res.status, 200)
     assert.equal(res.headers.get('cache-control'), 'no-store')
     const catalog = await res.json()
-    assert.equal(catalog.plataformas.length, 4)
+    assert.equal(catalog.plataformas.length, 5)
     assert.equal(catalog.gatilhos.length, 6)
     assert.equal(catalog.variaveisLead.length, 19)
     assert.equal(catalog.whatsappProvider, 'meta')

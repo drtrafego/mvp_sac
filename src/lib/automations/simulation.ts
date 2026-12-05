@@ -147,22 +147,11 @@ function describeDeferralReason(
 }
 
 function buildSimulationLead(input: SimulationInput): TemplateLead {
-  const lead = buildExampleLead(input.flow.gatilho.evento, {
+  return buildExampleLead(input.flow.gatilho.evento, {
     productName: input.produto?.nome ?? null,
     now: input.now,
+    platform: input.flow.gatilho.plataforma,
   })
-
-  // A Hotmart não envia validade do boleto nem link de checkout hoje; zeramos na simulação
-  // para refletir o cancelamento real no motor caso a mensagem use essas variáveis.
-  if (input.flow.gatilho.plataforma === 'hotmart' || input.flow.gatilho.plataforma === null) {
-    return {
-      ...lead,
-      boletoExpiry: null,
-      checkoutUrl: null,
-    }
-  }
-
-  return lead
 }
 
 function simulateScenario(

@@ -1,6 +1,6 @@
 import { SUPPORTED_VARIABLES } from '@/lib/lead-template-variables'
 
-export const AUTOMATION_PLATFORMS = ['hotmart', 'kiwify', 'greenn', 'zouti'] as const
+export const AUTOMATION_PLATFORMS = ['hotmart', 'kiwify', 'greenn', 'zouti', 'api_propria'] as const
 export type AutomationPlatform = (typeof AUTOMATION_PLATFORMS)[number]
 
 export const AUTOMATION_TRIGGERS = [
@@ -44,6 +44,7 @@ export const AUTOMATION_PLATFORMS_CATALOG: readonly PlatformCatalogItem[] = [
   { valor: 'kiwify', rotulo: 'Kiwify' },
   { valor: 'greenn', rotulo: 'Greenn' },
   { valor: 'zouti', rotulo: 'Zouti' },
+  { valor: 'api_propria', rotulo: 'API própria' },
 ] as const
 
 export const AUTOMATION_TRIGGERS_CATALOG: readonly TriggerCatalogItem[] = [
@@ -80,7 +81,7 @@ export const AUTOMATION_TRIGGERS_CATALOG: readonly TriggerCatalogItem[] = [
     rotulo: 'Compra cancelada',
     descricao: 'Dispara quando uma compra é cancelada ou expira.',
     recuperacao: true,
-    plataformas: AUTOMATION_PLATFORMS,
+    plataformas: ['hotmart', 'zouti', 'api_propria'],
   },
   {
     valor: 'compra_aprovada',
@@ -222,6 +223,12 @@ export const VARIABLE_AVAILABILITY: Record<
 
 const HOTMART_MISSING_DATA_WARNING =
   'A Hotmart não manda este dado hoje; a mensagem pode sair sem ele.'
+const GREENN_MISSING_DATA_WARNING =
+  'A Greenn não manda este dado hoje; a mensagem pode sair sem ele.'
+const ZOUTI_MISSING_DATA_WARNING =
+  'A Zouti não manda este dado hoje; a mensagem pode sair sem ele.'
+const ANY_PLATFORM_MISSING_DATA_WARNING =
+  'Algumas plataformas não mandam este dado; a mensagem pode sair sem ele.'
 
 export const PLATFORM_VARIABLE_WARNINGS: Record<
   AutomationPlatform | 'qualquer',
@@ -232,12 +239,22 @@ export const PLATFORM_VARIABLE_WARNINGS: Record<
     '{boleto_validade}': HOTMART_MISSING_DATA_WARNING,
   },
   qualquer: {
-    '{link_checkout}': HOTMART_MISSING_DATA_WARNING,
-    '{boleto_validade}': HOTMART_MISSING_DATA_WARNING,
+    '{link_checkout}': ANY_PLATFORM_MISSING_DATA_WARNING,
+    '{boleto_validade}': ANY_PLATFORM_MISSING_DATA_WARNING,
   },
-  kiwify: {},
-  greenn: {},
-  zouti: {},
+  kiwify: {
+    '{link_checkout}':
+      'A Kiwify só manda o link de compra no carrinho abandonado; nos outros eventos a mensagem pode sair sem ele.',
+  },
+  greenn: {
+    '{link_checkout}': GREENN_MISSING_DATA_WARNING,
+    '{boleto_validade}': GREENN_MISSING_DATA_WARNING,
+  },
+  zouti: {
+    '{link_checkout}': ZOUTI_MISSING_DATA_WARNING,
+    '{boleto_validade}': ZOUTI_MISSING_DATA_WARNING,
+  },
+  api_propria: {},
 }
 
 export const LEGACY_SEQUENCE_HREF_BY_EVENT: Record<string, string> = {
@@ -274,6 +291,16 @@ export function getTriggerLabel(trigger: string): string {
 
 export function isRecoveryTrigger(trigger: AutomationTrigger): boolean {
   return TRIGGER_BY_VALUE.get(trigger)?.recuperacao ?? true
+}
+
+export function isTriggerAvailableOnPlatform(
+  trigger: AutomationTrigger,
+  platform: AutomationPlatform | null,
+): boolean {
+  const item = TRIGGER_BY_VALUE.get(trigger)
+  if (!item) return false
+  if (platform === null) return item.plataformas.length > 0
+  return item.plataformas.includes(platform)
 }
 
 export function getVariableAvailability(

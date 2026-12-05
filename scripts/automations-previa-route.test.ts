@@ -334,6 +334,39 @@ describe('rotas /api/automacoes/previa e /api/automacoes/produtos/[id] — contr
     assert.equal(fetchCallCount, 0)
   })
 
+  test('fonte ficticio por plataforma usa o id de transação da plataforma e zera os campos que ela não manda', async () => {
+    const casos = [
+      { plataforma: 'kiwify', transacao: 'KW00000000000' },
+      { plataforma: 'greenn', transacao: 'GR00000000000' },
+      { plataforma: 'zouti', transacao: 'ZT00000000000' },
+      { plataforma: 'hotmart', transacao: 'HP00000000000' },
+    ] as const
+    for (const caso of casos) {
+      const res = await previaRoute.POST(
+        jsonRequest('http://localhost/api/automacoes/previa', 'POST', {
+          gatilho: { plataforma: caso.plataforma, evento: 'boleto_gerado', produtoIds: [] },
+          fonte: 'ficticio',
+          etapa: {
+            chave: STEP_TEXT_KEY,
+            esperarMinutos: 30,
+            ativo: true,
+            tipo: 'texto',
+            texto: 'Boleto: {boleto_url}',
+          },
+        }),
+      )
+      assert.equal(res.status, 200, caso.plataforma)
+      const data = (await res.json()) as {
+        exemplo: { campos: Record<string, string | null> }
+        renderizado: { faltando: string[] }
+      }
+      assert.equal(data.exemplo.campos.transactionId, caso.transacao, caso.plataforma)
+      assert.equal(data.exemplo.campos.boletoExpiry, null, caso.plataforma)
+      assert.equal(data.exemplo.campos.checkoutUrl, null, caso.plataforma)
+      assert.deepEqual(data.renderizado.faltando, [], caso.plataforma)
+    }
+  })
+
   test('contrato estático: rotas usam requireCompanyRole("admin"), não leem companyId da requisição e não escrevem em message_jobs', () => {
     const routeFiles = [
       new URL('../src/app/api/automacoes/previa/route.ts', import.meta.url),

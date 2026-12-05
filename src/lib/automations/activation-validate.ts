@@ -2,16 +2,18 @@ import { sequenceMatchesProduct } from '@/lib/recovery-sequence'
 import {
   getLegacySequenceHref,
   getPlatformLabel,
+  getTriggerLabel,
   type AutomationTrigger,
 } from './catalog'
+import { isTriggerAvailableOnPlatform } from './platform-events'
 import { AUTOMATION_CART_ENABLED } from './constants'
 import type { EngineStatus } from './engine-status'
 import { templateMapKey } from './mapping'
 import type { FlowSave } from './schemas'
 import type { Problema } from './validate'
 
-// Quando o motor ganhar outra plataforma além da Hotmart, basta acrescentar aqui.
-export const ENGINE_PLATFORMS = ['hotmart'] as const
+// Plataformas integradas ao motor de automações de venda.
+export const ENGINE_PLATFORMS = ['hotmart', 'kiwify', 'greenn', 'zouti', 'api_propria'] as const
 
 // Mesmo mapa usado pelo legado e pela exclusividade R2 da fatia 4
 // (compra_cancelada compartilha a sequência 'cartao_recusado' do legado).
@@ -103,7 +105,8 @@ export function validateActivation(input: ActivationValidationInput): Problema[]
       gravidade: 'aviso',
       bloco: 'gatilho',
       campo: 'plataforma',
-      mensagem: 'Vale para qualquer plataforma, mas só a Hotmart tem motor hoje.',
+      mensagem:
+        'Vale para qualquer plataforma: Hotmart, Kiwify, Greenn, Zouti e API própria. Se quiser só uma, escolha no gatilho.',
     })
   } else if (!(ENGINE_PLATFORMS as readonly string[]).includes(plataforma)) {
     problemas.push({
@@ -111,7 +114,17 @@ export function validateActivation(input: ActivationValidationInput): Problema[]
       gravidade: 'erro',
       bloco: 'gatilho',
       campo: 'plataforma',
-      mensagem: `A plataforma ${getPlatformLabel(plataforma)} ainda não tem motor de automações ativo. Escolha Hotmart para ativar.`,
+      mensagem: `A plataforma ${getPlatformLabel(plataforma)} ainda não tem motor de automações ativo.`,
+    })
+  }
+
+  if (!isTriggerAvailableOnPlatform(input.flow.gatilho.evento, plataforma)) {
+    problemas.push({
+      codigo: 'GATILHO_INDISPONIVEL_NA_PLATAFORMA',
+      gravidade: 'erro',
+      bloco: 'gatilho',
+      campo: 'evento',
+      mensagem: `O gatilho ${getTriggerLabel(input.flow.gatilho.evento)} não existe na ${getPlatformLabel(plataforma)}. Troque o gatilho ou a plataforma.`,
     })
   }
 

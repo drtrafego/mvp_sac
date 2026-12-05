@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { checkoutProducts } from '@/lib/db/schema'
 
-export const CHECKOUT_PLATFORMS = ['hotmart', 'kiwify', 'greenn', 'zouti'] as const
+export const CHECKOUT_PLATFORMS = ['hotmart', 'kiwify', 'greenn', 'zouti', 'api_propria'] as const
 export type CheckoutPlatform = (typeof CHECKOUT_PLATFORMS)[number]
 
 export function normalizeProductKey(value: unknown): string | null {
@@ -54,7 +54,7 @@ export async function backfillCheckoutProductsFromLeads(companyId: number): Prom
       COALESCE(min(created_at), now()), COALESCE(max(created_at), now())
     FROM recovery_leads
     WHERE company_id = ${companyId}
-      AND platform IN ('hotmart', 'kiwify', 'greenn', 'zouti')
+      AND platform IN ('hotmart', 'kiwify', 'greenn', 'zouti', 'api_propria')
       AND product_id IS NOT NULL AND product_id <> '' AND length(product_id) <= 200
     GROUP BY company_id, platform, product_id
     ON CONFLICT (company_id, platform, external_id) DO UPDATE SET

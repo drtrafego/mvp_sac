@@ -12,7 +12,8 @@ import {
 import { OPT_OUT_PAUSE_REASONS } from '@/lib/message-job-class'
 import { hasApprovedPurchaseForOrder } from '@/lib/order-paid-check'
 import { formatBrazilianPhone } from '@/lib/phone'
-import { isRecoveryTrigger, type AutomationTrigger } from './catalog'
+import { isRecoveryTrigger, type AutomationPlatform, type AutomationTrigger } from './catalog'
+import { PLATFORM_EVENT_TIME_SOURCE } from './platform-events'
 import {
   AUTOMATION_CART_ENABLED,
   AUTOMATION_IDEMPOTENCY_PREFIX,
@@ -56,6 +57,7 @@ export type EnrollSkipReason =
   | 'opt_out'
   | 'pedido_ja_pago'
   | 'carrinho_bloqueado'
+  | 'cobranca_vencida'
 
 export type EnrollOutcome =
   | {
@@ -78,6 +80,10 @@ export interface EnrollFromHotmartEventInput {
   env?: Record<string, string | undefined>
   /** Injeção apenas para teste controlado (ENR-23); em produção prevalece AUTOMATION_CART_ENABLED (false). */
   cartEnabled?: boolean
+}
+
+export type EnrollFromPlatformEventInput = EnrollFromHotmartEventInput & {
+  platform: AutomationPlatform
 }
 
 export interface CancelEnrollmentsOnStopInput {
@@ -175,7 +181,7 @@ function extractRows<T>(result: unknown): T[] {
  * Resume um erro para log sem nunca expor parâmetros SQL ("params: ...") que poderiam
  * carregar telefone, nome, e-mail ou links do payload.
  */
-function safeErrorSummary(error: unknown): string {
+export function safeErrorSummary(error: unknown): string {
   if (error instanceof Error) {
     const cause = (error as { cause?: unknown }).cause
     if (cause instanceof Error && cause.message) {
@@ -281,8 +287,8 @@ export async function hasPhoneOptOut(companyId: number, phone: string): Promise<
  * Inscreve um evento da Hotmart na regra ativa mais específica da empresa e agenda todos
  * os jobs em uma única instrução SQL com CTE (atômica no neon-http e no PGlite, D-B3).
  */
-export async function enrollFromHotmartEvent(
-  input: EnrollFromHotmartEventInput,
+export async function enrollFromPlatformEvent(
+  input: EnrollFromPlatformEventInput,
 ): Promise<EnrollOutcome> {
   const env = input.env ?? process.env
 
@@ -315,9 +321,11 @@ export async function enrollFromHotmartEvent(
   // 4. Data de ocorrência do evento (S7): sem data falha fechado; > 5 min no futuro vira now.
   const now = input.now ?? new Date()
   const rawEventAt =
-    input.trigger === 'compra_aprovada'
-      ? (input.lead.approvedDate ?? input.lead.orderDate)
-      : input.lead.orderDate
+    PLATFORM_EVENT_TIME_SOURCE[input.platform] === 'recebimento'
+      ? input.lead.createdAt
+      : input.trigger === 'compra_aprovada'
+        ? (input.lead.approvedDate ?? input.lead.orderDate)
+        : input.lead.orderDate
   const parsedEventAt =
     rawEventAt instanceof Date ? rawEventAt : rawEventAt ? new Date(rawEventAt) : null
 
@@ -334,6 +342,28 @@ export async function enrollFromHotmartEvent(
     parsedEventAt.getTime() > now.getTime() + FUTURE_EVENT_CLAMP_MS
       ? new Date(now.getTime())
       : parsedEventAt
+
+  // Proteção contra replay de boleto ou Pix já vencido no recebimento (T6).
+  const rawExpiry =
+    input.trigger === 'boleto_gerado'
+      ? input.lead.boletoExpiry
+      : input.trigger === 'pix_gerado'
+        ? input.lead.pixExpiry
+        : null
+  const parsedExpiry =
+    rawExpiry instanceof Date ? rawExpiry : rawExpiry ? new Date(rawExpiry) : null
+  if (
+    parsedExpiry &&
+    !Number.isNaN(parsedExpiry.getTime()) &&
+    parsedExpiry.getTime() <= now.getTime()
+  ) {
+    return await recordEnrollSkipped({
+      companyId: input.company.id,
+      leadId: input.lead.id,
+      reason: 'cobranca_vencida',
+      trigger: input.trigger,
+    })
+  }
 
   // 5. Telefone válido (10 a 15 dígitos) normalizado para a forma canônica.
   const rawDigits = (input.lead.phone ?? '').replace(/\D/g, '')
@@ -364,7 +394,7 @@ export async function enrollFromHotmartEvent(
         eq(automationRules.companyId, input.company.id),
         eq(automationRules.status, 'ativa'),
         eq(automationRules.triggerEvent, input.trigger),
-        or(isNull(automationRules.platform), eq(automationRules.platform, 'hotmart')),
+        or(isNull(automationRules.platform), eq(automationRules.platform, input.platform)),
       ),
     )
 
@@ -386,7 +416,7 @@ export async function enrollFromHotmartEvent(
       .where(
         and(
           eq(checkoutProducts.companyId, input.company.id),
-          eq(checkoutProducts.platform, 'hotmart'),
+          eq(checkoutProducts.platform, input.platform),
           eq(checkoutProducts.externalId, productExternalId),
         ),
       )
@@ -394,7 +424,7 @@ export async function enrollFromHotmartEvent(
     productRowId = productRow?.id ?? null
   }
 
-  const picked = pickBestRule(candidateRules, { platform: 'hotmart', productRowId })
+  const picked = pickBestRule(candidateRules, { platform: input.platform, productRowId })
   if (picked.kind === 'none') {
     return await recordEnrollSkipped({
       companyId: input.company.id,
@@ -584,7 +614,7 @@ export async function enrollFromHotmartEvent(
         ${rule.id},
         ${rule.version},
         ${input.lead.id},
-        'hotmart',
+        ${input.platform},
         ${input.trigger},
         ${phone},
         ${transactionId},
@@ -690,6 +720,15 @@ export async function enrollFromHotmartEvent(
 }
 
 /**
+ * Wrapper de compatibilidade para a rota e os testes da Hotmart (fatia 4).
+ */
+export async function enrollFromHotmartEvent(
+  input: EnrollFromHotmartEventInput,
+): Promise<EnrollOutcome> {
+  return enrollFromPlatformEvent({ ...input, platform: 'hotmart' })
+}
+
+/**
  * Interrompe inscrições ativas da empresa e cancela seus jobs pendentes/em processamento
  * em uma única instrução SQL com CTE (3 estágios). Nunca toca jobs já enviados/falhos nem legados.
  */
@@ -720,7 +759,7 @@ export async function cancelEnrollmentsOnStop(
 
       const matchConditions: SQL[] = []
       if (tx) {
-        matchConditions.push(sql`e.transaction_id = ${tx}`)
+        matchConditions.push(sql`(e.platform = ${input.match.platform} AND e.transaction_id = ${tx})`)
       }
       if (variants.length > 0) {
         const variantsSql = sql.join(
@@ -767,8 +806,8 @@ export async function cancelEnrollmentsOnStop(
 
       let matchCondition: SQL
       if (tx) {
-        // Quando há transação, reembolso para somente a inscrição daquela transação (STP-5).
-        matchCondition = sql`e.transaction_id = ${tx}`
+        // Quando há transação, reembolso para somente a inscrição daquela transação na mesma plataforma (STP-5 / T9).
+        matchCondition = sql`(e.platform = ${input.match.platform} AND e.transaction_id = ${tx})`
       } else if (variants.length > 0) {
         const variantsSql = sql.join(
           variants.map(variant => sql`${variant}`),

@@ -48,6 +48,7 @@ export type ProblemaCodigo =
   | 'FLUXO_ANTIGO_PARCIAL'
   | 'EMPRESA_FORA_DO_MOTOR'
   | 'VARIAVEL_NAO_VEM_DA_PLATAFORMA'
+  | 'GATILHO_INDISPONIVEL_NA_PLATAFORMA'
 
 export interface Problema {
   codigo: ProblemaCodigo

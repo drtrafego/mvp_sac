@@ -3,13 +3,14 @@ import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'node:crypto'
 import { db } from '@/lib/db'
 import { companies, settings, recoverySequences, sequenceMessages, recoveryLeads, messageJobs, webhookReceived } from '@/lib/db/schema'
-import { eq, and, inArray, desc, sql } from 'drizzle-orm'
+import { eq, and, inArray, isNull, desc, sql } from 'drizzle-orm'
 import { sendWhatsAppMessage, formatBrazilianPhone } from '@/lib/whatsapp'
 import { selectRecoverySequence } from '@/lib/recovery-sequence'
 import { canScheduleAutomaticRecoverySequence, hasExplicitWhatsAppConsent } from '@/lib/recovery-sequence-policy'
 import { checkWebhookToken } from '@/lib/webhook-auth'
 import { maskedHeaders } from '@/lib/webhook-headers'
 import { cancelPixFollowupsForPayment, schedulePixFollowup } from '@/lib/pix-followup'
+import { runAutomationEngineForPlatform, runAutomationStopsForPlatform } from '@/lib/automations/platform-engine'
 
 // ─── Tipos do payload Zouti ──────────────────────────────────────────────────
 // Fonte: https://ajuda.zouti.com.br/pt-br/articles/9740950-como-configurar-webhook
@@ -507,6 +508,14 @@ export async function POST(
     if (mappedType === 'compra_aprovada' && phone) {
       await cancelPixFollowupsForPayment({ companyId: company.id, phone, transactionId })
     }
+    await runAutomationStopsForPlatform({
+      platform: 'zouti',
+      company: { id: company.id, slug: company.slug },
+      payload: body,
+      transactionId,
+      phone,
+      productId,
+    })
     await logReceived({
       companyId: company.id, slug, event: eventLabel, processed: false,
       skipReason: 'duplicate_transaction_merged', rawBody: body, headers: headersObj, leadId: lead.id,
@@ -528,7 +537,7 @@ export async function POST(
     if (leadsToCancel.length > 0) {
       const leadIds = leadsToCancel.map(l => l.id)
       await db.update(messageJobs).set({ status: 'cancelled' })
-        .where(and(inArray(messageJobs.leadId, leadIds), eq(messageJobs.status, 'pending')))
+        .where(and(inArray(messageJobs.leadId, leadIds), eq(messageJobs.status, 'pending'), isNull(messageJobs.automationEnrollmentId)))
 
       for (const leadId of leadIds) {
         const [lastSent] = await db
@@ -595,6 +604,15 @@ export async function POST(
     const [fullLead] = await db.select().from(recoveryLeads).where(eq(recoveryLeads.id, lead.id)).limit(1)
     if (fullLead) await schedulePixFollowup(fullLead)
   }
+
+  // Motor de automações de venda (fatia 7): depois do fluxo legado, nunca derruba o webhook.
+  await runAutomationEngineForPlatform({
+    platform: 'zouti',
+    company: { id: company.id, slug: company.slug },
+    leadId: lead.id,
+    legacySequenceMatched: sequence !== null,
+    payload: body,
+  })
 
   // Notificacao interna (fire-and-forget)
   if (config?.notificationPhone) {

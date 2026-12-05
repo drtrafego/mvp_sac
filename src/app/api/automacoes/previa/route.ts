@@ -250,7 +250,10 @@ export async function POST(request: Request): Promise<NextResponse> {
       exemplo = {
         origem: 'ficticio',
         descricao,
-        campos: buildExampleLead(body.gatilho.evento, { productName: firstProductName }),
+        campos: buildExampleLead(body.gatilho.evento, {
+          productName: firstProductName,
+          platform: body.gatilho.plataforma,
+        }),
       }
     }
 

@@ -5,6 +5,7 @@ import Link from 'next/link'
 import {
   AlertCircle,
   ExternalLink,
+  KeyRound,
   Loader2,
   Package,
   Plus,
@@ -36,6 +37,33 @@ import type {
   EngineState,
   LegacySequenceSummaryDto,
 } from './types'
+
+export const AUTOMATION_LIST_EMPTY_EXAMPLE =
+  'Ex.: avisar quando o boleto é gerado, mandar outra mensagem 1 dia depois e parar quando pagar.'
+
+export function AutomationListEmptyState({ onCreate }: { onCreate: () => void }) {
+  return (
+    <section className="rounded-2xl border border-line-subtle bg-surface-raised p-8 text-center space-y-4">
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-500/10 border border-violet-500/20 text-violet-700 dark:text-violet-300">
+        <Workflow size={22} aria-hidden="true" />
+      </div>
+      <div className="space-y-1.5 max-w-xl mx-auto">
+        <h2 className="text-h2 text-fg font-semibold">Nenhuma automação ainda</h2>
+        <p className="text-body text-fg-muted">{AUTOMATION_LIST_EMPTY_EXAMPLE}</p>
+      </div>
+      <div>
+        <Button
+          type="button"
+          onClick={onCreate}
+          className="focus-ring h-11 md:h-9 bg-brand-solid text-on-accent cursor-pointer"
+        >
+          <Plus size={15} aria-hidden="true" />
+          <span>Criar a primeira</span>
+        </Button>
+      </div>
+    </section>
+  )
+}
 
 function LoadingSkeletonGrid() {
   return (
@@ -255,6 +283,14 @@ export function AutomationList() {
               <span>Produtos e variáveis</span>
             </Link>
 
+            <Link
+              href="/automacoes/api"
+              className="focus-ring inline-flex items-center justify-center gap-2 h-11 md:h-9 px-3.5 rounded-[var(--r-md)] border border-line-subtle bg-surface-raised text-sm font-medium text-fg hover:bg-surface-inset transition-colors"
+            >
+              <KeyRound size={15} aria-hidden="true" />
+              <span>API de eventos</span>
+            </Link>
+
             <Button
               type="button"
               onClick={() => setNewDialogOpen(true)}
@@ -330,28 +366,7 @@ export function AutomationList() {
           </Button>
         </section>
       ) : automacoes.length === 0 ? (
-        <section className="rounded-2xl border border-line-subtle bg-surface-raised p-8 text-center space-y-4">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-500/10 border border-violet-500/20 text-violet-700 dark:text-violet-300">
-            <Workflow size={22} aria-hidden="true" />
-          </div>
-          <div className="space-y-1.5 max-w-xl mx-auto">
-            <h2 className="text-h2 text-fg font-semibold">Nenhuma automação ainda</h2>
-            <p className="text-body text-fg-muted">
-              Boleto gerado na Hotmart → mensagem 30 min depois → outra 1 dia depois → para quando
-              pagar.
-            </p>
-          </div>
-          <div>
-            <Button
-              type="button"
-              onClick={() => setNewDialogOpen(true)}
-              className="focus-ring h-11 md:h-9 bg-brand-solid text-on-accent cursor-pointer"
-            >
-              <Plus size={15} aria-hidden="true" />
-              <span>Criar a primeira</span>
-            </Button>
-          </div>
-        </section>
+        <AutomationListEmptyState onCreate={() => setNewDialogOpen(true)} />
       ) : (
         <section aria-label="Lista de automações de venda">
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">

@@ -1,12 +1,12 @@
 'use client'
 
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useMemo, useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { AlertCircle, Loader2 } from 'lucide-react'
 import {
   AUTOMATION_PLATFORMS_CATALOG,
-  AUTOMATION_TRIGGERS_CATALOG,
   getTriggerCatalogItem,
+  isTriggerAvailableOnPlatform,
   type AutomationPlatform,
   type AutomationTrigger,
 } from '@/lib/automations/catalog'
@@ -28,18 +28,202 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import {
+  getTriggerSelectOptions,
+  getUnavailableTriggerWarning,
+} from './trigger-panel'
 import type { ApiErrorPayload } from './types'
 
 const ANY_PLATFORM_VALUE = '__qualquer__'
+
+export const NEW_AUTOMATION_NAME_PLACEHOLDER = 'Ex.: Boleto gerado - Curso X'
 
 const PLATFORM_ITEMS: Record<string, string> = {
   [ANY_PLATFORM_VALUE]: 'Qualquer plataforma',
   ...Object.fromEntries(AUTOMATION_PLATFORMS_CATALOG.map(item => [item.valor, item.rotulo])),
 }
 
-const TRIGGER_ITEMS: Record<string, string> = Object.fromEntries(
-  AUTOMATION_TRIGGERS_CATALOG.map(item => [item.valor, item.rotulo]),
-)
+export interface NewAutomationDialogBodyProps {
+  nome: string
+  plataformaValue: string
+  evento: AutomationTrigger
+  nameError: string | null
+  serverError: string | null
+  submitting: boolean
+  onNomeChange: (value: string) => void
+  onPlataformaValueChange: (value: string) => void
+  onEventoChange: (value: AutomationTrigger) => void
+  onCancel: () => void
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void
+}
+
+export function NewAutomationDialogBody({
+  nome,
+  plataformaValue,
+  evento,
+  nameError,
+  serverError,
+  submitting,
+  onNomeChange,
+  onPlataformaValueChange,
+  onEventoChange,
+  onCancel,
+  onSubmit,
+}: NewAutomationDialogBodyProps) {
+  const nameId = useId()
+  const nameErrorId = useId()
+  const platformId = useId()
+  const triggerId = useId()
+  const triggerDescId = useId()
+  const triggerWarningId = useId()
+
+  const selectedPlatform: AutomationPlatform | null =
+    plataformaValue === ANY_PLATFORM_VALUE
+      ? null
+      : (plataformaValue as AutomationPlatform)
+
+  const selectedTrigger = getTriggerCatalogItem(evento)
+  const triggerOptions = useMemo(
+    () => getTriggerSelectOptions(selectedPlatform),
+    [selectedPlatform],
+  )
+  const triggerItems = useMemo<Record<string, string>>(
+    () => Object.fromEntries(triggerOptions.map(option => [option.valor, option.label])),
+    [triggerOptions],
+  )
+  const unavailableTriggerWarning = getUnavailableTriggerWarning(evento, selectedPlatform)
+
+  return (
+    <form onSubmit={onSubmit} className="space-y-4" noValidate>
+      <div className="space-y-1.5">
+        <Label htmlFor={nameId}>Nome da automação</Label>
+        <Input
+          id={nameId}
+          value={nome}
+          onChange={e => onNomeChange(e.target.value)}
+          maxLength={120}
+          placeholder={NEW_AUTOMATION_NAME_PLACEHOLDER}
+          autoFocus
+          disabled={submitting}
+          aria-invalid={Boolean(nameError)}
+          aria-describedby={nameError ? nameErrorId : undefined}
+          className="bg-surface-inset border-line-subtle h-11 md:h-9"
+        />
+        {nameError ? (
+          <p id={nameErrorId} role="alert" className="text-micro text-rose-800 dark:text-rose-200">
+            {nameError}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor={platformId}>Plataforma de pagamento</Label>
+        <Select
+          value={plataformaValue}
+          onValueChange={value => {
+            if (typeof value === 'string') onPlataformaValueChange(value)
+          }}
+          items={PLATFORM_ITEMS}
+          disabled={submitting}
+        >
+          <SelectTrigger
+            id={platformId}
+            className="w-full bg-surface-inset border-line-subtle h-11 md:h-9"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="bg-surface-overlay border-line-subtle">
+            {Object.entries(PLATFORM_ITEMS).map(([value, label]) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor={triggerId}>Quando disparar (evento)</Label>
+        <Select
+          value={evento}
+          onValueChange={value => {
+            if (typeof value !== 'string') return
+            const nextEvent = value as AutomationTrigger
+            if (!isTriggerAvailableOnPlatform(nextEvent, selectedPlatform)) return
+            onEventoChange(nextEvent)
+          }}
+          items={triggerItems}
+          disabled={submitting}
+        >
+          <SelectTrigger
+            id={triggerId}
+            aria-describedby={
+              unavailableTriggerWarning ? `${triggerDescId} ${triggerWarningId}` : triggerDescId
+            }
+            className="w-full bg-surface-inset border-line-subtle h-11 md:h-9"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="bg-surface-overlay border-line-subtle">
+            {triggerOptions.map(option => (
+              <SelectItem key={option.valor} value={option.valor} disabled={option.disabled}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p id={triggerDescId} className="text-micro text-fg-subtle">
+          {selectedTrigger.descricao}
+        </p>
+        {unavailableTriggerWarning ? (
+          <p
+            id={triggerWarningId}
+            role="status"
+            className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-micro text-amber-800 dark:text-amber-200 leading-relaxed"
+          >
+            {unavailableTriggerWarning}
+          </p>
+        ) : null}
+      </div>
+
+      {serverError ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-micro text-rose-800 dark:text-rose-200"
+        >
+          <AlertCircle size={15} className="shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" aria-hidden="true" />
+          <span>{serverError}</span>
+        </div>
+      ) : null}
+
+      <DialogFooter>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onCancel}
+          disabled={submitting}
+          className="h-11 md:h-9"
+        >
+          Cancelar
+        </Button>
+        <Button
+          type="submit"
+          disabled={submitting}
+          className="h-11 md:h-9 bg-brand-solid text-on-accent cursor-pointer"
+        >
+          {submitting ? (
+            <>
+              <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+              Criando...
+            </>
+          ) : (
+            'Criar e abrir'
+          )}
+        </Button>
+      </DialogFooter>
+    </form>
+  )
+}
 
 export interface NewAutomationDialogProps {
   open: boolean
@@ -48,11 +232,6 @@ export interface NewAutomationDialogProps {
 
 export function NewAutomationDialog({ open, onOpenChange }: NewAutomationDialogProps) {
   const router = useRouter()
-  const nameId = useId()
-  const nameErrorId = useId()
-  const platformId = useId()
-  const triggerId = useId()
-  const triggerDescId = useId()
 
   const [nome, setNome] = useState('')
   const [plataformaValue, setPlataformaValue] = useState<string>('hotmart')
@@ -76,8 +255,6 @@ export function NewAutomationDialog({ open, onOpenChange }: NewAutomationDialogP
     }
     onOpenChange(nextOpen)
   }
-
-  const selectedTrigger = getTriggerCatalogItem(evento)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -146,125 +323,22 @@ export function NewAutomationDialog({ open, onOpenChange }: NewAutomationDialogP
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          <div className="space-y-1.5">
-            <Label htmlFor={nameId}>Nome da automação</Label>
-            <Input
-              id={nameId}
-              value={nome}
-              onChange={e => {
-                setNome(e.target.value)
-                if (nameError) setNameError(null)
-              }}
-              maxLength={120}
-              placeholder="Ex.: Boleto Hotmart — Curso X"
-              autoFocus
-              disabled={submitting}
-              aria-invalid={Boolean(nameError)}
-              aria-describedby={nameError ? nameErrorId : undefined}
-              className="bg-surface-inset border-line-subtle h-11 md:h-9"
-            />
-            {nameError ? (
-              <p id={nameErrorId} role="alert" className="text-micro text-rose-600 dark:text-rose-400">
-                {nameError}
-              </p>
-            ) : null}
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor={platformId}>Plataforma de pagamento</Label>
-            <Select
-              value={plataformaValue}
-              onValueChange={value => {
-                if (typeof value === 'string') setPlataformaValue(value)
-              }}
-              items={PLATFORM_ITEMS}
-              disabled={submitting}
-            >
-              <SelectTrigger
-                id={platformId}
-                className="w-full bg-surface-inset border-line-subtle h-11 md:h-9"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="bg-surface-overlay border-line-subtle">
-                {Object.entries(PLATFORM_ITEMS).map(([value, label]) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor={triggerId}>Quando disparar (evento)</Label>
-            <Select
-              value={evento}
-              onValueChange={value => {
-                if (typeof value === 'string') {
-                  setEvento(value as AutomationTrigger)
-                }
-              }}
-              items={TRIGGER_ITEMS}
-              disabled={submitting}
-            >
-              <SelectTrigger
-                id={triggerId}
-                aria-describedby={triggerDescId}
-                className="w-full bg-surface-inset border-line-subtle h-11 md:h-9"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="bg-surface-overlay border-line-subtle">
-                {AUTOMATION_TRIGGERS_CATALOG.map(item => (
-                  <SelectItem key={item.valor} value={item.valor}>
-                    {item.rotulo}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p id={triggerDescId} className="text-micro text-fg-subtle">
-              {selectedTrigger.descricao}
-            </p>
-          </div>
-
-          {serverError ? (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-micro text-rose-700 dark:text-rose-300"
-            >
-              <AlertCircle size={15} className="shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" aria-hidden="true" />
-              <span>{serverError}</span>
-            </div>
-          ) : null}
-
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => handleDialogOpenChange(false)}
-              disabled={submitting}
-              className="h-11 md:h-9"
-            >
-              Cancelar
-            </Button>
-            <Button
-              type="submit"
-              disabled={submitting}
-              className="h-11 md:h-9 bg-brand-solid text-on-accent cursor-pointer"
-            >
-              {submitting ? (
-                <>
-                  <Loader2 size={15} className="animate-spin" aria-hidden="true" />
-                  Criando...
-                </>
-              ) : (
-                'Criar e abrir'
-              )}
-            </Button>
-          </DialogFooter>
-        </form>
+        <NewAutomationDialogBody
+          nome={nome}
+          plataformaValue={plataformaValue}
+          evento={evento}
+          nameError={nameError}
+          serverError={serverError}
+          submitting={submitting}
+          onNomeChange={value => {
+            setNome(value)
+            if (nameError) setNameError(null)
+          }}
+          onPlataformaValueChange={setPlataformaValue}
+          onEventoChange={setEvento}
+          onCancel={() => handleDialogOpenChange(false)}
+          onSubmit={handleSubmit}
+        />
       </DialogContent>
     </Dialog>
   )

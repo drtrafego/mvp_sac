@@ -2,13 +2,15 @@ import { getInheritedPauseFields } from '@/lib/bot-pause'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { companies, settings, recoverySequences, sequenceMessages, recoveryLeads, messageJobs, webhookReceived } from '@/lib/db/schema'
-import { eq, and, inArray, desc, sql } from 'drizzle-orm'
+import { eq, and, inArray, isNull, desc, sql } from 'drizzle-orm'
 import { sendWhatsAppMessage, formatBrazilianPhone } from '@/lib/whatsapp'
 import { selectRecoverySequence } from '@/lib/recovery-sequence'
 import { canScheduleAutomaticRecoverySequence, hasExplicitWhatsAppConsent } from '@/lib/recovery-sequence-policy'
 import { checkWebhookToken } from '@/lib/webhook-auth'
 import { maskedHeaders } from '@/lib/webhook-headers'
 import { cancelPixFollowupsForPayment, schedulePixFollowup } from '@/lib/pix-followup'
+import { extractGreennStopContext } from '@/lib/automations/platform-events'
+import { runAutomationEngineForPlatform, runAutomationStopsForPlatform } from '@/lib/automations/platform-engine'
 
 type SaleMeta = { meta_key?: string; meta_value?: string }
 
@@ -200,6 +202,7 @@ export async function POST(
   }
 
   const mappedType = mapEventType(body)
+  if (!mappedType) await runAutomationStopsForPlatform({ platform: 'greenn', company: { id: company.id, slug: company.slug }, payload: body, ...extractGreennStopContext(body) })
   if (!mappedType) return NextResponse.json({ ok: true, skipped: true })
 
   const productId = body.product?.id?.toString() ?? null
@@ -289,6 +292,14 @@ export async function POST(
     if (mappedType === 'compra_aprovada' && phone) {
       await cancelPixFollowupsForPayment({ companyId: company.id, phone, transactionId })
     }
+    await runAutomationStopsForPlatform({
+      platform: 'greenn',
+      company: { id: company.id, slug: company.slug },
+      payload: body,
+      transactionId,
+      phone,
+      productId,
+    })
     return NextResponse.json({ ok: true, duplicate: true })
   }
 
@@ -306,7 +317,7 @@ export async function POST(
     if (leadsToCancel.length > 0) {
       const leadIds = leadsToCancel.map(l => l.id)
       await db.update(messageJobs).set({ status: 'cancelled' })
-        .where(and(inArray(messageJobs.leadId, leadIds), eq(messageJobs.status, 'pending')))
+        .where(and(inArray(messageJobs.leadId, leadIds), eq(messageJobs.status, 'pending'), isNull(messageJobs.automationEnrollmentId)))
 
       // Atribuição correta: verifica se alguma mensagem já foi enviada para cada lead
       for (const leadId of leadIds) {
@@ -372,6 +383,15 @@ export async function POST(
   if (mappedType === 'pix') {
     await schedulePixFollowup(lead)
   }
+
+  // Motor de automações de venda (fatia 7): depois do fluxo legado, nunca derruba o webhook.
+  await runAutomationEngineForPlatform({
+    platform: 'greenn',
+    company: { id: company.id, slug: company.slug },
+    leadId: lead.id,
+    legacySequenceMatched: sequence !== null,
+    payload: body,
+  })
 
   // Notificação interna (fire-and-forget)
   if (config?.notificationPhone) {

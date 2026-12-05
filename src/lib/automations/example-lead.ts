@@ -1,7 +1,56 @@
 import type { TemplateLead } from '@/lib/lead-template-variables'
-import type { AutomationTrigger } from './catalog'
+import type { AutomationPlatform, AutomationTrigger } from './catalog'
 
 const DAY_MS = 24 * 60 * 60 * 1000
+
+export interface PlatformExampleGapRule {
+  zeroBoletoExpiry: boolean
+  zeroCheckoutUrl: boolean
+  keepCheckoutUrlOnTriggers?: readonly AutomationTrigger[]
+}
+
+export const EXAMPLE_TRANSACTION_ID_BY_PLATFORM: Record<AutomationPlatform, string> = {
+  hotmart: 'HP00000000000',
+  kiwify: 'KW00000000000',
+  greenn: 'GR00000000000',
+  zouti: 'ZT00000000000',
+  api_propria: 'AP00000000000',
+}
+
+/**
+ * Campos que cada plataforma não manda hoje (conservador), zerados na prévia e na simulação
+ * para refletir o que o cliente realmente receberá quando a plataforma é informada.
+ */
+export const PLATFORM_EXAMPLE_GAPS: Record<
+  AutomationPlatform | 'qualquer',
+  PlatformExampleGapRule
+> = {
+  hotmart: {
+    zeroBoletoExpiry: true,
+    zeroCheckoutUrl: true,
+  },
+  kiwify: {
+    zeroBoletoExpiry: true,
+    zeroCheckoutUrl: true,
+    keepCheckoutUrlOnTriggers: ['carrinho_abandonado'],
+  },
+  greenn: {
+    zeroBoletoExpiry: true,
+    zeroCheckoutUrl: true,
+  },
+  zouti: {
+    zeroBoletoExpiry: true,
+    zeroCheckoutUrl: true,
+  },
+  api_propria: {
+    zeroBoletoExpiry: false,
+    zeroCheckoutUrl: false,
+  },
+  qualquer: {
+    zeroBoletoExpiry: true,
+    zeroCheckoutUrl: true,
+  },
+}
 
 const RECOVERY_EVENT_TYPE_BY_TRIGGER: Record<AutomationTrigger, string | null> = {
   boleto_gerado: 'boleto',
@@ -199,10 +248,17 @@ export function buildExampleLead(
   options?: {
     productName?: string | null
     now?: Date
+    platform?: AutomationPlatform | null
   },
 ): TemplateLead {
   const now = options?.now ?? new Date()
   const productName = options?.productName?.trim() || 'Curso X'
+  const hasPlatformOption = options !== undefined && options.platform !== undefined
+  const platform = options?.platform ?? null
+  const transactionId =
+    platform !== null
+      ? (EXAMPLE_TRANSACTION_ID_BY_PLATFORM[platform] ?? 'HP00000000000')
+      : 'HP00000000000'
 
   const base: TemplateLead = {
     name: 'Maria Silva',
@@ -210,7 +266,7 @@ export function buildExampleLead(
     phone: '5511999990000',
     productName,
     productValue: '49700',
-    transactionId: 'HP00000000000',
+    transactionId,
     cpfCnpj: '000.000.000-00',
     city: 'São Paulo',
     state: 'SP',
@@ -225,9 +281,10 @@ export function buildExampleLead(
     affiliateCode: null,
   }
 
+  let lead: TemplateLead
   switch (trigger) {
     case 'boleto_gerado':
-      return {
+      lead = {
         ...base,
         paymentType: 'boleto',
         installments: '1',
@@ -236,38 +293,58 @@ export function buildExampleLead(
         boletoExpiry: addDaysIso(now, 3),
         checkoutUrl: 'https://exemplo.com/checkout/123',
       }
+      break
     case 'pix_gerado':
-      return {
+      lead = {
         ...base,
         paymentType: 'pix',
         pixCode: '00020126580014br.gov.bcb.pix0136exemplo',
         pixExpiry: addDaysIso(now, 1),
         checkoutUrl: 'https://exemplo.com/checkout/123',
       }
+      break
     case 'carrinho_abandonado':
-      return {
+      lead = {
         ...base,
         checkoutUrl: 'https://exemplo.com/checkout/123',
       }
+      break
     case 'cartao_recusado':
-      return {
+      lead = {
         ...base,
         paymentType: 'credit_card',
         installments: '1',
         checkoutUrl: 'https://exemplo.com/checkout/123',
       }
+      break
     case 'compra_cancelada':
-      return {
+      lead = {
         ...base,
         paymentType: 'credit_card',
         checkoutUrl: 'https://exemplo.com/checkout/123',
       }
+      break
     case 'compra_aprovada':
-      return {
+      lead = {
         ...base,
         paymentType: 'credit_card',
         installments: '1',
       }
+      break
+  }
+
+  if (!hasPlatformOption) {
+    return lead
+  }
+
+  const gap = PLATFORM_EXAMPLE_GAPS[platform ?? 'qualquer']
+  const shouldZeroCheckout =
+    gap.zeroCheckoutUrl && !(gap.keepCheckoutUrlOnTriggers?.includes(trigger) ?? false)
+
+  return {
+    ...lead,
+    ...(gap.zeroBoletoExpiry ? { boletoExpiry: null } : {}),
+    ...(shouldZeroCheckout ? { checkoutUrl: null } : {}),
   }
 }
 

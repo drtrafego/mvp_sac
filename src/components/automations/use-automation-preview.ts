@@ -52,6 +52,54 @@ const PREVIEW_DEBOUNCE_MS = 400
 const EMPTY_PRODUCTS: readonly ClientCheckoutProduct[] = []
 
 /**
+ * Monta o fallback imediato local da prévia usando o exemplo fictício da plataforma do gatilho.
+ */
+export function buildLocalPreviewFallback(input: {
+  gatilho: Trigger
+  produtosCatalogo?: readonly ClientCheckoutProduct[]
+  fonte: PreviewSource
+  now?: Date
+}): {
+  exemplo: PreviewExample
+  variaveisProduto: Record<string, string>
+} {
+  const { gatilho, fonte } = input
+  const produtosCatalogo = input.produtosCatalogo ?? EMPTY_PRODUCTS
+  const byId = new Map(produtosCatalogo.map(product => [product.id, product]))
+  const orderedSelected: ClientCheckoutProduct[] = []
+  for (const id of gatilho.produtoIds) {
+    const found = byId.get(id)
+    if (found) orderedSelected.push(found)
+  }
+
+  const firstProductName = orderedSelected[0]?.name ?? orderedSelected[0]?.externalId ?? null
+  const variaveisProduto = computeSharedProductVariables(orderedSelected)
+  const recoveryEvent = triggerToRecoveryEventType(gatilho.evento)
+
+  const descricao =
+    fonte === 'ficticio'
+      ? 'Dados de exemplo'
+      : recoveryEvent === null
+        ? 'Dados de exemplo (este evento usa dados fictícios na prévia)'
+        : orderedSelected.length > 0
+          ? 'Dados de exemplo (buscando último lead deste produto...)'
+          : 'Dados de exemplo (buscando último lead deste evento...)'
+
+  return {
+    exemplo: {
+      origem: 'ficticio',
+      descricao,
+      campos: buildExampleLead(gatilho.evento, {
+        productName: firstProductName,
+        now: input.now,
+        platform: gatilho.plataforma,
+      }),
+    },
+    variaveisProduto,
+  }
+}
+
+/**
  * Busca POST /api/automacoes/previa com debounce de 400 ms e AbortController
  * sempre que gatilho, produtos escolhidos ou fonte mudam. Guarda exemplo e
  * variaveisProduto para renderizar localmente a cada tecla via render.ts.
@@ -73,39 +121,20 @@ export function useAutomationPreview({
   const localFallback = useMemo<{
     exemplo: PreviewExample
     variaveisProduto: Record<string, string>
-  }>(() => {
-    const byId = new Map(produtosCatalogo.map(product => [product.id, product]))
-    const orderedSelected: ClientCheckoutProduct[] = []
-    for (const id of gatilho.produtoIds) {
-      const found = byId.get(id)
-      if (found) orderedSelected.push(found)
-    }
-
-    const firstProductName = orderedSelected[0]?.name ?? orderedSelected[0]?.externalId ?? null
-    const variaveisProduto = computeSharedProductVariables(orderedSelected)
-    const recoveryEvent = triggerToRecoveryEventType(gatilho.evento)
-
-    const descricao =
-      fonte === 'ficticio'
-        ? 'Dados de exemplo'
-        : recoveryEvent === null
-          ? 'Dados de exemplo (este evento usa dados fictícios na prévia)'
-          : orderedSelected.length > 0
-            ? 'Dados de exemplo (buscando último lead deste produto...)'
-            : 'Dados de exemplo (buscando último lead deste evento...)'
-
-    return {
-      exemplo: {
-        origem: 'ficticio',
-        descricao,
-        campos: buildExampleLead(gatilho.evento, {
-          productName: firstProductName,
-          now: fallbackDate,
-        }),
-      },
-      variaveisProduto,
-    }
-  }, [fallbackDate, fonte, gatilho.evento, gatilho.produtoIds, produtosCatalogo])
+  }>(
+    () =>
+      buildLocalPreviewFallback({
+        gatilho: {
+          plataforma: gatilho.plataforma,
+          evento: gatilho.evento,
+          produtoIds: gatilho.produtoIds,
+        },
+        produtosCatalogo,
+        fonte,
+        now: fallbackDate,
+      }),
+    [fallbackDate, fonte, gatilho.evento, gatilho.plataforma, gatilho.produtoIds, produtosCatalogo],
+  )
 
   useEffect(() => {
     if (!enabled) return
