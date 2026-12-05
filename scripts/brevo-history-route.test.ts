@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import { NextRequest } from 'next/server'
-import { count, eq, sql } from 'drizzle-orm'
+import { and, count, eq, sql } from 'drizzle-orm'
 import * as schema from '../src/lib/db/schema'
 import { createSacTestDatabase } from './sac-test-pglite'
 
@@ -189,6 +189,65 @@ async function main() {
       assert.equal(Number(leadsAfterReplay.value), 51)
       assert.equal(Number(messagesAfterReplay.value), 51)
       assert.equal(transportCalls, 0)
+    })
+
+    await test('estado do e-mail sobe só para frente com eventos do Brevo, validando antes de escrever', async () => {
+      const params = { params: Promise.resolve({ idOrSlug: 'amanda', contact: 'email:qa-060@example.test' }) }
+      const base = { content: 'Mensagem de subida de estado', externalId: 'brevo-qa-message-60', clientRequestId: 'brevo-qa-request-60' }
+      const stateOf = async () => (await db.select({ sendState: schema.whatsappMessages.sendState }).from(schema.whatsappMessages)
+        .where(and(eq(schema.whatsappMessages.companyId, amanda.id), eq(schema.whatsappMessages.clientRequestId, 'brevo-qa-request-60'))))[0]?.sendState
+
+      const created = await route.POST(request(60, { ...base, providerEvents: undefined, sendState: 'accepted' }), params)
+      assert.equal(created.status, 201)
+      assert.equal(await stateOf(), 'accepted')
+
+      // eventos novos sobem accepted -> delivered no mesmo registro
+      const upgraded = await route.POST(request(60, { ...base, providerEvents: JSON.stringify(['requests', 'delivered']), sendState: 'delivered' }), params)
+      assert.equal(upgraded.status, 200)
+      assert.equal(await stateOf(), 'delivered')
+
+      // evento mais antigo (só "requests") não rebaixa: replay idempotente 200 e o estado fica delivered
+      const stale = await route.POST(request(60, { ...base, providerEvents: JSON.stringify(['requests']), sendState: 'accepted' }), params)
+      assert.equal(stale.status, 200)
+      assert.equal((await stale.json()).idempotentReplay, true)
+      assert.equal(await stateOf(), 'delivered')
+
+      // conteúdo diferente com estado mais alto: 409 e NADA é escrito
+      const tampered = await route.POST(request(60, { ...base, content: 'outro texto', providerEvents: JSON.stringify(['requests', 'delivered', 'unsubscribed']), sendState: 'unsubscribed' }), params)
+      assert.equal(tampered.status, 409)
+      assert.equal(await stateOf(), 'delivered')
+
+      // mesmo messageId e chave para um e-mail SEM lead: 409, estado intacto, nenhum lead novo
+      const [leadsBefore] = await db.select({ value: count() }).from(schema.recoveryLeads).where(eq(schema.recoveryLeads.companyId, amanda.id))
+      const wrongContact = await route.POST(
+        request(60, { ...base, providerEvents: JSON.stringify(['requests', 'delivered', 'hardBounces']), sendState: 'hard_bounced' }),
+        { params: Promise.resolve({ idOrSlug: 'amanda', contact: 'email:sem-lead@example.test' }) },
+      )
+      assert.equal(wrongContact.status, 409)
+      assert.equal(await stateOf(), 'delivered')
+      const [leadsAfter] = await db.select({ value: count() }).from(schema.recoveryLeads).where(eq(schema.recoveryLeads.companyId, amanda.id))
+      assert.equal(Number(leadsAfter.value), Number(leadsBefore.value))
+
+      // bounce posterior sobe de delivered para hard_bounced; depois "delivered" não volta
+      const bounced = await route.POST(request(60, { ...base, providerEvents: JSON.stringify(['requests', 'delivered', 'hardBounces']), sendState: 'hard_bounced' }), params)
+      assert.equal(bounced.status, 200)
+      assert.equal(await stateOf(), 'hard_bounced')
+      const back = await route.POST(request(60, { ...base, providerEvents: JSON.stringify(['requests', 'delivered']), sendState: 'delivered' }), params)
+      assert.equal(back.status, 200)
+      assert.equal(await stateOf(), 'hard_bounced')
+      assert.equal(transportCalls, 0)
+    })
+
+    await test('subida de estado não toca registro de outro tenant com o mesmo messageId', async () => {
+      const [otherLead] = await db.insert(schema.recoveryLeads).values({ companyId: otherTenant.id, phone: 'email:qa-070@example.test', name: 'Outro', email: 'qa-070@example.test', channel: 'email', platform: 'sac', eventType: 'x', status: 'pending' }).returning()
+      await db.insert(schema.whatsappMessages).values({ companyId: otherTenant.id, leadId: otherLead.id, phone: otherLead.phone, channel: 'email', direction: 'outbound', content: 'Mensagem de subida de estado', messageType: 'text', sentBy: 'system', externalId: 'brevo-qa-message-70', sendState: 'accepted', clientRequestId: 'brevo-qa-request-70' })
+      const response = await route.POST(
+        request(70, { content: 'Mensagem de subida de estado', externalId: 'brevo-qa-message-70', clientRequestId: 'brevo-qa-request-70-amanda', providerEvents: JSON.stringify(['requests', 'delivered']), sendState: 'delivered' }),
+        { params: Promise.resolve({ idOrSlug: 'amanda', contact: 'email:qa-070@example.test' }) },
+      )
+      assert.equal(response.status, 201)
+      const [other] = await db.select({ sendState: schema.whatsappMessages.sendState }).from(schema.whatsappMessages).where(eq(schema.whatsappMessages.companyId, otherTenant.id))
+      assert.equal(other.sendState, 'accepted')
     })
   } finally {
     await fixture.close()

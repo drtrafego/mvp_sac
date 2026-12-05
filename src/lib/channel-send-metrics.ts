@@ -5,6 +5,9 @@ export interface ChannelSendMetrics { total: number; accepted: number; failed: n
 
 export function classifySendMetric(state: string | null, hasExternalId: boolean): SendMetricState {
   if (state === 'accepted') return hasExternalId ? 'accepted' : 'unknown'
+  // Resultados do e-mail lidos depois no Brevo: o provedor aceitou e o resultado foi conferido.
+  if (state === 'delivered' || state === 'delivered_soft_bounce' || state === 'soft_bounced' || state === 'unsubscribed') return hasExternalId ? 'accepted' : 'unknown'
+  if (state === 'hard_bounced') return 'failed'
   if (state === 'pending' || state === 'failed' || state === 'uncertain') return state
   return 'unknown'
 }

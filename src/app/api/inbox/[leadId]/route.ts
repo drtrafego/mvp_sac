@@ -22,6 +22,7 @@ import { resolveLeadDeliveryChannel, type LeadDeliveryChannel } from '@/lib/lead
 import { getMetaWindowInfo } from '@/lib/meta-window'
 import { listMetaTemplates } from '@/lib/whatsapp/meta'
 import { findApprovedMetaTemplate, renderApprovedMetaTemplate } from '@/lib/composer-policy'
+import { isOutboundEvidence } from '@/lib/email/brevo-history'
 function noStoreJson(body: unknown, init?: ResponseInit): NextResponse {
   const response = NextResponse.json(body, init)
   response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
@@ -86,7 +87,7 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
   const messages = messagePage.messages
 
   const lastInbound = [...messages].reverse().find(m => m.direction === 'inbound')
-  const lastOutbound = [...messages].reverse().find(m => m.direction === 'outbound' && (!m.sendState || m.sendState === 'accepted'))
+  const lastOutbound = [...messages].reverse().find(m => m.direction === 'outbound' && (!m.sendState || isOutboundEvidence(m.sendState, true)))
   const lastMsg = messages[messages.length - 1]
 
   return noStoreJson({

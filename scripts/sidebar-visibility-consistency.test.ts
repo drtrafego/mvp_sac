@@ -412,3 +412,9 @@ test('Disparo em massa aparece em Mais só para admin com API oficial ativa e gr
   assert.ok(!open({ isAdmin: true, activeConnections: allConnections, sidebarConfig: { showApiOficial: false } }).includes('/disparo-em-massa'))
   assert.ok(!open({ isAdmin: true, activeConnections: allConnections, sidebarConfig: {} }).includes('/disparo-em-massa'))
 })
+
+test('Automações de venda fica desligada por padrão e só aparece com a chave ligada', async () => {
+  const source = await readFile(new URL('../src/components/layout/sidebar.tsx', import.meta.url), 'utf8')
+  assert.match(source, /label: 'Automações de venda', href: '\/automacoes', icon: Workflow, configKey: 'showAutomacoesVenda'/)
+  assert.match(source, /item\.configKey === 'showAutomacoesVenda'\) return sidebarConfig\?\.showAutomacoesVenda === true/)
+})

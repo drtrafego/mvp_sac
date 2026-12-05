@@ -87,6 +87,7 @@ interface SettingsData {
     showConversas?: boolean
     showPipeline?: boolean
     showLeads?: boolean
+    showAutomacoesVenda?: boolean
     showAnalise?: boolean
     showApiOficial?: boolean
     showHotmart?: boolean
@@ -1270,6 +1271,7 @@ export default function ConfiguracoesPage() {
                     showConversas: true,
                     showPipeline: true,
                     showLeads: true,
+                    showAutomacoesVenda: false,
                     showAnalise: false,
                     showApiOficial: false,
                     showHotmart: true,
@@ -1299,6 +1301,7 @@ export default function ConfiguracoesPage() {
                     showConversas: true,
                     showPipeline: true,
                     showLeads: true,
+                    showAutomacoesVenda: f.sidebarConfig?.showAutomacoesVenda === true,
                     showAnalise: true,
                     showApiOficial: true,
                     showHotmart: true,
@@ -1368,6 +1371,7 @@ export default function ConfiguracoesPage() {
                 {[
                   { key: 'showAnalise', label: 'Seção de Análise (Analytics, Canais, Origens, SLA)' },
                   { key: 'showApiOficial', label: 'Meta API Oficial (Modelos, Campanhas, Follow-up)' },
+                  { key: 'showAutomacoesVenda', label: 'Automações de venda (mensagens por evento de compra)' },
                 ].map(({ key, label }) => {
                   const cfg = form.sidebarConfig ?? {}
                   const checked = (cfg as any)[key] === true

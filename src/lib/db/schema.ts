@@ -1,4 +1,4 @@
-import { pgTable, serial, integer, bigint, numeric, text, boolean, timestamp, jsonb, uniqueIndex, index, date, time, customType } from 'drizzle-orm/pg-core'
+import { pgTable, serial, integer, bigint, numeric, text, boolean, timestamp, jsonb, uniqueIndex, index, date, time, customType, uuid, check, foreignKey } from 'drizzle-orm/pg-core'
 import { relations, sql } from 'drizzle-orm'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 
@@ -1192,6 +1192,114 @@ export const checkoutProducts = pgTable('checkout_products', {
   lastSeenAt: timestamp('last_seen_at').notNull().defaultNow(),
 }, table => [
   uniqueIndex('checkout_products_company_platform_external_unique').on(table.companyId, table.platform, table.externalId),
+])
+
+// Automações de venda (editor visual): regra + etapas. Nada envia nesta fase.
+export type AutomationSendWindow = {
+  dias: number[]
+  inicio: string
+  fim: string
+}
+
+export type AutomationStopOn = {
+  pagamento: boolean
+  reembolso: boolean
+  resposta: boolean
+}
+
+export type AutomationTemplateComponent = {
+  type: string
+  format?: string
+  text?: string
+  buttons?: Array<{
+    type: string
+    text?: string
+    url?: string
+    example?: unknown
+  }>
+  example?: unknown
+}
+
+export type AutomationTemplateSnapshot = {
+  name?: string
+  language?: string
+  category?: string | null
+  status: string
+  body?: string | null
+  footer?: string | null
+  components?: AutomationTemplateComponent[]
+  checkedAt?: string
+}
+
+// Regras da aba "Automações de venda" (fatias 2 e 3). Toda regra nasce e permanece
+// em 'rascunho' nesta fase; a ativação entra apenas com o motor (fatias 4 e 5).
+// Observação: no SQL a unicidade (id, company_id) é CONSTRAINT; aqui aparece como
+// uniqueIndex com o mesmo nome. Não rodar drizzle-kit generate/push.
+export const automationRules = pgTable('automation_rules', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }).notNull(),
+  name: text('name').notNull(),
+  platform: text('platform'),
+  triggerEvent: text('trigger_event').notNull(),
+  productIds: jsonb('product_ids').$type<number[]>().notNull().default([]),
+  status: text('status').notNull().default('rascunho'),
+  sendWindow: jsonb('send_window').$type<AutomationSendWindow | null>(),
+  stopOn: jsonb('stop_on').$type<AutomationStopOn>().notNull().default({
+    pagamento: true,
+    reembolso: true,
+    resposta: false,
+  }),
+  maxPerContact24h: integer('max_per_contact_24h').notNull().default(2),
+  version: integer('version').notNull().default(1),
+  revision: integer('revision').notNull().default(1),
+  createdBy: text('created_by'),
+  updatedBy: text('updated_by'),
+  activatedBy: text('activated_by'),
+  activatedAt: timestamp('activated_at', { withTimezone: true }),
+  pausedBy: text('paused_by'),
+  pausedAt: timestamp('paused_at', { withTimezone: true }),
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, table => [
+  uniqueIndex('automation_rules_id_company_unique').on(table.id, table.companyId),
+  index('automation_rules_company_trigger_status_idx').on(table.companyId, table.triggerEvent, table.status),
+  index('automation_rules_company_updated_idx').on(table.companyId, table.updatedAt),
+  check('automation_rules_status_check', sql`${table.status} in ('rascunho','ativa','pausada','arquivada')`),
+  check('automation_rules_max_contact_check', sql`${table.maxPerContact24h} between 1 and 5`),
+  check('automation_rules_product_ids_array_check', sql`jsonb_typeof(${table.productIds}) = 'array'`),
+])
+
+// Etapas de uma regra de automação (cada bloco "Esperar + Mensagem" gera uma linha).
+// Sem índice único em (rule_id, position) nem em step_key: o salvamento substitui
+// todas as etapas em uma única instrução SQL com CTE (seção 2.6).
+export const automationSteps = pgTable('automation_steps', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }).notNull(),
+  ruleId: integer('rule_id').notNull(),
+  stepKey: uuid('step_key').notNull(),
+  position: integer('position').notNull(),
+  delayMinutes: integer('delay_minutes').notNull(),
+  messageType: text('message_type').notNull(),
+  templateName: text('template_name'),
+  templateLanguage: text('template_language'),
+  templateVariablesMap: jsonb('template_variables_map').$type<Record<string, string>>().notNull().default({}),
+  templateSnapshot: jsonb('template_snapshot').$type<AutomationTemplateSnapshot | null>(),
+  content: text('content'),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, table => [
+  foreignKey({
+    columns: [table.ruleId, table.companyId],
+    foreignColumns: [automationRules.id, automationRules.companyId],
+    name: 'automation_steps_rule_company_fk',
+  }).onDelete('cascade'),
+  index('automation_steps_rule_position_idx').on(table.ruleId, table.position),
+  index('automation_steps_company_rule_idx').on(table.companyId, table.ruleId),
+  check('automation_steps_type_check', sql`${table.messageType} in ('template','text')`),
+  check('automation_steps_position_check', sql`${table.position} between 1 and 8`),
+  check('automation_steps_delay_check', sql`${table.delayMinutes} between 0 and 43200`),
 ])
 
 // Saúde operacional por empresa. A linha atual é atualizada a cada leitura do

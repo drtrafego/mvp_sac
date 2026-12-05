@@ -4,6 +4,7 @@ import type { executarAcaoDetectada, AiScheduleState } from './agenda-actions'
 import type { detectarBotDoOutroLado } from './bot-detector'
 import type { sendOutboundForLead } from '@/lib/outbound-send'
 import { extractAudioMediaId } from '@/lib/whatsapp/audio-media'
+import { isOutboundEvidence } from '@/lib/email/brevo-history'
 import { isLeadPauseBlockingChannel } from '@/lib/bot-pause'
 
 type Lead = typeof recoveryLeads.$inferSelect
@@ -144,7 +145,7 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       const company = await deps.readCompany(lead.companyId)
       const bot = BOT_POR_SLUG[config.aiAgentKey || company?.slug || '']
       if (!bot) return
-      const rows = (await deps.readHistory(lead.companyId, lead.id)).filter(row => row.direction === 'inbound' || (row.direction === 'outbound' && (row.sendState === 'accepted' || (row.sendState == null && !!row.externalId))))
+      const rows = (await deps.readHistory(lead.companyId, lead.id)).filter(row => row.direction === 'inbound' || (row.direction === 'outbound' && isOutboundEvidence(row.sendState, row.externalId)))
       // A failed/uncertain outbound can be newer than the request; never treat it as inbound.
       const currentIndex = rows.findIndex(row => row.direction === 'inbound')
       if (currentIndex < 0) return

@@ -1,5 +1,6 @@
 import type { companies, recoveryLeads, settings, whatsappMessages } from '@/lib/db/schema'
 import { gerarResposta, type Bot, type ResultadoBridge } from './ai-bridge'
+import { isOutboundEvidence } from '@/lib/email/brevo-history'
 
 type Company = typeof companies.$inferSelect
 type Lead = typeof recoveryLeads.$inferSelect
@@ -87,7 +88,7 @@ export async function interpretConversation(input: {
   }
 
   const history = input.messages
-    .filter(message => message.direction === 'inbound' || (message.direction === 'outbound' && (message.sendState === 'accepted' || (message.sendState == null && !!message.externalId))))
+    .filter(message => message.direction === 'inbound' || (message.direction === 'outbound' && isOutboundEvidence(message.sendState, message.externalId)))
     .slice(-12)
     .reverse()
     .map(message => ({ role: message.direction === 'inbound' ? 'lead' as const : 'bot' as const, text: safeText(message.content) || `[${message.messageType || 'mídia'}]` }))

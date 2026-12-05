@@ -31,3 +31,9 @@ test('histórico sem estado ou evidência tem contador separado e nenhum percent
   assert.equal(data.get('email')?.accepted, 0)
   assert.equal(data.get('unknown')?.total, 1)
 })
+
+test('resultados do e-mail lidos no Brevo contam como aceitos; hard bounce é falha', () => {
+  for (const state of ['delivered', 'delivered_soft_bounce', 'soft_bounced', 'unsubscribed']) assert.equal(classifySendMetric(state, true), 'accepted')
+  assert.equal(classifySendMetric('delivered', false), 'unknown')
+  assert.equal(classifySendMetric('hard_bounced', true), 'failed')
+})

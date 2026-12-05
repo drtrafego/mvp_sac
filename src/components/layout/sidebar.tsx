@@ -23,6 +23,7 @@ import {
   Code2,
   Mail,
   PlayCircle,
+  Workflow,
 } from 'lucide-react'
 import { useUser } from '@stackframe/stack'
 import { cn } from '@/lib/utils'
@@ -180,6 +181,7 @@ export const atendimentoNav: Array<{
   { label: 'Conversas', href: '/inbox', icon: MessageSquare, configKey: 'showConversas' },
   { label: 'CRM', href: '/pipeline', icon: Columns3, configKey: 'showPipeline' },
   { label: 'Leads', href: '/leads', icon: Users, configKey: 'showLeads' },
+  { label: 'Automações de venda', href: '/automacoes', icon: Workflow, configKey: 'showAutomacoesVenda' },
   // Ordem do Gastão em 04/12/2026: Comentário → DM fica só dentro do submenu Instagram, não no principal.
   { label: 'Agente', href: '/agente', icon: Bot, configKey: 'showAgente' },
   { label: 'Configuração', href: '/configuracoes', icon: Settings, configKey: 'showConfiguracoes' },
@@ -279,6 +281,7 @@ export interface SidebarMenuConfig {
   showConversas?: boolean
   showPipeline?: boolean
   showLeads?: boolean
+  showAutomacoesVenda?: boolean
 
   // Configuração legada preservada por compatibilidade, sem grupo no menu.
   showAnalise?: boolean
@@ -473,6 +476,8 @@ export function SidebarNavContent({
       // settings UI treats an omitted key as unchecked, so it must not leak
       // into Principal while the API Oficial group is hidden.
       if (item.configKey === "showApiOficial") return visibility.apiOficial
+      // Aba nova: desligada por padrão em todas as empresas; só aparece com a chave ligada nas Configurações.
+      if (item.configKey === 'showAutomacoesVenda') return sidebarConfig?.showAutomacoesVenda === true
       return sidebarConfig?.[item.configKey] !== false
     })
   const visibleInstagramNav = filterAvailableNavItems(instagramNav, activeConnections)

@@ -1,0 +1,91 @@
+import type {
+  AutomationPlatform,
+  AutomationStatus,
+  AutomationTrigger,
+  LeadVariableCatalogItem,
+  PlatformCatalogItem,
+  TriggerCatalogItem,
+  VariableAvailability,
+} from '@/lib/automations/catalog'
+import type {
+  AutomationTemplateComponent,
+  FlowView,
+} from '@/lib/automations/schemas'
+import type { Problema } from '@/lib/automations/validate'
+
+export interface ClientCheckoutProduct {
+  id: number
+  platform: string
+  externalId: string
+  name: string | null
+  variables: Record<string, string>
+  lastSeenAt: string | null
+  events30d: number
+}
+
+export interface AutomationListItemDto {
+  id: number
+  nome: string
+  status: AutomationStatus
+  plataforma: AutomationPlatform | null
+  evento: AutomationTrigger
+  eventoRotulo: string
+  produtos: Array<{ id: number; nome: string }>
+  etapas: number
+  resumoTempos: string
+  erros: number
+  avisos: number
+  atualizadoEm: string
+}
+
+export interface LegacySequenceSummaryDto {
+  tipo: string
+  nome: string
+  mensagens: number
+  filtroProduto: string | null
+  href: string | null
+}
+
+export interface AutomationListResponseDto {
+  automacoes: AutomationListItemDto[]
+  fluxosAntigos: LegacySequenceSummaryDto[]
+}
+
+export interface AutomationDetailResponseDto {
+  automacao: FlowView
+  problemas: Problema[]
+  somenteLeitura: boolean
+}
+
+export interface AutomationSaveResponseDto {
+  automacao: FlowView
+  problemas: Problema[]
+  avisos: string[]
+}
+
+export interface AutomationCatalogResponseDto {
+  plataformas: readonly PlatformCatalogItem[]
+  gatilhos: readonly TriggerCatalogItem[]
+  variaveisLead: readonly LeadVariableCatalogItem[]
+  disponibilidade: Record<AutomationTrigger, Record<string, VariableAvailability>>
+  avisosPlataforma: Record<string, Partial<Record<string, string>>>
+  produtos: ClientCheckoutProduct[]
+  whatsappProvider: string
+  metaConfigurada: boolean
+}
+
+export interface MetaTemplateOption {
+  name: string
+  language: string
+  category: string | null
+  status: string
+  body: string | null
+  footer: string | null
+  components: AutomationTemplateComponent[]
+}
+
+export interface ApiErrorPayload {
+  error?: string
+  codigo?: string
+  campos?: Record<string, string[] | undefined>
+}

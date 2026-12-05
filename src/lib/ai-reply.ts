@@ -14,7 +14,8 @@
 // executar de verdade a ação de agenda que a ponte apenas detectar
 // (`acao_detectada`) — a ponte só gera texto, nunca mexe na agenda sozinha.
 
-import { and, or, isNull, isNotNull, eq, desc, sql } from 'drizzle-orm'
+import { and, or, isNull, isNotNull, eq, desc, inArray, sql } from 'drizzle-orm'
+import { OUTBOUND_EVIDENCE_STATES } from '@/lib/email/brevo-history'
 import { db } from '@/lib/db'
 import { recoveryLeads, settings, whatsappMessages, companies, metaMessageTemplates, messageJobs, recoverySequences, sequenceMessages, sacAuditEvents } from '@/lib/db/schema'
 import { gerarResposta } from '@/lib/ai/ai-bridge'
@@ -169,7 +170,7 @@ const productionDependencies: AiReplyDependencies = {
     return db.select({ id: whatsappMessages.id, direction: whatsappMessages.direction, content: whatsappMessages.content, messageType: whatsappMessages.messageType, mediaUrl: whatsappMessages.mediaUrl, createdAt: whatsappMessages.createdAt, sendState: whatsappMessages.sendState, externalId: whatsappMessages.externalId, reasoning: whatsappMessages.reasoning })
       .from(whatsappMessages).where(and(eq(whatsappMessages.companyId, companyId), eq(whatsappMessages.leadId, leadId), or(
         eq(whatsappMessages.direction, 'inbound'),
-        and(eq(whatsappMessages.direction, 'outbound'), or(eq(whatsappMessages.sendState, 'accepted'), and(isNull(whatsappMessages.sendState), isNotNull(whatsappMessages.externalId)))),
+        and(eq(whatsappMessages.direction, 'outbound'), or(inArray(whatsappMessages.sendState, [...OUTBOUND_EVIDENCE_STATES]), and(isNull(whatsappMessages.sendState), isNotNull(whatsappMessages.externalId)))),
       )))
       .orderBy(desc(whatsappMessages.createdAt), desc(whatsappMessages.id)).limit(21)
   },

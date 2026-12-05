@@ -6,9 +6,9 @@ import { db } from '@/lib/db'
 import { recoveryLeads, whatsappMessages } from '@/lib/db/schema'
 import { authenticateAgentRequest } from '@/lib/agent-auth'
 import { sendOutboundForLead } from '@/lib/outbound-send'
-import { eq, and, asc, or, sql } from 'drizzle-orm'
+import { eq, and, asc, or, sql, inArray, isNull } from 'drizzle-orm'
 import { resolveLeadForContact, type ResolvedLeadForContact } from '@/lib/contact-resolution'
-import { BREVO_HISTORY_STATES, deriveBrevoHistoryState, normalizeBrevoEvents } from '@/lib/email/brevo-history'
+import { BREVO_HISTORY_STATES, brevoHistoryStateRank, deriveBrevoHistoryState, normalizeBrevoEvents } from '@/lib/email/brevo-history'
 
 type Params = { params: Promise<{ idOrSlug: string; contact: string }> }
 
@@ -172,6 +172,29 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
       const details = JSON.stringify({ provider: 'brevo', status: sendState, events: providerEvents })
       const senderName = typeof body.senderName === 'string' ? body.senderName.trim().slice(0, 200) : context.agentName
 
+      // Eventos do Brevo chegam depois do aceite (entregue, bounce, descadastro). O MESMO registro (mesma
+      // chave e messageId) sobe de estado só para frente e nunca volta. Tudo é validado antes de escrever.
+      if (existingByExternal[0] && providerEvents.length > 0) {
+        const [current] = await db.select({ id: whatsappMessages.id, leadId: whatsappMessages.leadId, content: whatsappMessages.content, sendState: whatsappMessages.sendState })
+          .from(whatsappMessages)
+          .where(and(eq(whatsappMessages.id, existingByExternal[0].id), eq(whatsappMessages.companyId, context.company.id)))
+          .limit(1)
+        if (!current || !lead || current.leadId !== lead.id || current.content !== content) {
+          return NextResponse.json({ error: 'Esta chave pertence a outro histórico Brevo.' }, { status: 409 })
+        }
+        const rank = brevoHistoryStateRank(sendState)
+        if (brevoHistoryStateRank(current.sendState) < rank) {
+          const lowerStates = BREVO_HISTORY_STATES.filter(state => brevoHistoryStateRank(state) < rank)
+          await db.update(whatsappMessages)
+            .set({ sendState, reasoning: details })
+            .where(and(
+              eq(whatsappMessages.id, current.id),
+              eq(whatsappMessages.companyId, context.company.id),
+              or(isNull(whatsappMessages.sendState), inArray(whatsappMessages.sendState, lowerStates)),
+            ))
+        }
+      }
+
       // neon-http does not implement db.transaction(). Keep lead creation and
       // message creation in one SQL statement: PostgreSQL executes the whole
       // statement atomically, so a failure after the lead CTE rolls back both
@@ -239,7 +262,9 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
         .where(and(eq(whatsappMessages.companyId, context.company.id), eq(whatsappMessages.clientRequestId, clientRequestId))).limit(1))[0]
       if (!recorded) return NextResponse.json({ error: 'Não foi possível recuperar o registro idempotente.' }, { status: 500 })
       const expectedLeadId = lead?.id ?? Number(recordRow.leadId)
-      if (recorded.leadId !== expectedLeadId || recorded.externalId !== externalId || recorded.content !== content || recorded.sendState !== sendState) {
+      // Replay com estado igual ou mais avançado já gravado (ex.: sync reexecutado) é idempotente, não conflito.
+      const stateAlreadyCovers = !inserted && brevoHistoryStateRank(recorded.sendState) >= brevoHistoryStateRank(sendState)
+      if (recorded.leadId !== expectedLeadId || recorded.externalId !== externalId || recorded.content !== content || (recorded.sendState !== sendState && !stateAlreadyCovers)) {
         return NextResponse.json({ error: 'Esta chave pertence a outro histórico Brevo.' }, { status: 409 })
       }
       return NextResponse.json({ ok: true, message: inserted ? 'Histórico Brevo registrado sem envio.' : 'Histórico Brevo já existente.', idempotentReplay: !inserted, sentMessage: recorded }, { status: inserted ? 201 : 200 })

@@ -63,12 +63,14 @@
     "test:kiwify-disabled-state": "node --import tsx --experimental-test-module-mocks --test scripts/kiwify-disabled-state.test.ts",
     "test:zouti-disabled-state": "node --import tsx --experimental-test-module-mocks --test scripts/zouti-disabled-state.test.ts",
     "test:db-consolidacao-autonomia": "tsx --test scripts/db-consolidacao-autonomia.test.ts",
-    "test:astra-security-quickwins": "node --import tsx --experimental-test-module-mocks --test scripts/astra-security-quickwins.test.ts"
+    "test:astra-security-quickwins": "node --import tsx --experimental-test-module-mocks --test scripts/astra-security-quickwins.test.ts",
+    "test:automacoes": "node --experimental-test-module-mocks --import tsx --test scripts/automations-flow.test.ts scripts/automations-routes.test.ts scripts/automations-flow-reducer.test.ts scripts/automations-routes-pglite-extra.test.ts scripts/automations-render.test.ts scripts/automations-previa-route.test.ts scripts/automations-previa-privacidade.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",
     "@neondatabase/serverless": "^1.1.0",
     "@stackframe/stack": "^2.8.88",
+    "@xyflow/react": "^13",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",

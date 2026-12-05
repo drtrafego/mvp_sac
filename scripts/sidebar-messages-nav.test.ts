@@ -54,6 +54,7 @@ test('menu principal vendável tem a ordem e os rótulos aprovados', () => {
     { label: 'Conversas', href: '/inbox' },
     { label: 'CRM', href: '/pipeline' },
     { label: 'Leads', href: '/leads' },
+    { label: 'Automações de venda', href: '/automacoes' },
     { label: 'Agente', href: '/agente' },
     { label: 'Configuração', href: '/configuracoes' },
   ])
