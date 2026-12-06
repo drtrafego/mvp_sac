@@ -50,7 +50,7 @@ test('setor sem capacidade operacional não expõe nem Mensagens nem inbox', () 
 // Ordens do Gastão (16/11 e 04/12/2026, SAC E): ordem fixa; o disparo em massa é só um log e vive em Mais, num único atalho.
 test('menu principal vendável tem a ordem e os rótulos aprovados', () => {
   assert.deepEqual(sidebar.atendimentoNav.map(({ label, href }) => ({ label, href })), [
-    { label: 'Visão geral', href: '/' },
+    { label: 'Início', href: '/' },
     { label: 'Conversas', href: '/inbox' },
     { label: 'CRM', href: '/pipeline' },
     { label: 'Leads', href: '/leads' },

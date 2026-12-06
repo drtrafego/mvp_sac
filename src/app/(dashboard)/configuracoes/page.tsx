@@ -1345,7 +1345,7 @@ export default function ConfiguracoesPage() {
               </span>
               <div className="space-y-2">
                 {[
-                  { key: 'showVisaoGeral', label: 'Visão Geral (Dashboard)' },
+                  { key: 'showVisaoGeral', label: 'Início' },
                   { key: 'showConversas', label: 'Conversas (Inbox / WhatsApp Direct)' },
                   { key: 'showPipeline', label: 'CRM (Kanban de Vendas)' },
                   { key: 'showLeads', label: 'Leads Recentes (Tabela & Filtros)' },

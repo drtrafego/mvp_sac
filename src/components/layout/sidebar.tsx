@@ -177,7 +177,7 @@ export const atendimentoNav: Array<{
   requires?: NavigationRequirement
   configKey?: keyof SidebarMenuConfig
 }> = [
-  { label: 'Visão geral', href: '/', icon: Activity, configKey: 'showVisaoGeral' },
+  { label: 'Início', href: '/', icon: Activity, configKey: 'showVisaoGeral' },
   { label: 'Conversas', href: '/inbox', icon: MessageSquare, configKey: 'showConversas' },
   { label: 'CRM', href: '/pipeline', icon: Columns3, configKey: 'showPipeline' },
   { label: 'Leads', href: '/leads', icon: Users, configKey: 'showLeads' },

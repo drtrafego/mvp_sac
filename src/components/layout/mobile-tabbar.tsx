@@ -10,7 +10,7 @@ import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { cn } from '@/lib/utils'
 
 const tabs = [
-  { label: 'Dashboard', href: '/', icon: LayoutDashboard },
+  { label: 'Início', href: '/', icon: LayoutDashboard },
   { label: 'Inbox', href: '/inbox', icon: MessageSquare },
   { label: 'Leads', href: '/leads', icon: Users },
   // Ordem do Gastão em 16/11/2026: acesso ao CRM existente para acompanhar os leads.

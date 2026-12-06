@@ -508,7 +508,7 @@ function EditCompanyForm({
     {
       title: '💬 Atendimento & Vendas',
       items: [
-        { key: 'showVisaoGeral', label: 'Visão Geral' },
+        { key: 'showVisaoGeral', label: 'Início' },
         { key: 'showConversas', label: 'Conversas (Inbox)' },
         { key: 'showPipeline', label: 'CRM (Funil)' },
         { key: 'showLeads', label: 'Todos os Leads' },

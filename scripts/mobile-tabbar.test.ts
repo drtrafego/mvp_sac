@@ -44,7 +44,7 @@ test('barra móvel tem CRM na rota existente e mantém cinco posições e estilo
   const links = all(tree).filter(el => el.props.href)
   assert.deepEqual(links.map(el => ({ href: el.props.href, labels: all(el).flatMap(child =>
     typeof child.props.children === 'string' ? [child.props.children] : []) })), [
-    { href: '/', labels: ['Dashboard'] },
+    { href: '/', labels: ['Início'] },
     { href: '/inbox', labels: ['Inbox'] },
     { href: '/leads', labels: ['Leads'] },
     { href: '/pipeline', labels: ['CRM'] },

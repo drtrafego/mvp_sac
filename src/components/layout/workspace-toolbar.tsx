@@ -5,7 +5,7 @@ import { ChevronRight, LayoutGrid } from 'lucide-react'
 import { ThemeToggle } from '@/components/theme-toggle'
 
 const labels: Record<string, string> = {
-  '/': 'Visão geral', '/inbox': 'Conversas', '/instagram': 'Instagram',
+  '/': 'Início', '/inbox': 'Conversas', '/instagram': 'Instagram',
   '/pipeline': 'CRM', '/leads': 'Contatos',
   '/canais': 'Canais', '/origens': 'Origens', '/operacao': 'Operação',
   '/analytics-vendas': 'Analytics', '/agente': 'Agente', '/configuracoes': 'Configurações',

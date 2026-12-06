@@ -271,7 +271,7 @@ test('principal renderizado mantém ordem, capacidades e filtros de empresa', ()
     const tree = draw({ isAdmin, activeConnections: allConnections, sidebarConfig: { showApiOficial: true } })
     const links = all(tree).filter(el => el.props.href && el.props.href !== '/empresas')
     assert.deepEqual(links.slice(0, 6).map(el => el.props.title), [
-      'Visão geral', 'Conversas', 'CRM', 'Leads',
+      'Início', 'Conversas', 'CRM', 'Leads',
       'Agente', 'Configuração',
     ])
     // Disparo em massa saiu do principal (04/12/2026): vive em Mais, só para admin e recolhido.
