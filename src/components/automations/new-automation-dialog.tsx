@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { AlertCircle, Loader2 } from 'lucide-react'
 import {
@@ -29,6 +29,11 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
+  buildFlowFromTemplate,
+  getAutomationFlowTemplate,
+  listAvailableFlowTemplates,
+} from '@/lib/automations/flow-templates'
+import {
   getTriggerSelectOptions,
   getUnavailableTriggerWarning,
 } from './trigger-panel'
@@ -37,6 +42,13 @@ import type { ApiErrorPayload } from './types'
 const ANY_PLATFORM_VALUE = '__qualquer__'
 
 export const NEW_AUTOMATION_NAME_PLACEHOLDER = 'Ex.: Boleto gerado - Curso X'
+
+export const BLANK_TEMPLATE_VALUE = 'em_branco'
+
+const TEMPLATE_ITEMS: Record<string, string> = {
+  [BLANK_TEMPLATE_VALUE]: 'Em branco (montar do zero)',
+  ...Object.fromEntries(listAvailableFlowTemplates().map(template => [template.id, template.titulo])),
+}
 
 const PLATFORM_ITEMS: Record<string, string> = {
   [ANY_PLATFORM_VALUE]: 'Qualquer plataforma',
@@ -55,6 +67,12 @@ export interface NewAutomationDialogBodyProps {
   onEventoChange: (value: AutomationTrigger) => void
   onCancel: () => void
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
+  // Modelos prontos: só aparecem quando quem usa o corpo passa onModeloChange.
+  modeloValue?: string
+  onModeloChange?: (value: string) => void
+  eventoFixo?: boolean
+  // WhatsApp oficial: só aceita modelo aprovado pela Meta, então os modelos prontos (texto livre) não são oferecidos.
+  modelosIndisponiveisNaApiOficial?: boolean
 }
 
 export function NewAutomationDialogBody({
@@ -69,7 +87,14 @@ export function NewAutomationDialogBody({
   onEventoChange,
   onCancel,
   onSubmit,
+  modeloValue = BLANK_TEMPLATE_VALUE,
+  onModeloChange,
+  eventoFixo = false,
+  modelosIndisponiveisNaApiOficial = false,
 }: NewAutomationDialogBodyProps) {
+  const modeloId = useId()
+  const modeloDescId = useId()
+  const modeloSelecionado = getAutomationFlowTemplate(modeloValue)
   const nameId = useId()
   const nameErrorId = useId()
   const platformId = useId()
@@ -95,6 +120,45 @@ export function NewAutomationDialogBody({
 
   return (
     <form onSubmit={onSubmit} className="space-y-4" noValidate>
+      {onModeloChange ? (
+        <div className="space-y-1.5">
+          <Label htmlFor={modeloId}>Começar de</Label>
+          <Select
+            value={modeloValue}
+            onValueChange={value => {
+              if (typeof value === 'string') onModeloChange(value)
+            }}
+            items={TEMPLATE_ITEMS}
+            disabled={submitting}
+          >
+            <SelectTrigger
+              id={modeloId}
+              aria-describedby={modeloDescId}
+              className="w-full bg-surface-inset border-line-subtle h-11 md:h-9"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="bg-surface-overlay border-line-subtle">
+              {Object.entries(TEMPLATE_ITEMS).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p id={modeloDescId} className="text-micro text-fg-subtle leading-relaxed">
+            {modeloSelecionado
+              ? `${modeloSelecionado.descricao} Você pode mudar tudo depois no editor.`
+              : 'A automação nasce com os blocos básicos do evento e você monta o resto no editor.'}
+          </p>
+        </div>
+      ) : modelosIndisponiveisNaApiOficial ? (
+        <p className="rounded-xl border border-line-subtle bg-surface-inset/60 p-3 text-micro text-fg-subtle leading-relaxed">
+          Os modelos prontos usam mensagem de texto. No WhatsApp oficial a Meta só deixa enviar modelo
+          aprovado, então esta automação começa em branco e você escolhe o modelo aprovado no editor.
+        </p>
+      ) : null}
+
       <div className="space-y-1.5">
         <Label htmlFor={nameId}>Nome da automação</Label>
         <Input
@@ -102,7 +166,7 @@ export function NewAutomationDialogBody({
           value={nome}
           onChange={e => onNomeChange(e.target.value)}
           maxLength={120}
-          placeholder={NEW_AUTOMATION_NAME_PLACEHOLDER}
+          placeholder={modeloSelecionado?.nomeSugerido ?? NEW_AUTOMATION_NAME_PLACEHOLDER}
           autoFocus
           disabled={submitting}
           aria-invalid={Boolean(nameError)}
@@ -153,7 +217,7 @@ export function NewAutomationDialogBody({
             onEventoChange(nextEvent)
           }}
           items={triggerItems}
-          disabled={submitting}
+          disabled={submitting || eventoFixo}
         >
           <SelectTrigger
             id={triggerId}
@@ -173,6 +237,7 @@ export function NewAutomationDialogBody({
           </SelectContent>
         </Select>
         <p id={triggerDescId} className="text-micro text-fg-subtle">
+          {eventoFixo ? 'O modelo escolhido define o evento. ' : ''}
           {selectedTrigger.descricao}
         </p>
         {unavailableTriggerWarning ? (
@@ -236,14 +301,38 @@ export function NewAutomationDialog({ open, onOpenChange }: NewAutomationDialogP
   const [nome, setNome] = useState('')
   const [plataformaValue, setPlataformaValue] = useState<string>('hotmart')
   const [evento, setEvento] = useState<AutomationTrigger>('boleto_gerado')
+  const [modeloValue, setModeloValue] = useState<string>(BLANK_TEMPLATE_VALUE)
+  const [provedor, setProvedor] = useState<string | null>(null)
   const [nameError, setNameError] = useState<string | null>(null)
   const [serverError, setServerError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  // O provedor de WhatsApp da empresa decide se os modelos prontos (texto livre) podem ser oferecidos.
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    fetch('/api/automacoes/provedor', { headers: { Accept: 'application/json' } })
+      .then(response => (response.ok ? response.json() : null))
+      .then((data: { whatsappProvider?: unknown } | null) => {
+        if (cancelled) return
+        setProvedor(typeof data?.whatsappProvider === 'string' ? data.whatsappProvider.trim().toLowerCase() : null)
+      })
+      .catch(() => {
+        if (!cancelled) setProvedor(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+
+  const apiOficial = provedor === 'meta'
+  const podeModelos = provedor === 'uazapi'
 
   function resetForm() {
     setNome('')
     setPlataformaValue('hotmart')
     setEvento('boleto_gerado')
+    setModeloValue(BLANK_TEMPLATE_VALUE)
     setNameError(null)
     setServerError(null)
     setSubmitting(false)
@@ -261,7 +350,8 @@ export function NewAutomationDialog({ open, onOpenChange }: NewAutomationDialogP
     setNameError(null)
     setServerError(null)
 
-    const trimmedName = nome.trim()
+    const modelo = podeModelos ? getAutomationFlowTemplate(modeloValue) : null
+    const trimmedName = nome.trim() || modelo?.nomeSugerido || ''
     if (!trimmedName) {
       setNameError('Digite um nome para identificar esta automação.')
       return
@@ -285,7 +375,7 @@ export function NewAutomationDialog({ open, onOpenChange }: NewAutomationDialogP
           nome: trimmedName,
           gatilho: {
             plataforma,
-            evento,
+            evento: modelo ? modelo.evento : evento,
             produtoIds: [],
           },
         }),
@@ -293,6 +383,7 @@ export function NewAutomationDialog({ open, onOpenChange }: NewAutomationDialogP
 
       const payload = (await response.json().catch(() => ({}))) as ApiErrorPayload & {
         id?: number
+        revisao?: number
       }
 
       if (!response.ok || typeof payload.id !== 'number') {
@@ -301,6 +392,27 @@ export function NewAutomationDialog({ open, onOpenChange }: NewAutomationDialogP
         )
         setSubmitting(false)
         return
+      }
+
+      if (modelo) {
+        // Com modelo, a automação nasce em branco e o fluxo do modelo entra logo em seguida, pelo mesmo caminho do editor.
+        const flow = buildFlowFromTemplate(modelo, {
+          revisao: typeof payload.revisao === 'number' ? payload.revisao : 1,
+          nome: trimmedName,
+          plataforma,
+          makeKey: () => crypto.randomUUID(),
+        })
+        const putResponse = await fetch(`/api/automacoes/${payload.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(flow),
+        }).catch(() => null)
+        if (!putResponse || !putResponse.ok) {
+          setServerError(
+            'A automação foi criada, mas o modelo não carregou. Vou abrir o editor para você montar o fluxo.',
+          )
+          await new Promise(resolve => setTimeout(resolve, 2500))
+        }
       }
 
       resetForm()
@@ -314,12 +426,12 @@ export function NewAutomationDialog({ open, onOpenChange }: NewAutomationDialogP
 
   return (
     <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Nova automação de venda</DialogTitle>
           <DialogDescription>
             Ela nasce como rascunho e não envia nenhuma mensagem até você ativar. Depois de criar,
-            você monta o fluxo completo no editor visual.
+            você ajusta tudo no editor visual.
           </DialogDescription>
         </DialogHeader>
 
@@ -338,6 +450,18 @@ export function NewAutomationDialog({ open, onOpenChange }: NewAutomationDialogP
           onEventoChange={setEvento}
           onCancel={() => handleDialogOpenChange(false)}
           onSubmit={handleSubmit}
+          modeloValue={modeloValue}
+          onModeloChange={
+            podeModelos
+              ? value => {
+                  setModeloValue(value)
+                  const escolhido = getAutomationFlowTemplate(value)
+                  setEvento(escolhido ? escolhido.evento : 'boleto_gerado')
+                }
+              : undefined
+          }
+          modelosIndisponiveisNaApiOficial={apiOficial}
+          eventoFixo={podeModelos && getAutomationFlowTemplate(modeloValue) !== null}
         />
       </DialogContent>
     </Dialog>

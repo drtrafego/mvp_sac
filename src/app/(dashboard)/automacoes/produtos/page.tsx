@@ -62,7 +62,7 @@ export default async function ProdutosAutomacoesPage() {
       <PageHeader
         eyebrow="Automações"
         title="Produtos e variáveis"
-        description="Os produtos aparecem aqui sozinhos na primeira vez que a plataforma de vendas manda um evento. Cadastre variáveis por produto (como link do grupo) para preencher automaticamente nas mensagens."
+        description="Os produtos aparecem aqui sozinhos na primeira vez que a plataforma de vendas manda um evento, ou você cadastra o seu antes da primeira venda. Cadastre variáveis por produto (como link do grupo) para preencher automaticamente nas mensagens."
         icon={<Package size={18} />}
       />
 

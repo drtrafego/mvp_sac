@@ -296,7 +296,7 @@ export function TriggerPanel({
         {platformProducts.length === 0 ? (
           <div className="rounded-xl border border-line-subtle bg-surface-inset/70 p-3.5 space-y-2">
             <p className="text-micro text-fg-muted leading-relaxed">
-              Nenhum produto ainda. Ele aparece sozinho no primeiro evento que a plataforma mandar.
+              Nenhum produto ainda. Ele aparece sozinho na primeira venda, ou você pode cadastrar agora na lista de produtos.
             </p>
             <Link
               href="/automacoes/produtos"
