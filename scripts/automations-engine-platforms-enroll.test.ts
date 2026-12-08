@@ -718,8 +718,44 @@ describe('Motor multiplataforma: inscrição, paradas e orquestrador (PEN-1 a PE
     assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 0)
   })
 
-  test('PEN-11: Isabela bloqueada em código mesmo com flag e regra ativa nas 3 plataformas', async () => {
+  test('PEN-11: Isabela com o id na variável é inscrita nas 3 plataformas, como qualquer empresa (dono, 08/12/2026)', async () => {
     harness.setCompanyIdsEnv(`${COMPANY_A.id},${COMPANY_ISABELA.id}`)
+
+    for (const platform of ['kiwify', 'greenn', 'zouti'] as const) {
+      const { ruleId } = await seedBoletoRuleFixture(harness.pg, {
+        companyId: COMPANY_ISABELA.id,
+        platform,
+        name: `Regra Isabela ${platform}`,
+      })
+      const lead = await insertLead({
+        companyId: COMPANY_ISABELA.id,
+        platform,
+        transactionId: `TX-ISA-${platform}`,
+        orderDate: platform === 'greenn' ? null : TEST_T0,
+        createdAt: TEST_T0,
+      })
+
+      const res = expectInscrito(
+        await enrollMod.enrollFromPlatformEvent({
+          platform,
+          company: COMPANY_ISABELA,
+          lead,
+          trigger: 'boleto_gerado',
+          legacySequenceMatched: false,
+          now: new Date(TEST_T0.getTime() + 10_000),
+        }),
+      )
+      assert.equal(res.ruleId, ruleId)
+      assert.equal(res.jobsAgendados, 3)
+    }
+
+    const enrollments = await harness.db.select().from(schema.automationEnrollments)
+    assert.equal(enrollments.length, 3)
+    assert.ok(enrollments.every(e => e.companyId === COMPANY_ISABELA.id))
+  })
+
+  test('PEN-11b: Isabela sem o id na variável fica desligada nas 3 plataformas, com ZERO consultas', async () => {
+    harness.setCompanyIdsEnv(String(COMPANY_A.id))
 
     for (const platform of ['kiwify', 'greenn', 'zouti'] as const) {
       await seedBoletoRuleFixture(harness.pg, {
@@ -730,7 +766,7 @@ describe('Motor multiplataforma: inscrição, paradas e orquestrador (PEN-1 a PE
       const lead = await insertLead({
         companyId: COMPANY_ISABELA.id,
         platform,
-        transactionId: `TX-ISA-${platform}`,
+        transactionId: `TX-ISA-OFF-${platform}`,
         orderDate: platform === 'greenn' ? null : TEST_T0,
         createdAt: TEST_T0,
       })

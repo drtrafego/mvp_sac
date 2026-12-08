@@ -1925,7 +1925,7 @@ describe('HR: rotas e banco do histórico e contadores', () => {
       assert.equal(bodyOff.motor.estado, 'desligado')
     }
 
-    // Empresa excluída (isabela-fanini) -> motor.estado === 'excluida' mesmo com id na env
+    // Isabela (isabela-fanini): 'ligado' com o id na env e 'desligado' sem o id. Nunca 'excluida' (dono, 08/12/2026).
     const { ruleId: ruleIsabela } = await seedBoletoRuleFixture(pg, {
       companyId: COMPANY_ISABELA_ID,
       name: 'Regra Isabela',
@@ -1938,7 +1938,15 @@ describe('HR: rotas e banco do histórico e contadores', () => {
     )
     assert.equal(resIso.status, 200)
     const bodyIso = (await resIso.json()) as AutomationHistoryResponse
-    assert.equal(bodyIso.motor.estado, 'excluida')
+    assert.equal(bodyIso.motor.estado, 'ligado')
+
+    harness.setCompanyIdsEnv(String(COMPANY_A_ID))
+    const resIsoOff = await historicoRoute.GET(
+      getRequest(`/api/automacoes/${ruleIsabela}/historico`),
+      idContext(ruleIsabela),
+    )
+    assert.equal(resIsoOff.status, 200)
+    assert.equal(((await resIsoOff.json()) as AutomationHistoryResponse).motor.estado, 'desligado')
   })
 
   test('HR-15 somente envios do motor (job_type automation_step) aparecem e contam', async () => {

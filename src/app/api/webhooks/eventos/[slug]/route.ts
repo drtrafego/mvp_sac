@@ -58,7 +58,7 @@ export async function POST(
       return response
     }
 
-    // 4. Empresa fora do motor por decisão fixa (ex.: isabela-fanini).
+    // 4. Empresa fora do motor por decisão fixa (AUTOMATION_EXCLUDED_COMPANY_SLUGS, hoje vazia).
     if (getEngineStatusForCompany(auth.companyId, auth.companySlug) === 'excluida') {
       return jsonNoStore(
         { error: 'Esta empresa não usa a API de eventos.', codigo: 'EMPRESA_FORA_DO_MOTOR' },

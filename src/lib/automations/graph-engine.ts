@@ -442,7 +442,7 @@ export async function reconcileGraphEnrollments(input: ReconcileInput): Promise<
 
   for (const linha of linhas) {
     const companyId = Number(linha.company_id)
-    // Empresa isolada em código (Isabela) nunca é mexida, mesmo se o id estiver na variável.
+    // Empresa fora da variável, ou isolada em código (AUTOMATION_EXCLUDED_COMPANY_SLUGS), nunca é mexida.
     if (!isAutomationEngineEnabledFor(companyId, linha.slug, env)) continue
 
     const decidido =

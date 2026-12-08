@@ -4,7 +4,11 @@ import { delimiter, dirname } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, mock, test } from 'node:test'
 import { NextResponse } from 'next/server'
 import { rulesWouldTie } from '../src/lib/automations/activation-validate'
-import { AUTOMATION_ENGINE_COMPANIES_ENV, AUTOMATION_JOB_TYPE } from '../src/lib/automations/constants'
+import {
+  AUTOMATION_ENGINE_COMPANIES_ENV,
+  AUTOMATION_EXCLUDED_COMPANY_SLUGS,
+  AUTOMATION_JOB_TYPE,
+} from '../src/lib/automations/constants'
 import {
   createAutomationEngineHarness,
   TEST_LEAD_EMAIL,
@@ -1527,7 +1531,7 @@ describe('ACT-R: rotas e persistência da ativação segura (PGlite)', () => {
     )
   })
 
-  test('ACT-R14: motor desligado/ligado/excluida (Isabela), zero jobs criados e sem vazamento da env', async () => {
+  test('ACT-R14: motor desligado/ligado, Isabela ativa normalmente com o id na env, zero jobs criados e sem vazamento da env', async () => {
     await seedDefaultApprovedTemplates(companyAId)
     await seedDefaultApprovedTemplates(companyIsabelaId)
 
@@ -1557,7 +1561,8 @@ describe('ACT-R: rotas e persistência da ativação segura (PGlite)', () => {
     assert.equal(resOn.status, 200)
     assert.deepEqual((await resOn.json()).motor, { estado: 'ligado' })
 
-    // (c) isabela-fanini mesmo com id na env -> 422 EMPRESA_FORA_DO_MOTOR
+    // (c) isabela-fanini com o id na env -> ativa normalmente (200, motor ligado), sem 422 EMPRESA_FORA_DO_MOTOR
+    // (dono, 08/12/2026: "isabela vai fazer parte da automações sim")
     harness.setCompanyIdsEnv(`${companyAId},${companyIsabelaId}`)
     asCompany(companyIsabelaId, 'isabela-fanini')
     const rIsa = await seedRule({ companyId: companyIsabelaId })
@@ -1568,15 +1573,13 @@ describe('ACT-R: rotas e persistência da ativação segura (PGlite)', () => {
       }),
       idContext(rIsa.ruleId),
     )
-    assert.equal(resIsa.status, 422)
-    assert.ok(
-      (await resIsa.json()).bloqueios.some(
-        (b: { codigo: string }) => b.codigo === 'EMPRESA_FORA_DO_MOTOR',
-      ),
-    )
+    assert.equal(resIsa.status, 200)
+    const bodyIsa = await resIsa.json()
+    assert.deepEqual(bodyIsa.motor, { estado: 'ligado' })
+    assert.equal(bodyIsa.automacao.status, 'ativa')
     assert.equal(
       (await pg.query<{ status: string }>(`SELECT status FROM automation_rules WHERE id = $1`, [rIsa.ruleId])).rows[0].status,
-      'rascunho',
+      'ativa',
     )
 
     // (d) zero jobs e zero enrollments criados pelas ativações
@@ -1613,6 +1616,189 @@ describe('ACT-R: rotas e persistência da ativação segura (PGlite)', () => {
       assert.equal(text.includes('12345'), false)
       assert.equal(text.includes(AUTOMATION_ENGINE_COMPANIES_ENV), false)
     }
+  })
+
+  test('ACT-R14b: Isabela sem o id na env ativa com motor desligado; com só o id dela, a outra empresa continua desligada', async () => {
+    await seedDefaultApprovedTemplates(companyAId)
+    await seedDefaultApprovedTemplates(companyIsabelaId)
+
+    // (a) env sem o id da Isabela: ativa (200) mas o motor fica desligado para ela. Nunca 422 EMPRESA_FORA_DO_MOTOR.
+    harness.setCompanyIdsEnv(String(companyAId))
+    asCompany(companyIsabelaId, 'isabela-fanini')
+    const rIsaOff = await seedRule({ companyId: companyIsabelaId })
+    const resIsaOff = await ativarRoute.POST(
+      jsonRequest(`http://localhost/api/automacoes/${rIsaOff.ruleId}/ativar`, 'POST', {
+        revisao: 1,
+        confirmacao: true,
+      }),
+      idContext(rIsaOff.ruleId),
+    )
+    assert.equal(resIsaOff.status, 200)
+    assert.deepEqual((await resIsaOff.json()).motor, { estado: 'desligado' })
+    const prevIsa = await (
+      await ativacaoRoute.GET(
+        new Request(`http://localhost/api/automacoes/${rIsaOff.ruleId}/ativacao`),
+        idContext(rIsaOff.ruleId),
+      )
+    ).json()
+    assert.equal(
+      JSON.stringify(prevIsa).includes('EMPRESA_FORA_DO_MOTOR'),
+      false,
+    )
+
+    // (b) env só com o id da Isabela: a empresa A segue desligada (nada vaza de uma empresa para a outra).
+    harness.setCompanyIdsEnv(String(companyIsabelaId))
+    asCompany(companyAId, 'empresa-a')
+    const rA = await seedRule({ productIds: [productA1Id] })
+    const resA = await ativarRoute.POST(
+      jsonRequest(`http://localhost/api/automacoes/${rA.ruleId}/ativar`, 'POST', {
+        revisao: 1,
+        confirmacao: true,
+      }),
+      idContext(rA.ruleId),
+    )
+    assert.equal(resA.status, 200)
+    assert.deepEqual((await resA.json()).motor, { estado: 'desligado' })
+
+    // (c) ativar não cria inscrição nem job (nada para trás), nem para a Isabela.
+    assert.equal(
+      (await pg.query<{ total: number }>(`SELECT count(*)::int AS total FROM message_jobs`)).rows[0].total,
+      0,
+    )
+    assert.equal(
+      (await pg.query<{ total: number }>(`SELECT count(*)::int AS total FROM automation_enrollments`)).rows[0].total,
+      0,
+    )
+  })
+
+  test('ACT-R16: plataforma que segue no fluxo antigo: Isabela + kiwify recusada (422), hotmart ativa, qualquer ativa com aviso, outra empresa + kiwify como antes', async () => {
+    const MSG =
+      'A Kiwify desta empresa segue no fluxo antigo; use Hotmart, Greenn, Zouti ou a API de eventos.'
+    await seedDefaultApprovedTemplates(companyAId)
+    await seedDefaultApprovedTemplates(companyIsabelaId)
+    harness.setCompanyIdsEnv(`${companyAId},${companyIsabelaId}`)
+    const ativar = (ruleId: number) =>
+      ativarRoute.POST(
+        jsonRequest(`http://localhost/api/automacoes/${ruleId}/ativar`, 'POST', {
+          revisao: 1,
+          confirmacao: true,
+        }),
+        idContext(ruleId),
+      )
+    const statusOf = async (ruleId: number) =>
+      (await pg.query<{ status: string }>(`SELECT status FROM automation_rules WHERE id = $1`, [ruleId])).rows[0].status
+
+    // (1) Isabela + kiwify: a prévia mostra o motivo e a ativação é recusada com 422, sem ativar nada.
+    asCompany(companyIsabelaId, 'isabela-fanini')
+    const rKiwify = await seedRule({ companyId: companyIsabelaId, platform: 'kiwify' })
+    const prev = await (
+      await ativacaoRoute.GET(
+        new Request(`http://localhost/api/automacoes/${rKiwify.ruleId}/ativacao`),
+        idContext(rKiwify.ruleId),
+      )
+    ).json()
+    assert.equal(prev.podeAtivar, false)
+    const bloqueio = prev.bloqueios.find((b: { codigo: string }) => b.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
+    assert.ok(bloqueio)
+    assert.equal(bloqueio.mensagem, MSG)
+    assert.ok(prev.resumo.some((l: { id: string }) => l.id === 'fluxo_antigo'))
+    const resKiwify = await ativar(rKiwify.ruleId)
+    assert.equal(resKiwify.status, 422)
+    const bodyKiwify = await resKiwify.json()
+    assert.ok(
+      bodyKiwify.bloqueios.some(
+        (b: { codigo: string; mensagem: string }) => b.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO' && b.mensagem === MSG,
+      ),
+    )
+    assert.equal(await statusOf(rKiwify.ruleId), 'rascunho')
+
+    // (2) Isabela + hotmart: ativa normal, sem o código novo.
+    const rHotmart = await seedRule({ companyId: companyIsabelaId, platform: 'hotmart' })
+    const resHotmart = await ativar(rHotmart.ruleId)
+    assert.equal(resHotmart.status, 200)
+    const bodyHotmart = await resHotmart.json()
+    assert.equal(bodyHotmart.automacao.status, 'ativa')
+    assert.equal(JSON.stringify(bodyHotmart).includes('PLATAFORMA_NO_FLUXO_ANTIGO'), false)
+
+    // (3) Isabela + qualquer plataforma: ativa, e a prévia traz o AVISO (não impede) e a linha do resumo.
+    const rQualquer = await seedRule({ companyId: companyIsabelaId, platform: null })
+    const prevQ = await (
+      await ativacaoRoute.GET(
+        new Request(`http://localhost/api/automacoes/${rQualquer.ruleId}/ativacao`),
+        idContext(rQualquer.ruleId),
+      )
+    ).json()
+    assert.equal(prevQ.podeAtivar, true)
+    const aviso = prevQ.avisos.find((a: { codigo: string }) => a.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
+    assert.ok(aviso)
+    assert.equal(aviso.gravidade, 'aviso')
+    assert.match(aviso.mensagem, /Kiwify desta empresa segue no fluxo antigo e não dispara por esta automação/)
+    assert.ok(prevQ.resumo.some((l: { id: string }) => l.id === 'fluxo_antigo'))
+    const resQualquer = await ativar(rQualquer.ruleId)
+    assert.equal(resQualquer.status, 200)
+    assert.equal((await resQualquer.json()).automacao.status, 'ativa')
+
+    // (4) Outra empresa + kiwify: ativa como antes, sem código novo nem linha nova no resumo.
+    asCompany(companyAId, 'empresa-a')
+    const rA = await seedRule({ companyId: companyAId, platform: 'kiwify' })
+    const prevA = await (
+      await ativacaoRoute.GET(
+        new Request(`http://localhost/api/automacoes/${rA.ruleId}/ativacao`),
+        idContext(rA.ruleId),
+      )
+    ).json()
+    assert.equal(JSON.stringify(prevA).includes('PLATAFORMA_NO_FLUXO_ANTIGO'), false)
+    assert.equal(prevA.resumo.some((l: { id: string }) => l.id === 'fluxo_antigo'), false)
+    const resA = await ativar(rA.ruleId)
+    assert.equal(resA.status, 200)
+    assert.equal((await resA.json()).automacao.status, 'ativa')
+
+    // (5) Nada para trás: nenhuma ativação criou inscrição nem job.
+    assert.equal(
+      (await pg.query<{ total: number }>(`SELECT count(*)::int AS total FROM message_jobs`)).rows[0].total,
+      0,
+    )
+    assert.equal(
+      (await pg.query<{ total: number }>(`SELECT count(*)::int AS total FROM automation_enrollments`)).rows[0].total,
+      0,
+    )
+  })
+
+  test('ACT-R17: mecanismo excluida com a lista vazia no código: slug na lista recebe 422 EMPRESA_FORA_DO_MOTOR; empresa fora da lista segue ligada', async () => {
+    await seedDefaultApprovedTemplates(companyAId)
+    await seedDefaultApprovedTemplates(companyBId)
+    harness.setCompanyIdsEnv(`${companyAId},${companyBId}`)
+    const list = AUTOMATION_EXCLUDED_COMPANY_SLUGS as string[]
+    assert.equal(list.length, 0)
+    list.push('empresa-b')
+    try {
+      asCompany(companyBId, 'empresa-b')
+      const rB = await seedRule({ companyId: companyBId })
+      const resB = await ativarRoute.POST(
+        jsonRequest(`http://localhost/api/automacoes/${rB.ruleId}/ativar`, 'POST', { revisao: 1, confirmacao: true }),
+        idContext(rB.ruleId),
+      )
+      assert.equal(resB.status, 422)
+      assert.ok(
+        (await resB.json()).bloqueios.some((b: { codigo: string }) => b.codigo === 'EMPRESA_FORA_DO_MOTOR'),
+      )
+      assert.equal(
+        (await pg.query<{ status: string }>(`SELECT status FROM automation_rules WHERE id = $1`, [rB.ruleId])).rows[0].status,
+        'rascunho',
+      )
+
+      asCompany(companyAId, 'empresa-a')
+      const rA = await seedRule({ companyId: companyAId })
+      const resA = await ativarRoute.POST(
+        jsonRequest(`http://localhost/api/automacoes/${rA.ruleId}/ativar`, 'POST', { revisao: 1, confirmacao: true }),
+        idContext(rA.ruleId),
+      )
+      assert.equal(resA.status, 200)
+      assert.deepEqual((await resA.json()).motor, { estado: 'ligado' })
+    } finally {
+      list.splice(0)
+    }
+    assert.equal(list.length, 0)
   })
 
   test('ACT-R15: exclusividade com fluxo antigo (sem filtro, filtro parcial, outro produto, desligado, compra_cancelada e outra empresa)', async () => {

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { DEFAULT_AVAILABILITY_SCHEDULE } from '../src/lib/agenda-schedule'
 import {
   ENGINE_PLATFORMS,
+  getPlatformsOnLegacyFlow,
   LEGACY_EVENT_TYPE_BY_TRIGGER,
   rulesWouldTie,
   validateActivation,
@@ -15,7 +16,10 @@ import { AUTOMATION_TRIGGERS, type AutomationPlatform } from '../src/lib/automat
 import {
   AUTOMATION_CART_ENABLED,
   AUTOMATION_ENGINE_COMPANIES_ENV,
+  AUTOMATION_EXCLUDED_COMPANY_SLUGS,
+  AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY,
 } from '../src/lib/automations/constants'
+import { isAutomationEngineEnabledFor } from '../src/lib/automations/engine-flag'
 import { getEngineStatusForCompany } from '../src/lib/automations/engine-status'
 import { buildExampleLead } from '../src/lib/automations/example-lead'
 import { formatDurationPtBr, templateMapKey } from '../src/lib/automations/mapping'
@@ -168,11 +172,39 @@ describe('ENG: getEngineStatusForCompany', () => {
     )
   })
 
-  test('ENG-4: slug isabela-fanini (qualquer caixa/espaço) devolve excluida mesmo na lista', () => {
+  test('ENG-4: slug isabela-fanini (qualquer caixa/espaço) segue o id na lista: ligado com o id, desligado sem o id', () => {
+    // Dono, 08/12/2026: "isabela vai fazer parte da automações sim". A Isabela deixou de ser 'excluida'.
     const env = { [AUTOMATION_ENGINE_COMPANIES_ENV]: '1,7,42' }
-    assert.equal(getEngineStatusForCompany(1, 'isabela-fanini', env), 'excluida')
-    assert.equal(getEngineStatusForCompany(1, 'Isabela-Fanini ', env), 'excluida')
-    assert.equal(getEngineStatusForCompany(1, ' ISABELA-FANINI', env), 'excluida')
+    assert.equal(getEngineStatusForCompany(1, 'isabela-fanini', env), 'ligado')
+    assert.equal(getEngineStatusForCompany(1, 'Isabela-Fanini ', env), 'ligado')
+    assert.equal(getEngineStatusForCompany(1, ' ISABELA-FANINI', env), 'ligado')
+    // Sem o id dela na variável o motor fica desligado para ela (e nunca 'excluida').
+    assert.equal(getEngineStatusForCompany(2, 'isabela-fanini', env), 'desligado')
+    assert.equal(getEngineStatusForCompany(1, 'isabela-fanini', {}), 'desligado')
+    assert.equal(
+      getEngineStatusForCompany(1, 'isabela-fanini', { [AUTOMATION_ENGINE_COMPANIES_ENV]: '*' }),
+      'desligado',
+    )
+  })
+
+  test('ENG-4b: com a lista de exclusão vazia nenhuma empresa é excluida por slug, mesmo com id na lista', () => {
+    assert.deepEqual([...AUTOMATION_EXCLUDED_COMPANY_SLUGS], [])
+    const env = { [AUTOMATION_ENGINE_COMPANIES_ENV]: '1,2,3,4,5' }
+    const slugs = ['isabela-fanini', 'empresa-a', 'demo-sac', 'gramado', 'autonomia']
+    slugs.forEach((slug, index) => {
+      assert.equal(getEngineStatusForCompany(index + 1, slug, env), 'ligado', slug)
+      assert.equal(getEngineStatusForCompany(index + 10, slug, env), 'desligado', slug)
+    })
+  })
+
+  test('ENG-4c: outra empresa não vaza: a Isabela na lista não liga as demais', () => {
+    const env = { [AUTOMATION_ENGINE_COMPANIES_ENV]: '5331' }
+    assert.equal(getEngineStatusForCompany(5331, 'isabela-fanini', env), 'ligado')
+    assert.equal(getEngineStatusForCompany(5329, 'demo-sac', env), 'desligado')
+    assert.equal(getEngineStatusForCompany(5330, 'empresa-b', env), 'desligado')
+    // Slug ausente ou vazio continua falhando fechado, mesmo com o id na lista.
+    assert.equal(getEngineStatusForCompany(5331, null, env), 'desligado')
+    assert.equal(getEngineStatusForCompany(5331, '', env), 'desligado')
   })
 
   test('ENG-5: slug nulo ou vazio falha fechado como desligado', () => {
@@ -677,6 +709,137 @@ describe('ACT-V: validateActivation (todos os códigos novos)', () => {
   })
 })
 
+describe('PLA: plataforma que segue no fluxo antigo (Isabela e a Kiwify)', () => {
+  const MSG_KIWIFY =
+    'A Kiwify desta empresa segue no fluxo antigo; use Hotmart, Greenn, Zouti ou a API de eventos.'
+
+  function flowOn(plataforma: AutomationPlatform | null) {
+    return makeBaseFlow({
+      gatilho: { plataforma, evento: 'boleto_gerado', produtoIds: [] },
+    })
+  }
+
+  test('PLA-1: Isabela + kiwify é recusada com PLATAFORMA_NO_FLUXO_ANTIGO e a mensagem exata (slug normalizado)', () => {
+    for (const slug of ['isabela-fanini', ' ISABELA-Fanini ']) {
+      const problemas = validateActivation(
+        makeActivationInput({ flow: flowOn('kiwify'), empresaSlug: slug }),
+      )
+      const found = problemas.find(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
+      assert.ok(found, slug)
+      assert.equal(found.gravidade, 'erro')
+      assert.equal(found.bloco, 'gatilho')
+      assert.equal(found.campo, 'plataforma')
+      assert.equal(found.mensagem, MSG_KIWIFY)
+    }
+  })
+
+  test('PLA-2: Isabela + hotmart, greenn, zouti e api_propria não recebem o código novo', () => {
+    for (const plataforma of ['hotmart', 'greenn', 'zouti', 'api_propria'] as const) {
+      const problemas = validateActivation(
+        makeActivationInput({ flow: flowOn(plataforma), empresaSlug: 'isabela-fanini' }),
+      )
+      assert.equal(
+        problemas.some(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO'),
+        false,
+        plataforma,
+      )
+    }
+  })
+
+  test('PLA-3: Isabela + qualquer plataforma (null) NÃO é bloqueada e recebe só um AVISO claro', () => {
+    const problemas = validateActivation(
+      makeActivationInput({ flow: flowOn(null), empresaSlug: 'isabela-fanini' }),
+    )
+    const found = problemas.filter(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
+    assert.equal(found.length, 1)
+    assert.equal(found[0].gravidade, 'aviso')
+    assert.match(found[0].mensagem, /Kiwify desta empresa segue no fluxo antigo e não dispara por esta automação/)
+    assert.equal(problemas.filter(p => p.gravidade === 'erro' && p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO').length, 0)
+  })
+
+  test('PLA-4: outra empresa, slug ausente ou slug herdado do protótipo não mudam em nada', () => {
+    for (const slug of ['empresa-a', 'demo-sac', null, undefined, '', '   ', 'constructor', '__proto__']) {
+      for (const plataforma of ['kiwify', null] as Array<AutomationPlatform | null>) {
+        const problemas = validateActivation(
+          makeActivationInput({ flow: flowOn(plataforma), empresaSlug: slug }),
+        )
+        assert.equal(
+          problemas.some(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO'),
+          false,
+          `${String(slug)} ${String(plataforma)}`,
+        )
+      }
+    }
+    assert.deepEqual(getPlatformsOnLegacyFlow('isabela-fanini'), ['kiwify'])
+    assert.deepEqual(getPlatformsOnLegacyFlow('empresa-a'), [])
+    assert.deepEqual(AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY['isabela-fanini'], ['kiwify'])
+  })
+
+  test('PLA-5: o resumo da ativação só cita o fluxo antigo para a empresa com a entrada e nunca promete a plataforma barrada', () => {
+    const base = { produtos: [], motor: 'ligado' as const, plataformaTemMotor: true }
+    const ids = (lines: Array<{ id: string }>) => lines.map(l => l.id)
+
+    const qualquer = buildActivationSummary({
+      ...base,
+      flow: flowOn(null),
+      plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow('isabela-fanini'),
+    })
+    const linha = qualquer.find(l => l.id === 'fluxo_antigo')
+    assert.ok(linha)
+    assert.equal(linha.texto, 'Kiwify desta empresa segue no fluxo antigo e não dispara por esta automação.')
+
+    const hotmart = buildActivationSummary({
+      ...base,
+      flow: flowOn('hotmart'),
+      plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow('isabela-fanini'),
+    })
+    assert.equal(ids(hotmart).includes('fluxo_antigo'), false)
+
+    const outra = buildActivationSummary({ ...base, flow: flowOn(null), plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow('empresa-a') })
+    assert.equal(ids(outra).includes('fluxo_antigo'), false)
+    assert.deepEqual(ids(outra), ids(buildActivationSummary({ ...base, flow: flowOn(null) })))
+  })
+})
+
+describe('EXC: mecanismo de empresa excluida continua funcionando com a lista vazia no código', () => {
+  const EXCLUDED_TEST_SLUG = 'empresa-isolada-teste'
+
+  function withExcluded<T>(slugs: string[], fn: () => T): T {
+    const list = AUTOMATION_EXCLUDED_COMPANY_SLUGS as string[]
+    const before = list.length
+    list.push(...slugs)
+    try {
+      return fn()
+    } finally {
+      list.splice(before)
+    }
+  }
+
+  test('EXC-1: slug na lista vira excluida e desliga o motor mesmo com o id na env; fora da lista segue ligada', () => {
+    assert.equal(AUTOMATION_EXCLUDED_COMPANY_SLUGS.length, 0)
+    const env = { [AUTOMATION_ENGINE_COMPANIES_ENV]: '1,2' }
+    withExcluded([EXCLUDED_TEST_SLUG], () => {
+      assert.equal(getEngineStatusForCompany(1, EXCLUDED_TEST_SLUG, env), 'excluida')
+      assert.equal(getEngineStatusForCompany(1, ` ${EXCLUDED_TEST_SLUG.toUpperCase()} `, env), 'excluida')
+      assert.equal(isAutomationEngineEnabledFor(1, EXCLUDED_TEST_SLUG, env), false)
+      assert.equal(getEngineStatusForCompany(2, 'empresa-a', env), 'ligado')
+      assert.equal(isAutomationEngineEnabledFor(2, 'empresa-a', env), true)
+      // A ativação dela é bloqueada por EMPRESA_FORA_DO_MOTOR; a da outra empresa não.
+      const bloqueada = validateActivation(
+        makeActivationInput({ motor: getEngineStatusForCompany(1, EXCLUDED_TEST_SLUG, env) }),
+      )
+      assert.ok(bloqueada.some(p => p.codigo === 'EMPRESA_FORA_DO_MOTOR' && p.gravidade === 'erro'))
+      const livre = validateActivation(
+        makeActivationInput({ motor: getEngineStatusForCompany(2, 'empresa-a', env) }),
+      )
+      assert.equal(livre.some(p => p.codigo === 'EMPRESA_FORA_DO_MOTOR'), false)
+    })
+    // Voltou ao normal depois do bloco: lista vazia de novo.
+    assert.equal(AUTOMATION_EXCLUDED_COMPANY_SLUGS.length, 0)
+    assert.equal(getEngineStatusForCompany(1, EXCLUDED_TEST_SLUG, env), 'ligado')
+  })
+})
+
 describe('ACT-C1: paridade entre rulesWouldTie e pickBestRule da fatia 4', () => {
   test('ACT-C1: matriz completa de plataformas e produtos bate 100% com pickBestRule', () => {
     const platforms: Array<string | null> = [null, 'hotmart', 'kiwify']
@@ -1148,12 +1311,14 @@ describe('SUM: buildActivationSummary', () => {
   test('SUM-4: motor muda por estado e nunca contém dígitos de lista de empresas', () => {
     const env = { [AUTOMATION_ENGINE_COMPANIES_ENV]: '7,12345,99' }
     const texts = new Set<string>()
+    const estados = new Set<string>()
     for (const [id, slug] of [
       [7, 'empresa-a'],
       [8, 'empresa-b'],
       [12345, 'isabela-fanini'],
     ] as const) {
       const estado = getEngineStatusForCompany(id, slug, env)
+      estados.add(estado)
       const linha = buildActivationSummary({
         flow: makeBaseFlow(),
         produtos: [],
@@ -1164,6 +1329,16 @@ describe('SUM: buildActivationSummary', () => {
       assert.equal(linha.texto.includes('12345'), false)
       assert.equal(linha.texto.includes('7,12345'), false)
     }
+    // A Isabela agora é 'ligado' como a empresa A; o estado 'excluida' é exercitado de forma explícita (empresa isolada no futuro).
+    assert.deepEqual([...estados].sort(), ['desligado', 'ligado'])
+    const excluida = buildActivationSummary({
+      flow: makeBaseFlow(),
+      produtos: [],
+      motor: 'excluida',
+      plataformaTemMotor: true,
+    }).find(l => l.id === 'motor')!
+    assert.equal(excluida.texto.includes('12345'), false)
+    texts.add(excluida.texto)
     assert.equal(texts.size, 3)
   })
 

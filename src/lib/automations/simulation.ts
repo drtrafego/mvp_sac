@@ -362,6 +362,8 @@ export function buildActivationSummary(input: {
   produtos: ReadonlyArray<{ nome: string }>
   motor: EngineStatus
   plataformaTemMotor: boolean
+  /** Plataformas desta empresa que ainda seguem no fluxo antigo (ver AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY). Opcional. */
+  plataformasNoFluxoAntigo?: readonly string[]
 }): SummaryLine[] {
   const { flow, produtos, motor } = input
   const delays = relativeToCumulativeDelays(flow.etapas.map(etapa => etapa.esperarMinutos))
@@ -500,6 +502,20 @@ export function buildActivationSummary(input: {
       id: 'plataforma',
       titulo: 'Assinaturas',
       texto: 'Renovação de assinatura não dispara esta automação.',
+    })
+  }
+
+  // 8b. Plataforma que segue no fluxo antigo: o resumo nunca promete disparo por ela (só aparece para a empresa que tem a entrada).
+  const noFluxoAntigo = input.plataformasNoFluxoAntigo ?? []
+  if (
+    noFluxoAntigo.length > 0 &&
+    (flow.gatilho.plataforma === null || noFluxoAntigo.includes(flow.gatilho.plataforma))
+  ) {
+    const nomes = noFluxoAntigo.map(plataforma => getPlatformLabel(plataforma)).join(' e ')
+    linhas.push({
+      id: 'fluxo_antigo',
+      titulo: 'Fluxo antigo',
+      texto: `${nomes} desta empresa ${noFluxoAntigo.length === 1 ? 'segue' : 'seguem'} no fluxo antigo e não ${noFluxoAntigo.length === 1 ? 'dispara' : 'disparam'} por esta automação.`,
     })
   }
 

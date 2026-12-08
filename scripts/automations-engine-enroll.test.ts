@@ -659,7 +659,7 @@ describe('Motor de Automações — Inscrição Hotmart (ENR-1 a ENR-24)', () =>
     assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 0)
   })
 
-  test('ENR-12: interruptor desligado ou isabela-fanini devolve motor_desligado com ZERO consultas ao banco', async () => {
+  test('ENR-12: interruptor desligado, id fora da lista ou Isabela sem o id dela devolve motor_desligado com ZERO consultas ao banco', async () => {
     await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_A.id })
     await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_ISABELA.id })
     const leadA = await insertLead({ companyId: COMPANY_A.id, transactionId: 'HP-ENR-12-A' })
@@ -676,11 +676,13 @@ describe('Motor de Automações — Inscrição Hotmart (ENR-1 a ENR-24)', () =>
       { company: COMPANY_A, lead: leadA, env: {} },
       { company: COMPANY_A, lead: leadA, env: { AUTOMATION_ENGINE_COMPANY_IDS: '' } },
       { company: COMPANY_A, lead: leadA, env: { AUTOMATION_ENGINE_COMPANY_IDS: '9999' } },
+      // Isabela sem o id dela na variável: desligada como qualquer outra empresa (a trava por slug foi removida em 08/12/2026).
       {
         company: COMPANY_ISABELA,
         lead: leadIsa,
-        env: { AUTOMATION_ENGINE_COMPANY_IDS: String(COMPANY_ISABELA.id) },
+        env: { AUTOMATION_ENGINE_COMPANY_IDS: String(COMPANY_A.id) },
       },
+      { company: COMPANY_ISABELA, lead: leadIsa, env: {} },
     ]
 
     for (const c of cases) {
@@ -697,6 +699,189 @@ describe('Motor de Automações — Inscrição Hotmart (ENR-1 a ENR-24)', () =>
       assert.equal(harness.getDbCallCount(), 0, 'nenhuma chamada ao proxy de db permitida')
       assert.equal(harness.getQueryCount(), 0, 'nenhuma consulta SQL ao PGlite permitida')
     }
+  })
+
+  test('ENR-12b: Isabela com o id na variável é inscrita como qualquer empresa e a empresa A não vaza', async () => {
+    const { ruleId: ruleIsa } = await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_ISABELA.id })
+    await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_A.id })
+    const leadIsa = await insertLead({
+      companyId: COMPANY_ISABELA.id,
+      transactionId: 'HP-ENR-12B-ISA',
+    })
+    const leadA = await insertLead({ companyId: COMPANY_A.id, transactionId: 'HP-ENR-12B-A' })
+    const now = new Date(TEST_T0.getTime() + 10_000)
+
+    const outcome = expectInscrito(
+      await enrollMod.enrollFromHotmartEvent({
+        company: COMPANY_ISABELA,
+        lead: leadIsa,
+        trigger: 'boleto_gerado',
+        legacySequenceMatched: false,
+        now,
+        env: { AUTOMATION_ENGINE_COMPANY_IDS: String(COMPANY_ISABELA.id) },
+      }),
+    )
+    assert.equal(outcome.ruleId, ruleIsa)
+    assert.equal(outcome.jobsAgendados, 3)
+
+    // Só a Isabela está na lista: a empresa A, com regra ativa, continua desligada e sem nenhuma consulta.
+    harness.resetQueryCounts()
+    assert.deepEqual(
+      await enrollMod.enrollFromHotmartEvent({
+        company: COMPANY_A,
+        lead: leadA,
+        trigger: 'boleto_gerado',
+        legacySequenceMatched: false,
+        now,
+        env: { AUTOMATION_ENGINE_COMPANY_IDS: String(COMPANY_ISABELA.id) },
+      }),
+      { status: 'ignorado', reason: 'motor_desligado' },
+    )
+    assert.equal(harness.getQueryCount(), 0)
+
+    const enrollments = await harness.db.select().from(schema.automationEnrollments)
+    assert.equal(enrollments.length, 1)
+    assert.equal(enrollments[0].companyId, COMPANY_ISABELA.id)
+  })
+
+  test('ENR-12c: Isabela com o motor ligado não recebe evento retroativo: webhook antigo reenviado (anterior à ativação) é bloqueado e nada é agendado', async () => {
+    await seedBoletoRuleFixture(harness.pg, {
+      companyId: COMPANY_ISABELA.id,
+      activatedAt: TEST_ACTIVATED_AT,
+    })
+    const env = { AUTOMATION_ENGINE_COMPANY_IDS: String(COMPANY_ISABELA.id) }
+    const now = new Date(TEST_ACTIVATED_AT.getTime() + 5 * MINUTE_MS)
+
+    // Evento reenviado de antes da ativação (por exemplo, um webhook antigo da Kiwify): bloqueado, nada agendado.
+    const oldLead = await insertLead({
+      companyId: COMPANY_ISABELA.id,
+      transactionId: 'HP-ENR-12C-OLD',
+      orderDate: new Date(TEST_ACTIVATED_AT.getTime() - 20 * DAY_MS),
+    })
+    assert.deepEqual(
+      await enrollMod.enrollFromHotmartEvent({
+        company: COMPANY_ISABELA,
+        lead: oldLead,
+        trigger: 'boleto_gerado',
+        legacySequenceMatched: false,
+        now,
+        env,
+      }),
+      { status: 'ignorado', reason: 'evento_anterior_a_ativacao' },
+    )
+    assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 0)
+    assert.equal((await harness.db.select().from(schema.messageJobs)).length, 0)
+  })
+
+  test('ENR-12d: Isabela com o motor ligado e SEM automação ativa não agenda nada, e opt-out (inclusive o pedido por texto dela) bloqueia', async () => {
+    const env = { AUTOMATION_ENGINE_COMPANY_IDS: String(COMPANY_ISABELA.id) }
+    const now = new Date(TEST_T0.getTime() + 10_000)
+
+    // Sem regra, ou com regra em rascunho/pausada/arquivada: nenhuma inscrição e nenhum job.
+    const states: Array<'rascunho' | 'pausada' | 'arquivada' | null> = [null, 'rascunho', 'pausada', 'arquivada']
+    for (let i = 0; i < states.length; i++) {
+      await harness.pg.exec(
+        'TRUNCATE message_jobs, automation_enrollments, automation_steps, automation_rules RESTART IDENTITY CASCADE',
+      )
+      if (states[i]) {
+        await seedBoletoRuleFixture(harness.pg, {
+          companyId: COMPANY_ISABELA.id,
+          status: states[i]!,
+          activatedAt: TEST_ACTIVATED_AT,
+        })
+      }
+      const lead = await insertLead({ companyId: COMPANY_ISABELA.id, transactionId: `HP-ENR-12D-${i}` })
+      const res = await enrollMod.enrollFromHotmartEvent({
+        company: COMPANY_ISABELA,
+        lead,
+        trigger: 'boleto_gerado',
+        legacySequenceMatched: false,
+        now,
+        env,
+      })
+      assert.deepEqual(res, { status: 'ignorado', reason: 'sem_regra_ativa' }, String(states[i]))
+      assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 0)
+      assert.equal((await harness.db.select().from(schema.messageJobs)).length, 0)
+    }
+
+    // Opt-out: quem pediu para parar (consentimento opted_out) não entra, mesmo com automação ativa.
+    await harness.pg.exec(
+      'TRUNCATE message_jobs, automation_enrollments, automation_steps, automation_rules, recovery_leads RESTART IDENTITY CASCADE',
+    )
+    await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_ISABELA.id })
+    await insertLead({
+      companyId: COMPANY_ISABELA.id,
+      transactionId: 'HP-ENR-12D-OLD',
+      platform: 'sac',
+      eventType: 'atendimento',
+      phone: TEST_PHONE,
+      whatsappConsentStatus: 'opted_out',
+    })
+    const incoming = await insertLead({
+      companyId: COMPANY_ISABELA.id,
+      transactionId: 'HP-ENR-12D-NEW',
+      phone: TEST_PHONE,
+      whatsappConsentStatus: 'unknown',
+    })
+    assert.deepEqual(
+      await enrollMod.enrollFromHotmartEvent({
+        company: COMPANY_ISABELA,
+        lead: incoming,
+        trigger: 'boleto_gerado',
+        legacySequenceMatched: false,
+        now,
+        env,
+      }),
+      { status: 'ignorado', reason: 'opt_out' },
+    )
+    assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 0)
+    assert.equal((await harness.db.select().from(schema.messageJobs)).length, 0)
+  })
+
+  test('ENR-12e: opt-out por texto da Isabela (stopAutomationEnrollmentsForPhone) agora cancela as inscrições e os envios dela', async () => {
+    const env = { AUTOMATION_ENGINE_COMPANY_IDS: String(COMPANY_ISABELA.id) }
+    await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_ISABELA.id })
+    await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_A.id })
+    const lead = await insertLead({ companyId: COMPANY_ISABELA.id, transactionId: 'HP-ENR-12E' })
+    const leadA = await insertLead({ companyId: COMPANY_A.id, transactionId: 'HP-ENR-12E-A' })
+    const now = new Date(TEST_T0.getTime() + 10_000)
+    expectInscrito(
+      await enrollMod.enrollFromHotmartEvent({
+        company: COMPANY_ISABELA,
+        lead,
+        trigger: 'boleto_gerado',
+        legacySequenceMatched: false,
+        now,
+        env,
+      }),
+    )
+    expectInscrito(
+      await enrollMod.enrollFromHotmartEvent({
+        company: COMPANY_A,
+        lead: leadA,
+        trigger: 'boleto_gerado',
+        legacySequenceMatched: false,
+        now,
+        env: { AUTOMATION_ENGINE_COMPANY_IDS: String(COMPANY_A.id) },
+      }),
+    )
+
+    const res = await enrollMod.stopAutomationEnrollmentsForPhone({
+      companyId: COMPANY_ISABELA.id,
+      companySlug: COMPANY_ISABELA.slug,
+      phone: TEST_PHONE,
+      reason: 'opt_out',
+      now,
+      env,
+    })
+    assert.equal(res.enrollments, 1)
+    assert.equal(res.jobsCancelled, 3)
+
+    // Só a Isabela parou: a inscrição da empresa A (mesmo telefone) segue ativa.
+    const enrollments = await harness.db.select().from(schema.automationEnrollments)
+    const byCompany = new Map(enrollments.map(e => [e.companyId, e.status]))
+    assert.equal(byCompany.get(COMPANY_ISABELA.id), 'interrompida')
+    assert.equal(byCompany.get(COMPANY_A.id), 'ativa')
   })
 
   test('ENR-13: exclusividade com fluxo antigo (legacySequenceMatched true bloqueia com audit; false inscreve)', async () => {

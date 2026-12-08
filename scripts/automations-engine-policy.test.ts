@@ -785,7 +785,7 @@ describe('Políticas puras do motor das Automações de venda (POL-1 a POL-14)',
     assert.equal(parseBlockError('[PAGOU] maiusculas invalidas'), null)
   })
 
-  test('POL-10: isAutomationEngineEnabledFor aplica falha fechada e exclusão fixa de isabela-fanini', () => {
+  test('POL-10: isAutomationEngineEnabledFor aplica falha fechada e a Isabela segue o id na lista como qualquer empresa', () => {
     assert.equal(isAutomationEngineEnabledFor(5329, 'demo-sac', {}), false)
     assert.equal(
       isAutomationEngineEnabledFor(5329, 'demo-sac', { AUTOMATION_ENGINE_COMPANY_IDS: '' }),
@@ -818,11 +818,27 @@ describe('Políticas puras do motor das Automações de venda (POL-1 a POL-14)',
       false,
     )
 
-    // Slug isabela-fanini é sempre bloqueado em código, mesmo constando na lista.
+    // Slug isabela-fanini não é mais bloqueado em código (dono, 08/12/2026): liga só com o id dela na lista.
     assert.equal(
       isAutomationEngineEnabledFor(5329, 'isabela-fanini', {
         AUTOMATION_ENGINE_COMPANY_IDS: '5329',
       }),
+      true,
+    )
+    assert.equal(
+      isAutomationEngineEnabledFor(5331, 'isabela-fanini', {
+        AUTOMATION_ENGINE_COMPANY_IDS: '5329',
+      }),
+      false,
+    )
+    assert.equal(isAutomationEngineEnabledFor(5331, 'isabela-fanini', {}), false)
+    assert.equal(
+      isAutomationEngineEnabledFor(5331, 'isabela-fanini', { AUTOMATION_ENGINE_COMPANY_IDS: '*' }),
+      false,
+    )
+    // Sem slug a falha continua fechada, inclusive com o id dela na lista.
+    assert.equal(
+      isAutomationEngineEnabledFor(5331, null, { AUTOMATION_ENGINE_COMPANY_IDS: '5331' }),
       false,
     )
   })
@@ -973,12 +989,13 @@ describe('Políticas puras do motor das Automações de venda (POL-1 a POL-14)',
     )
   })
   test('POL-15: robustez pedida pelo qa (slug nulo, snapshot inválido, token sobrando, telefone sem 55)', () => {
-    // D1: sem slug conhecido o motor nunca liga, nem com o id na lista; slug isolado em maiúsculas também fica bloqueado.
+    // D1: sem slug conhecido o motor nunca liga, nem com o id na lista. Slug da Isabela em maiúsculas segue o id (lista de exclusão vazia).
     const env = { AUTOMATION_ENGINE_COMPANY_IDS: '7' }
     assert.equal(isAutomationEngineEnabledFor(7, null, env), false)
     assert.equal(isAutomationEngineEnabledFor(7, undefined, env), false)
     assert.equal(isAutomationEngineEnabledFor(7, '  ', env), false)
-    assert.equal(isAutomationEngineEnabledFor(7, 'ISABELA-FANINI', env), false)
+    assert.equal(isAutomationEngineEnabledFor(7, 'ISABELA-FANINI', env), true)
+    assert.equal(isAutomationEngineEnabledFor(8, 'ISABELA-FANINI', env), false)
     assert.equal(isAutomationEngineEnabledFor(7, 'demo-sac', env), true)
     assert.equal(isAutomationEngineEnabledFor(7, 'demo-sac', { AUTOMATION_ENGINE_COMPANY_IDS: '0' }), false)
 

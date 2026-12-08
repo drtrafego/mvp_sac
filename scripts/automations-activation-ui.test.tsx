@@ -3,6 +3,9 @@ import { describe, test } from 'node:test'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { SimulationResult, SummaryLine } from '../src/lib/automations/simulation'
+import { getPlatformsOnLegacyFlow, validateActivation } from '../src/lib/automations/activation-validate'
+import { buildActivationSummary } from '../src/lib/automations/simulation'
+import type { AutomationPlatform } from '../src/lib/automations/catalog'
 import type { Problema } from '../src/lib/automations/validate'
 import { ActivationDialogBody } from '../src/components/automations/activation-dialog'
 import { ActivationSummary } from '../src/components/automations/activation-summary'
@@ -262,6 +265,100 @@ describe('UI-3: ActivationSummary', () => {
       assert.ok(html.includes(linha.texto), `texto ausente: ${linha.texto}`)
     }
     assert.equal(renderToStaticMarkup(<ActivationSummary linhas={[]} />), '')
+  })
+})
+
+describe('UI-3b: plataforma que segue no fluxo antigo aparece no diálogo de ativação e no resumo', () => {
+  function flowOn(plataforma: AutomationPlatform | null) {
+    return {
+      revisao: 1,
+      nome: 'Boleto',
+      gatilho: { plataforma, evento: 'boleto_gerado' as const, produtoIds: [] },
+      regras: {
+        janela: null,
+        pararQuando: { pagamento: true, reembolso: true, resposta: false },
+        maxPor24h: 2,
+      },
+      etapas: [
+        {
+          chave: '11111111-1111-4111-8111-111111111111',
+          esperarMinutos: 30,
+          ativo: true,
+          tipo: 'texto' as const,
+          texto: 'Olá, seu boleto está pronto.',
+        },
+      ],
+    }
+  }
+  function problemasDa(plataforma: AutomationPlatform | null) {
+    return validateActivation({
+      flow: flowOn(plataforma),
+      ruleId: 1,
+      whatsappProvider: 'uazapi',
+      modelosLocaisAprovados: new Set<string>(),
+      outrasRegrasAtivas: [],
+      produtosDaRegra: [],
+      sequenciaAntiga: null,
+      motor: 'ligado',
+      empresaSlug: 'isabela-fanini',
+    })
+  }
+
+  test('UI-3b-1: Isabela + Kiwify: o diálogo mostra o motivo no bloco "O que impede de ativar" e bloqueia Confirmar', () => {
+    const blocker = problemasDa('kiwify').find(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
+    assert.ok(blocker, 'o validador devolve o código novo')
+    const html = renderToStaticMarkup(
+      <ActivationDialogBody
+        acao="ativar"
+        fase="pronto"
+        previa={makePreview({ podeAtivar: false, bloqueios: [blocker], avisos: [] })}
+        erro={null}
+        confirmado={true}
+        onConfirmadoChange={noop}
+        onRecarregar={noop}
+        onCancel={noop}
+        onConfirm={noop}
+      />,
+    )
+    assert.ok(html.includes('O que impede de ativar'))
+    assert.ok(
+      html.includes('A Kiwify desta empresa segue no fluxo antigo; use Hotmart, Greenn, Zouti ou a API de eventos.'),
+    )
+    const confirmBtn = extractButtonsHtml(html).find(btn => btn.includes('>Confirmar<'))
+    assert.ok(confirmBtn)
+    assert.equal(isButtonDisabled(confirmBtn), true)
+  })
+
+  test('UI-3b-2: Isabela + qualquer plataforma: o aviso aparece em "Avisos (não impedem)" e o resumo avisa que a Kiwify não dispara', () => {
+    const aviso = problemasDa(null).find(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
+    assert.ok(aviso)
+    assert.equal(aviso.gravidade, 'aviso')
+    const linhas = buildActivationSummary({
+      flow: flowOn(null),
+      produtos: [],
+      motor: 'ligado',
+      plataformaTemMotor: true,
+      plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow('isabela-fanini'),
+    })
+    const html = renderToStaticMarkup(
+      <ActivationDialogBody
+        acao="ativar"
+        fase="pronto"
+        previa={makePreview({ podeAtivar: true, bloqueios: [], avisos: [aviso], resumo: linhas })}
+        erro={null}
+        confirmado={true}
+        onConfirmadoChange={noop}
+        onRecarregar={noop}
+        onCancel={noop}
+        onConfirm={noop}
+      />,
+    )
+    assert.ok(html.includes('Avisos (não impedem)'))
+    assert.ok(html.includes('Kiwify desta empresa segue no fluxo antigo e não dispara por esta automação'))
+    assert.equal(html.includes('O que impede de ativar'), false)
+    const confirmBtn = extractButtonsHtml(html).find(btn => btn.includes('>Confirmar<'))
+    assert.ok(confirmBtn)
+    assert.equal(isButtonDisabled(confirmBtn), false)
   })
 })
 

@@ -16,6 +16,7 @@ import type { AutomationStatus, AutomationTrigger } from './catalog'
 import {
   ENGINE_PLATFORMS,
   LEGACY_EVENT_TYPE_BY_TRIGGER,
+  getPlatformsOnLegacyFlow,
   validateActivation,
   type ActivationRuleRef,
 } from './activation-validate'
@@ -532,6 +533,7 @@ export async function evaluateActivation(
         }
       : null,
     motor,
+    empresaSlug: companySlug,
   })
 
   const seenKeys = new Set<string>()
@@ -612,6 +614,7 @@ export async function evaluateActivation(
     })),
     motor,
     plataformaTemMotor,
+    plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow(companySlug),
   })
 
   return {

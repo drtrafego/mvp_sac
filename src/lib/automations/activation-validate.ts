@@ -6,7 +6,7 @@ import {
   type AutomationTrigger,
 } from './catalog'
 import { isTriggerAvailableOnPlatform } from './platform-events'
-import { AUTOMATION_CART_ENABLED } from './constants'
+import { AUTOMATION_CART_ENABLED, AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY } from './constants'
 import type { EngineStatus } from './engine-status'
 import { templateMapKey } from './mapping'
 import type { FlowSave } from './schemas'
@@ -42,6 +42,39 @@ export interface ActivationValidationInput {
   produtosDaRegra: ReadonlyArray<{ id: number; externalId: string; name: string | null }>
   sequenciaAntiga: { id: number; eventType: string; productFilter: string | null } | null
   motor: EngineStatus
+  /** Slug da empresa (mesma normalização de engine-flag: trim + minúsculas). Ausente = nenhuma plataforma barrada. */
+  empresaSlug?: string | null
+}
+
+/**
+ * Plataformas desta empresa que ainda seguem no fluxo antigo (AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY).
+ * Pura: só lê a constante. Slug vazio ou desconhecido devolve lista vazia (outras empresas não mudam em nada).
+ */
+export function getPlatformsOnLegacyFlow(companySlug: string | null | undefined): readonly string[] {
+  const slug = typeof companySlug === 'string' ? companySlug.trim().toLowerCase() : ''
+  if (!slug) return []
+  for (const [key, platforms] of Object.entries(AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY)) {
+    if (key.trim().toLowerCase() === slug) return platforms
+  }
+  return []
+}
+
+function joinPtBr(items: readonly string[]): string {
+  if (items.length <= 1) return items.join('')
+  return `${items.slice(0, -1).join(', ')} ou ${items[items.length - 1]}`
+}
+
+function legacyPlatformNames(platforms: readonly string[]): string {
+  const names = platforms.map(platform => getPlatformLabel(platform))
+  return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`
+}
+
+/** Plataformas liberadas para esta empresa, em texto: "Hotmart, Greenn, Zouti ou a API de eventos". */
+function alternativePlatformsText(blocked: readonly string[]): string {
+  const rest = ENGINE_PLATFORMS.filter(platform => !blocked.includes(platform))
+  const labels = rest.filter(platform => platform !== 'api_propria').map(platform => getPlatformLabel(platform))
+  if (rest.includes('api_propria')) labels.push('a API de eventos')
+  return joinPtBr(labels)
 }
 
 /**
@@ -116,6 +149,30 @@ export function validateActivation(input: ActivationValidationInput): Problema[]
       campo: 'plataforma',
       mensagem: `A plataforma ${getPlatformLabel(plataforma)} ainda não tem motor de automações ativo.`,
     })
+  }
+
+  // Plataforma que a rota do webhook desta empresa ainda trata no fluxo antigo: o motor nunca é chamado ali, então a regra jamais dispara.
+  const plataformasNoFluxoAntigo = getPlatformsOnLegacyFlow(input.empresaSlug)
+  if (plataformasNoFluxoAntigo.length > 0) {
+    const nomes = legacyPlatformNames(plataformasNoFluxoAntigo)
+    const verbo = plataformasNoFluxoAntigo.length === 1 ? 'segue' : 'seguem'
+    if (plataforma !== null && plataformasNoFluxoAntigo.includes(plataforma)) {
+      problemas.push({
+        codigo: 'PLATAFORMA_NO_FLUXO_ANTIGO',
+        gravidade: 'erro',
+        bloco: 'gatilho',
+        campo: 'plataforma',
+        mensagem: `${plataformasNoFluxoAntigo.length === 1 ? 'A' : 'As plataformas'} ${nomes} desta empresa ${verbo} no fluxo antigo; use ${alternativePlatformsText(plataformasNoFluxoAntigo)}.`,
+      })
+    } else if (plataforma === null) {
+      problemas.push({
+        codigo: 'PLATAFORMA_NO_FLUXO_ANTIGO',
+        gravidade: 'aviso',
+        bloco: 'gatilho',
+        campo: 'plataforma',
+        mensagem: `${plataformasNoFluxoAntigo.length === 1 ? 'A' : 'As plataformas'} ${nomes} desta empresa ${verbo} no fluxo antigo e não ${plataformasNoFluxoAntigo.length === 1 ? 'dispara' : 'disparam'} por esta automação. Ela vale para ${alternativePlatformsText(plataformasNoFluxoAntigo)}.`,
+      })
+    }
   }
 
   if (!isTriggerAvailableOnPlatform(input.flow.gatilho.evento, plataforma)) {

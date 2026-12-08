@@ -480,7 +480,7 @@ describe('Motor de Automações: Rota Webhook Zouti (ZOU-1 a ZOU-5)', () => {
     }
   })
 
-  test('ZOU-5: exclusividade (M17), carrinho bloqueado, Isabela bloqueada, catálogo sob flag e erro seguro do motor', async () => {
+  test('ZOU-5: exclusividade (M17), carrinho bloqueado, Isabela inscrita como as demais, catálogo sob flag e erro seguro do motor', async () => {
     await seedBoletoRuleFixture(harness.pg, {
       companyId: COMPANY_A.id,
       platform: 'zouti',
@@ -538,11 +538,22 @@ describe('Motor de Automações: Rota Webhook Zouti (ZOU-1 a ZOU-5)', () => {
       .where(eq(schema.sacAuditEvents.type, 'automation_enroll_skipped'))
     assert.ok(cartAudits.some(a => (a.payload as Record<string, unknown>).reason === 'carrinho_bloqueado'))
 
-    // 3) Isabela bloqueada pela camada 1 (engine-flag) mesmo na Zouti
-    harness.resetQueryCounts()
+    // 3) Isabela (id na lista): inscrita como qualquer empresa na Zouti (dono, 08/12/2026); a empresa A não é afetada
     const rIsa = await postZouti(COMPANY_ISABELA.slug, buildZoutiPayload({ id: 'ZT-5-ISA' }))
     assert.equal(rIsa.status, 200)
+    const isaEnrollments = await harness.db.select().from(schema.automationEnrollments)
+    assert.equal(isaEnrollments.length, 1)
+    assert.equal(isaEnrollments[0].companyId, COMPANY_ISABELA.id)
+    // Sem o id dela na lista: desligada, nenhuma consulta em automation_*.
+    harness.setCompanyIdsEnv(String(COMPANY_A.id))
+    harness.resetQueryCounts()
+    const rIsaOff = await postZouti(COMPANY_ISABELA.slug, buildZoutiPayload({ id: 'ZT-5-ISA-OFF' }))
+    assert.equal(rIsaOff.status, 200)
     assert.equal(harness.getAutomationTableQueryCount(), 0)
+    assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 1)
+    // Limpa para o passo 4 e devolve a lista original.
+    await harness.pg.exec(`DELETE FROM message_jobs; DELETE FROM automation_enrollments;`)
+    harness.setCompanyIdsEnv(`${COMPANY_A.id},${COMPANY_ISABELA.id}`)
 
     // 4) Erro no motor não derruba o webhook nem vaza params/PII
     await harness.pg.exec(`DELETE FROM recovery_sequences`)

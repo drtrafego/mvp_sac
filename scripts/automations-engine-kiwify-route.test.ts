@@ -589,7 +589,10 @@ describe('Motor de Automações: Rota Webhook Kiwify (KIW-1 a KIW-16)', () => {
     }
   })
 
-  test('KIW-12: Isabela (isabela-fanini) bloqueada mesmo com flag e regra ativa, 0 consultas automation_* (M7)', async () => {
+  test('KIW-12: rota Kiwify da Isabela segue no fluxo antigo (guard !isIsabela da rota) mesmo com id na lista e regra ativa, 0 consultas automation_* (M7)', async () => {
+    // 08/12/2026: a trava por slug saiu do motor (constants/engine-flag), mas a rota da Kiwify ainda tem `if (!isIsabela)` ao redor de
+    // runAutomationEngineForPlatform/runAutomationStopsForPlatform: a Isabela segue no fluxo antigo da Kiwify (forward-only, sequências
+    // próprias) até o dono decidir tirar esse guard. Este teste fixa esse comportamento para a troca ser deliberada, nunca por acidente.
     await seedBoletoRuleFixture(harness.pg, {
       companyId: COMPANY_ISABELA.id,
       platform: 'kiwify',

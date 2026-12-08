@@ -4,7 +4,10 @@ import { createRequire } from 'node:module'
 import { delimiter, dirname } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, mock, test } from 'node:test'
 import { NextRequest } from 'next/server'
-import { AUTOMATION_JOB_TYPE } from '../src/lib/automations/constants'
+import {
+  AUTOMATION_EXCLUDED_COMPANY_SLUGS,
+  AUTOMATION_JOB_TYPE,
+} from '../src/lib/automations/constants'
 import {
   generateApiEventToken,
   type GeneratedApiEventToken,
@@ -757,22 +760,99 @@ describe('Rota pública /api/webhooks/eventos/[slug] (API-R1 a API-R22)', () => 
     assert.equal(leads.rows[0].total, 1)
   })
 
-  test('API-R11: empresa excluída (isabela-fanini) recebe 403 EMPRESA_FORA_DO_MOTOR e nada é gravado', async () => {
+  test('API-R11: Isabela (isabela-fanini) com o id na env recebe 200, é inscrita e nada vaza para a empresa A', async () => {
+    // Dono, 08/12/2026: "isabela vai fazer parte da automações sim". Antes: 403 EMPRESA_FORA_DO_MOTOR.
+    const { ruleId } = await seedBoletoRuleFixture(pg, {
+      companyId: COMPANY_ISABELA.id,
+      platform: 'api_propria',
+      triggerEvent: 'boleto_gerado',
+    })
+
     const res = await postEvento(COMPANY_ISABELA.slug, makeBoletoPayload(), {
       token: tokenIsabela.token,
     })
-    assert.equal(res.status, 403)
+    assert.equal(res.status, 200)
     const body = await res.json()
-    assert.equal(body.codigo, 'EMPRESA_FORA_DO_MOTOR')
+    assert.notEqual(body.codigo, 'EMPRESA_FORA_DO_MOTOR')
+    assert.deepEqual(body.automacao, {
+      status: 'inscrito',
+      automacao_id: ruleId,
+      envios_agendados: 3,
+    })
 
-    const counts = await pg.query<{ leads: number; webhooks: number; enrollments: number; jobs: number }>(`
+    const counts = await pg.query<{ company_id: number; leads: number; enrollments: number; jobs: number }>(`
+      SELECT c.id AS company_id,
+        (SELECT count(*)::int FROM recovery_leads WHERE company_id = c.id) AS leads,
+        (SELECT count(*)::int FROM automation_enrollments WHERE company_id = c.id) AS enrollments,
+        (SELECT count(*)::int FROM message_jobs j JOIN recovery_leads l ON l.id = j.lead_id WHERE l.company_id = c.id) AS jobs
+      FROM companies c ORDER BY c.id
+    `)
+    const byCompany = new Map(counts.rows.map(row => [row.company_id, row]))
+    assert.deepEqual(
+      { leads: byCompany.get(COMPANY_ISABELA.id)?.leads, enrollments: byCompany.get(COMPANY_ISABELA.id)?.enrollments, jobs: byCompany.get(COMPANY_ISABELA.id)?.jobs },
+      { leads: 1, enrollments: 1, jobs: 3 },
+    )
+    for (const other of [COMPANY_A.id, COMPANY_B.id]) {
+      assert.deepEqual(
+        { leads: byCompany.get(other)?.leads, enrollments: byCompany.get(other)?.enrollments, jobs: byCompany.get(other)?.jobs },
+        { leads: 0, enrollments: 0, jobs: 0 },
+      )
+    }
+  })
+
+  test('API-R11b: Isabela sem o id na env grava o lead e devolve motor_desligado com ZERO consultas em automation_*', async () => {
+    await seedBoletoRuleFixture(pg, {
+      companyId: COMPANY_ISABELA.id,
+      platform: 'api_propria',
+      triggerEvent: 'boleto_gerado',
+    })
+    harness.setCompanyIdsEnv(`${COMPANY_A.id},${COMPANY_B.id}`)
+    harness.resetQueryCounts()
+
+    const res = await postEvento(COMPANY_ISABELA.slug, makeBoletoPayload({ transacao: 'PED-ISA-OFF' }), {
+      token: tokenIsabela.token,
+    })
+    assert.equal(res.status, 200)
+    const body = await res.json()
+    assert.deepEqual(body.automacao, { status: 'ignorado', motivo: 'motor_desligado' })
+    assert.equal(harness.getAutomationTableQueryCount(), 0)
+
+    const counts = await pg.query<{ enrollments: number; jobs: number }>(`
       SELECT
-        (SELECT count(*)::int FROM recovery_leads) AS leads,
-        (SELECT count(*)::int FROM webhook_received) AS webhooks,
         (SELECT count(*)::int FROM automation_enrollments) AS enrollments,
         (SELECT count(*)::int FROM message_jobs) AS jobs
     `)
-    assert.deepEqual(counts.rows[0], { leads: 0, webhooks: 0, enrollments: 0, jobs: 0 })
+    assert.deepEqual(counts.rows[0], { enrollments: 0, jobs: 0 })
+  })
+
+  test('API-R11c: mecanismo excluida com a lista vazia no código: slug na lista recebe 403 EMPRESA_FORA_DO_MOTOR sem gravar nada; as outras seguem', async () => {
+    const list = AUTOMATION_EXCLUDED_COMPANY_SLUGS as string[]
+    assert.equal(list.length, 0)
+    list.push(COMPANY_B.slug)
+    try {
+      const res = await postEvento(COMPANY_B.slug, makeBoletoPayload(), { token: tokenB.token })
+      assert.equal(res.status, 403)
+      assert.equal((await res.json()).codigo, 'EMPRESA_FORA_DO_MOTOR')
+      const counts = await pg.query<{ leads: number; webhooks: number; enrollments: number; jobs: number }>(`
+        SELECT
+          (SELECT count(*)::int FROM recovery_leads) AS leads,
+          (SELECT count(*)::int FROM webhook_received) AS webhooks,
+          (SELECT count(*)::int FROM automation_enrollments) AS enrollments,
+          (SELECT count(*)::int FROM message_jobs) AS jobs
+      `)
+      assert.deepEqual(counts.rows[0], { leads: 0, webhooks: 0, enrollments: 0, jobs: 0 })
+
+      // Empresa fora da lista (Isabela, A) segue funcionando.
+      const resA = await postEvento(COMPANY_A.slug, makeBoletoPayload({ transacao: 'PED-EXC-A' }))
+      assert.equal(resA.status, 200)
+      const resI = await postEvento(COMPANY_ISABELA.slug, makeBoletoPayload({ transacao: 'PED-EXC-I' }), {
+        token: tokenIsabela.token,
+      })
+      assert.equal(resI.status, 200)
+    } finally {
+      list.splice(0)
+    }
+    assert.equal(list.length, 0)
   })
 
   test('API-R12: isolamento entre empresas A e B inclusive com mesma transação PED-1001', async () => {

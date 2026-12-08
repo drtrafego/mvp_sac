@@ -1,6 +1,7 @@
 import { AUTOMATION_EXCLUDED_COMPANY_SLUGS } from './constants'
 import { isAutomationEngineEnabledFor } from './engine-flag'
 
+// 'excluida' só aparece para slug listado em AUTOMATION_EXCLUDED_COMPANY_SLUGS (hoje vazia: nenhuma empresa é excluída por slug).
 export type EngineStatus = 'ligado' | 'desligado' | 'excluida'
 
 export function getEngineStatusForCompany(

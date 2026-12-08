@@ -10,8 +10,21 @@ export const AUTOMATION_IDEMPOTENCY_PREFIX = 'auto:'
 // Variável de ambiente que lista os IDs das empresas habilitadas no motor (vazia = motor desligado para todos).
 export const AUTOMATION_ENGINE_COMPANIES_ENV = 'AUTOMATION_ENGINE_COMPANY_IDS'
 
-// Empresas bloqueadas em código para nunca entrarem no motor novo, mesmo se o ID aparecer na variável (isolamento da Isabela).
-export const AUTOMATION_EXCLUDED_COMPANY_SLUGS = ['isabela-fanini'] as const
+// Empresas bloqueadas em código para nunca entrarem no motor novo, mesmo se o ID aparecer na variável.
+// A lista está VAZIA desde 08/12/2026 (dono: "isabela vai fazer parte da automações sim"): a Isabela Fanini entra no motor como
+// qualquer outra empresa, quando o ID dela estiver em AUTOMATION_ENGINE_COMPANY_IDS. O mecanismo e o estado 'excluida' continuam
+// existindo para uma futura empresa isolada: basta pôr o slug aqui. O tipo é explícito porque `[] as const` vira `readonly []` e
+// o `.map`/`.some` sobre `never` não compilaria.
+export const AUTOMATION_EXCLUDED_COMPANY_SLUGS: readonly string[] = []
+
+// Plataformas que, para uma empresa, AINDA seguem no fluxo antigo: a rota do webhook dela nunca chama o motor para essa plataforma,
+// então uma automação ativada ali jamais dispararia. A ativação é barrada (PLATAFORMA_NO_FLUXO_ANTIGO) para a tela não prometer o que
+// não entrega. Hoje: a rota da Kiwify da Isabela tem `if (!isIsabela)` ao redor de runAutomationEngineForPlatform e
+// runAutomationStopsForPlatform (src/app/api/webhooks/kiwify/[slug]/route.ts). Tirar esse guard da rota e esta entrada JUNTOS.
+// Chave: slug da empresa em minúsculas. Valor: plataformas (mesmos valores de ENGINE_PLATFORMS).
+export const AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY: Readonly<Record<string, readonly string[]>> = {
+  'isabela-fanini': ['kiwify'],
+}
 
 // Teto de jobs do motor por execução do cron para proteger o maxDuration de 60 s.
 export const MAX_AUTOMATION_JOBS_PER_RUN = 20

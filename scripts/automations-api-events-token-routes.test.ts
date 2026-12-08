@@ -5,6 +5,7 @@ import { delimiter, dirname } from 'node:path'
 import { after, before, beforeEach, describe, mock, test } from 'node:test'
 import { NextRequest, NextResponse } from 'next/server'
 import { hashApiEventToken } from '../src/lib/automations/api-events/token'
+import { AUTOMATION_EXCLUDED_COMPANY_SLUGS } from '../src/lib/automations/constants'
 import * as schema from '../src/lib/db/schema'
 import {
   TEST_LEAD_NAME,
@@ -426,7 +427,8 @@ describe('Rotas de administração da chave /api/automacoes/api-eventos (API-T1 
     assert.equal(status.existe, false)
   })
 
-  test('API-T6: empresa isabela-fanini recebe 403 EMPRESA_FORA_DO_MOTOR no POST e motor excluida no GET', async () => {
+  test('API-T6: empresa isabela-fanini cria e usa a chave da API de eventos (motor ligado no GET) sem tocar nas outras', async () => {
+    // Dono, 08/12/2026: "isabela vai fazer parte da automações sim". Antes: 403 EMPRESA_FORA_DO_MOTOR no POST e motor excluida no GET.
     authHandler = async () => ({
       company: COMPANY_ISABELA,
       user: { id: 'admin-bela', displayName: 'Admin', primaryEmail: 'admin@exemplo.com' },
@@ -435,18 +437,90 @@ describe('Rotas de administração da chave /api/automacoes/api-eventos (API-T1 
     })
 
     const postRes = await adminRoute.POST()
-    assert.equal(postRes.status, 403)
-    assert.equal((await postRes.json()).codigo, 'EMPRESA_FORA_DO_MOTOR')
+    assert.equal(postRes.status, 201)
+    const created = await postRes.json()
+    assert.equal(typeof created.token, 'string')
+    assert.notEqual(created.codigo, 'EMPRESA_FORA_DO_MOTOR')
 
-    const rows = await pg.query<{ total: number }>(
-      `SELECT count(*)::int AS total FROM automation_event_tokens WHERE company_id = $1::int`,
-      [COMPANY_ISABELA.id],
+    const rows = await pg.query<{ company_id: number; total: number }>(
+      `SELECT company_id, count(*)::int AS total FROM automation_event_tokens GROUP BY company_id ORDER BY company_id`,
     )
-    assert.equal(rows.rows[0].total, 0)
+    assert.deepEqual(rows.rows, [{ company_id: COMPANY_ISABELA.id, total: 1 }])
 
     const getRes = await adminRoute.GET()
     assert.equal(getRes.status, 200)
-    assert.equal((await getRes.json()).motor, 'excluida')
+    const status = await getRes.json()
+    assert.equal(status.existe, true)
+    assert.equal(status.motor, 'ligado')
+
+    // A chave dela funciona na rota pública dela e não abre a empresa A.
+    assert.equal((await callPublicRoute(COMPANY_ISABELA.slug, created.token, 'PED-T6-ISA')).status, 200)
+    assert.equal((await callPublicRoute(COMPANY_A.slug, created.token, 'PED-T6-A')).status, 401)
+  })
+
+  test('API-T6b: Isabela sem o id na env vê motor desligado (nunca excluida) e a chave continua sendo criada', async () => {
+    harness.setCompanyIdsEnv(`${COMPANY_A.id},${COMPANY_B.id}`)
+    authHandler = async () => ({
+      company: COMPANY_ISABELA,
+      user: { id: 'admin-bela', displayName: 'Admin', primaryEmail: 'admin@exemplo.com' },
+      role: 'admin',
+      memberId: 2,
+    })
+
+    const getRes = await adminRoute.GET()
+    assert.equal(getRes.status, 200)
+    assert.equal((await getRes.json()).motor, 'desligado')
+
+    const postRes = await adminRoute.POST()
+    assert.equal(postRes.status, 201)
+  })
+
+  test('API-T6c: mecanismo excluida com a lista vazia no código: slug na lista recebe 403 no POST, motor excluida no GET e 403 na rota pública; as outras seguem', async () => {
+    const list = AUTOMATION_EXCLUDED_COMPANY_SLUGS as string[]
+    assert.equal(list.length, 0)
+    // Chave de A criada antes de A entrar na lista, para provar que mesmo chave válida não passa.
+    const keyA = await (await adminRoute.POST()).json()
+    const keyB = await (async () => {
+      authHandler = async () => ({
+        company: COMPANY_B,
+        user: { id: 'admin-b', displayName: 'Operador B', primaryEmail: 'admin-b@exemplo.com' },
+        role: 'admin',
+        memberId: 3,
+      })
+      return (await adminRoute.POST()).json()
+    })()
+
+    list.push(COMPANY_A.slug)
+    try {
+      authHandler = async () => ({
+        company: COMPANY_A,
+        user: { id: 'admin-a', displayName: 'Operador A', primaryEmail: 'admin-a@exemplo.com' },
+        role: 'admin',
+        memberId: 1,
+      })
+      const postRes = await adminRoute.POST()
+      assert.equal(postRes.status, 403)
+      assert.equal((await postRes.json()).codigo, 'EMPRESA_FORA_DO_MOTOR')
+      const getRes = await adminRoute.GET()
+      assert.equal((await getRes.json()).motor, 'excluida')
+
+      const pubA = await callPublicRoute(COMPANY_A.slug, keyA.token, 'PED-T6C-A')
+      assert.equal(pubA.status, 403)
+      assert.equal((await pubA.json()).codigo, 'EMPRESA_FORA_DO_MOTOR')
+
+      // Empresa fora da lista segue ligada e funcionando.
+      assert.equal((await callPublicRoute(COMPANY_B.slug, keyB.token, 'PED-T6C-B')).status, 200)
+      authHandler = async () => ({
+        company: COMPANY_B,
+        user: { id: 'admin-b', displayName: 'Operador B', primaryEmail: 'admin-b@exemplo.com' },
+        role: 'admin',
+        memberId: 3,
+      })
+      assert.equal((await (await adminRoute.GET()).json()).motor, 'ligado')
+    } finally {
+      list.splice(0)
+    }
+    assert.equal(list.length, 0)
   })
 
   test('API-T7: membro e sem login no POST e DELETE recebem 403 e 401 sem alterar banco', async () => {
