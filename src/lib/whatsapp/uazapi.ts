@@ -17,7 +17,9 @@ function base(config: UazApiConfig): string {
 }
 
 export async function sendUazApiText(config: UazApiConfig, phone: string, text: string): Promise<void> {
-  const res = await fetch(`${base(config)}/message/sendText`, {
+  // UazAPI v2 (servidor da Carol): o envio de texto é POST /send/text. O caminho antigo /message/sendText devolve 405 ali
+  // (provado em 08/12/2026: /send/text -> 400 "Missing required fields" com corpo vazio; /message/sendText -> 405).
+  const res = await fetch(`${base(config)}/send/text`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', token: config.instanceToken },
     body: JSON.stringify({ number: normalizePhone(phone), text }),
