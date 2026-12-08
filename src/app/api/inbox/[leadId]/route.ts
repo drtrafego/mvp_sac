@@ -238,7 +238,13 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
     ? body.templateVariables as Record<string, unknown>
     : {}
 
-  if (effectiveChannel === 'whatsapp' && metaWindow.requiresTemplate && requestedMessageType !== 'template') {
+  // A janela de 24h com template é regra da API oficial da Meta. Empresa em UazAPI (WhatsApp não oficial) manda texto livre,
+  // então a trava só vale quando o provedor da empresa NÃO é uazapi.
+  const [providerRow] = await db.select({ whatsappProvider: settings.whatsappProvider })
+    .from(settings).where(eq(settings.companyId, company.id)).limit(1)
+  const isUazapiCompany = providerRow?.whatsappProvider === 'uazapi'
+
+  if (effectiveChannel === 'whatsapp' && !isUazapiCompany && metaWindow.requiresTemplate && requestedMessageType !== 'template') {
     return noStoreJson({ error: 'A janela de 24h está fechada. Selecione um template Meta aprovado antes de enviar.', code: 'META_TEMPLATE_REQUIRED' }, { status: 400 })
   }
 
