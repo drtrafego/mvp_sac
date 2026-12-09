@@ -11,17 +11,30 @@ import { isInstagramInboxPlacement } from '@/lib/instagram-inbox-placement'
 import { homeLayoutFromRow, isHomeLayout } from '@/lib/dashboard/home-layout'
 
 /**
- * Token da barreira de webhooks, devolvido SÓ para admin.
+ * Token da barreira de webhooks, devolvido ao ADMIN DA EMPRESA (e ao admin da plataforma).
  *
  * Todo webhook exige "?token=<segredo>" na URL, mas a tela mostrava a URL sem
- * ele, então quem copiava dali cadastrava uma URL que morria em 401. O segredo
- * é global, um só para todas as empresas: se aparecesse para o cliente comum,
- * ele poderia forjar webhooks no slug de outro cliente. Por isso vai apenas
- * para o admin, que é quem cadastra os webhooks.
+ * ele, então quem copiava dali cadastrava uma URL que morria em 401.
+ * Ordem do Gastão (09/12/2026, Telegram 15877): todo cliente com acesso é admin da
+ * própria empresa e precisa ver a URL completa ("corrige isso urgente"). Antes só o
+ * admin da plataforma via o token, e a Isabela colou a URL sem ele na Hotmart (401).
+ * Atenção: o segredo é global, um só para todas as empresas; o admin de uma empresa
+ * que o copiar consegue forjar webhook no slug de outra. Trocar por token por empresa
+ * é a correção definitiva (não feita aqui). Membro comum NÃO recebe.
  */
 async function webhookTokenParaAdmin(): Promise<string | null> {
   const user = await getCurrentUser()
-  if (!user?.isAdmin) return null
+  if (!user) return null
+  let permitido = Boolean(user.isAdmin)
+  if (!permitido) {
+    try {
+      const access = await getCompanyAccess()
+      permitido = roleSatisfies(access.role, 'admin')
+    } catch {
+      permitido = false
+    }
+  }
+  if (!permitido) return null
   // Mesma resolução de checkWebhookToken (webhook-auth.ts): o segredo que o webhook de fato
   // aceita. Antes só lia RECUPERAVENDAS_WEBHOOK_SECRET e a URL exibida ao admin saía sem token
   // quando a variável em uso era SAC_WEBHOOK_SECRET.
