@@ -18,6 +18,7 @@ import {
   AUTOMATION_ENGINE_COMPANIES_ENV,
   AUTOMATION_EXCLUDED_COMPANY_SLUGS,
   AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY,
+  isCartEnabledForCompany,
 } from '../src/lib/automations/constants'
 import { isAutomationEngineEnabledFor } from '../src/lib/automations/engine-flag'
 import { getEngineStatusForCompany } from '../src/lib/automations/engine-status'
@@ -526,6 +527,26 @@ describe('ACT-V: validateActivation (todos os códigos novos)', () => {
       boletoProblems.some(p => p.codigo === 'CARRINHO_DESLIGADO'),
       false,
     )
+  })
+
+  test('V-5b: carrinho abandonado liberado só para a Isabela (10/12/2026); as demais empresas seguem bloqueadas', () => {
+    assert.equal(AUTOMATION_CART_ENABLED, false)
+    assert.equal(isCartEnabledForCompany('isabela-fanini'), true)
+    assert.equal(isCartEnabledForCompany('  Isabela-Fanini '), true)
+    assert.equal(isCartEnabledForCompany('gramado-plaza'), false)
+    assert.equal(isCartEnabledForCompany(''), false)
+    assert.equal(isCartEnabledForCompany(null), false)
+    assert.equal(isCartEnabledForCompany(undefined), false)
+
+    const flow = makeBaseFlow({
+      gatilho: { plataforma: 'hotmart', evento: 'carrinho_abandonado', produtoIds: [] },
+    })
+    const comIsabela = validateActivation(makeActivationInput({ flow, empresaSlug: 'isabela-fanini' }))
+    assert.equal(comIsabela.some(p => p.codigo === 'CARRINHO_DESLIGADO'), false)
+    const comOutra = validateActivation(makeActivationInput({ flow, empresaSlug: 'gramado-plaza' }))
+    assert.ok(comOutra.some(p => p.codigo === 'CARRINHO_DESLIGADO'))
+    const semSlug = validateActivation(makeActivationInput({ flow }))
+    assert.ok(semSlug.some(p => p.codigo === 'CARRINHO_DESLIGADO'))
   })
 
   test('V-6: SEM_ETAPAS_ATIVAS só quando existem etapas e todas estão desligadas', () => {

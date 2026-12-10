@@ -68,6 +68,17 @@ export const AUTOMATION_STOP_SCOPE: 'produto' | 'telefone' = 'produto'
 // Carrinho abandonado nasce bloqueado por padrão até decisão explícita de liberação (S2).
 export const AUTOMATION_CART_ENABLED = false
 
+// Liberação POR EMPRESA do carrinho abandonado (dono, 10/12/2026, Telegram 15916: "pode liberar" para a Isabela). As demais
+// empresas seguem bloqueadas pela constante global acima. Chave: slug da empresa em minúsculas.
+export const AUTOMATION_CART_ENABLED_COMPANIES: ReadonlySet<string> = new Set(['isabela-fanini'])
+
+/** Carrinho abandonado liberado para esta empresa? Global ligado ou slug na lista. Slug vazio/desconhecido = bloqueado. */
+export function isCartEnabledForCompany(companySlug: string | null | undefined): boolean {
+  if (AUTOMATION_CART_ENABLED) return true
+  const slug = typeof companySlug === 'string' ? companySlug.trim().toLowerCase() : ''
+  return slug !== '' && AUTOMATION_CART_ENABLED_COMPANIES.has(slug)
+}
+
 // Gatilhos de recuperação (precisam bater com isRecoveryTrigger() do catalog.ts para todos os 6 gatilhos).
 export const RECOVERY_TRIGGERS = [
   'boleto_gerado',

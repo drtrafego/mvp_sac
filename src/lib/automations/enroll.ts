@@ -15,7 +15,7 @@ import { formatBrazilianPhone } from '@/lib/phone'
 import { isRecoveryTrigger, type AutomationPlatform, type AutomationTrigger } from './catalog'
 import { PLATFORM_EVENT_TIME_SOURCE } from './platform-events'
 import {
-  AUTOMATION_CART_ENABLED,
+  isCartEnabledForCompany,
   AUTOMATION_IDEMPOTENCY_PREFIX,
   AUTOMATION_JOB_TYPE,
   AUTOMATION_STOP_SCOPE,
@@ -82,7 +82,7 @@ export interface EnrollFromHotmartEventInput {
   legacySequenceMatched: boolean
   now?: Date
   env?: Record<string, string | undefined>
-  /** Injeção apenas para teste controlado (ENR-23); em produção prevalece AUTOMATION_CART_ENABLED (false). */
+  /** Injeção apenas para teste controlado (ENR-23); em produção vale isCartEnabledForCompany(slug) (global false; liberado só para as empresas da lista). */
   cartEnabled?: boolean
 }
 
@@ -288,7 +288,7 @@ export async function enrollFromPlatformEvent(
   }
 
   // 2. Carrinho abandonado nasce bloqueado por padrão (S2).
-  const cartEnabled = input.cartEnabled ?? AUTOMATION_CART_ENABLED
+  const cartEnabled = input.cartEnabled ?? isCartEnabledForCompany(input.company.slug)
   if (input.trigger === 'carrinho_abandonado' && !cartEnabled) {
     return await recordEnrollSkipped({
       companyId: input.company.id,

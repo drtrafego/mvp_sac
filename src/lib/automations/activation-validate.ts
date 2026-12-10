@@ -6,7 +6,7 @@ import {
   type AutomationTrigger,
 } from './catalog'
 import { isTriggerAvailableOnPlatform } from './platform-events'
-import { AUTOMATION_CART_ENABLED, AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY } from './constants'
+import { isCartEnabledForCompany, AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY } from './constants'
 import type { EngineStatus } from './engine-status'
 import { templateMapKey } from './mapping'
 import type { FlowSave } from './schemas'
@@ -185,13 +185,13 @@ export function validateActivation(input: ActivationValidationInput): Problema[]
     })
   }
 
-  if (input.flow.gatilho.evento === 'carrinho_abandonado' && !AUTOMATION_CART_ENABLED) {
+  if (input.flow.gatilho.evento === 'carrinho_abandonado' && !isCartEnabledForCompany(input.empresaSlug)) {
     problemas.push({
       codigo: 'CARRINHO_DESLIGADO',
       gravidade: 'erro',
       bloco: 'gatilho',
       campo: 'evento',
-      mensagem: 'O gatilho de carrinho abandonado está desligado no motor de automações no momento.',
+      mensagem: 'O gatilho de carrinho abandonado está desligado no motor de automações para esta empresa no momento.',
     })
   }
 
