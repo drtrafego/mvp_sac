@@ -65,7 +65,6 @@ import {
 } from './graph-state'
 import { ActivationDialog } from './activation-dialog'
 import { EngineBanner } from './engine-banner'
-import { PauseBanner, readPausaGeralFromMotor, shouldShowEditorPauseBanner } from './pause-banner'
 import { LifecycleToast, type LifecycleToastData } from './lifecycle-toast'
 import { ProblemsList } from './problems-list'
 import { AutomationTabs } from './automation-tabs'
@@ -289,7 +288,6 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
   // Ciclo de vida (ativar, pausar, retomar, arquivar) em estado local fora do flow-reducer
   const statusBannerRef = useRef<HTMLDivElement | null>(null)
   const [motor, setMotor] = useState<EngineState | null>(null)
-  const [pausaGeral, setPausaGeral] = useState(false)
   const [activationAcao, setActivationAcao] = useState<'ativar' | 'retomar' | null>(null)
   const [confirmDialog, setConfirmDialog] = useState<'pausar' | 'arquivar' | null>(null)
   const [lifecycleBusy, setLifecycleBusy] = useState(false)
@@ -393,7 +391,6 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
 
         setCatalog(catalogPayload as AutomationCatalogResponseDto)
         setMotor(catalogPayload.motor?.estado ?? null)
-        setPausaGeral(readPausaGeralFromMotor(catalogPayload.motor))
         setSomenteLeitura(Boolean(detailPayload.somenteLeitura))
         setSavedSnapshotsByStepKey(extractSavedSummariesMap(detailPayload.automacao))
         dispatch({
@@ -1129,10 +1126,6 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
         <EngineBanner estado={motor} variant="editor" />
       ) : null}
 
-      {shouldShowEditorPauseBanner(pausaGeral, state.status) ? (
-        <PauseBanner variant="editor" />
-      ) : null}
-
       {/* Erro de salvamento */}
       {state.erroSalvar ? (
         <div
@@ -1455,7 +1448,6 @@ export function AutomationEditor({ id }: AutomationEditorProps) {
         open={activationAcao !== null}
         acao={activationAcao ?? 'ativar'}
         automacaoId={state.id}
-        pausaGeral={pausaGeral}
         onOpenChange={open => {
           if (!open) setActivationAcao(null)
         }}

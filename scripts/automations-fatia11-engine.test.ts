@@ -1,5 +1,5 @@
 // Testes de motor em PGlite da Fatia 11 (11A): Verificar compra no despacho, fim do espaçamento escondido, nada para trás
-// (ativação e descarte ao reativar tudo), histórico sem verificação. Mesmo molde de scripts/automations-fatia10-engine.test.ts.
+// (ativação por empresa; "Reativar tudo" NÃO descarta nada da automação, ordem do dono em 10/12/2026), histórico sem verificação. Mesmo molde de scripts/automations-fatia10-engine.test.ts.
 // Rodar: node --experimental-test-module-mocks --import tsx --test --test-concurrency=1 scripts/automations-fatia11-engine.test.ts
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -9,7 +9,6 @@ import { NextRequest } from 'next/server'
 import { asc, eq } from 'drizzle-orm'
 import { DEFAULT_AVAILABILITY_SCHEDULE } from '../src/lib/agenda-schedule'
 import * as schema from '../src/lib/db/schema'
-import { AUTOMATION_JOB_TYPE } from '../src/lib/automations/constants'
 import type { AutomationTrigger } from '../src/lib/automations/schemas'
 import {
   TEST_CRON_SECRET,
@@ -20,7 +19,6 @@ import {
   TEST_T0,
   createAutomationEngineHarness,
   seedBoletoRuleFixture,
-  type TypedPg,
 } from './automations-engine-harness'
 
 const localRequire = createRequire(import.meta.url)
@@ -42,7 +40,6 @@ const serverOnlyMock = mockModule(localRequire.resolve('server-only'), { namedEx
 
 type DispatchModule = typeof import('../src/lib/automations/dispatch')
 type EnrollModule = typeof import('../src/lib/automations/enroll')
-type PauseModule = typeof import('../src/lib/automations/pause')
 type BotPauseModule = typeof import('../src/lib/bot-pause')
 type CronRouteModule = typeof import('../src/app/api/cron/route')
 type PauseAllRouteModule = typeof import('../src/app/api/v1/companies/[idOrSlug]/pause-all/route')
@@ -86,7 +83,6 @@ describe('Fatia 11 (11A): motor em PGlite (F11-E1 a F11-E16)', () => {
   let harness: Awaited<ReturnType<typeof createAutomationEngineHarness>>
   let dispatchMod: DispatchModule
   let enrollMod: EnrollModule
-  let pauseMod: PauseModule
   let botPauseMod: BotPauseModule
   let cronRoute: CronRouteModule
   let pauseAllRoute: PauseAllRouteModule
@@ -121,7 +117,6 @@ describe('Fatia 11 (11A): motor em PGlite (F11-E1 a F11-E16)', () => {
 
     dispatchMod = await import('../src/lib/automations/dispatch')
     enrollMod = await import('../src/lib/automations/enroll')
-    pauseMod = await import('../src/lib/automations/pause')
     botPauseMod = await import('../src/lib/bot-pause')
     cronRoute = await import('../src/app/api/cron/route')
     pauseAllRoute = await import('../src/app/api/v1/companies/[idOrSlug]/pause-all/route')
@@ -500,93 +495,38 @@ describe('Fatia 11 (11A): motor em PGlite (F11-E1 a F11-E16)', () => {
     assert.equal((await readJob(jobs[0].id))?.scheduled_utc, late.toISOString())
   })
 
-  test('F11-E9: ao reativar tudo, só o pendente atrasado há mais de 10 minutos é apagado; o resto fica e a inscrição sem futuro é encerrada', async () => {
+  test('F11-E9: Reativar tudo NÃO descarta nada da automação: envio atrasado, verificação atrasada e inscrição sem futuro ficam como estavam', async () => {
     const now = new Date('2026-12-07T13:00:00.000Z')
-    harness.setCompanyIdsEnv(`${COMPANY_A.id},${COMPANY_B.id}`)
-    const enrA = await createEnrolledJobs({ company: COMPANY_A, leadOverrides: { transactionId: 'HP-F11-E9-A' } })
-    const enrB = await createEnrolledJobs({
-      company: COMPANY_B,
-      leadOverrides: { transactionId: 'HP-F11-E9-B' },
-      ruleOverrides: { companyId: COMPANY_B.id },
-    })
-    // Segunda inscrição da empresa A, que ficará sem nenhum envio futuro
-    const enrC = await enrollIntoExistingRule({ leadOverrides: { transactionId: 'HP-F11-E9-C', phone: TEST_PHONE_ALT } })
-    await harness.db.delete(schema.messageJobs)
-
-    const insertJob = async (values: typeof schema.messageJobs.$inferInsert, scheduledUtc: string) => {
-      const [row] = await harness.db.insert(schema.messageJobs).values(values).returning()
-      await setJobScheduledUtc(row.id, scheduledUtc)
-      return row
-    }
-    const base = (e: { lead: { id: number }; ruleId: number; enrollmentId: number }) => ({
-      leadId: e.lead.id,
-      scheduledFor: now,
-      status: 'pending',
-      jobType: AUTOMATION_JOB_TYPE,
-      automationRuleId: e.ruleId,
-      automationEnrollmentId: e.enrollmentId,
-    })
-
-    const j5 = await insertJob(base(enrA), '2026-12-07T12:55:00.000Z') // 5 min de atraso: fica
-    const jEdge = await insertJob(base(enrA), '2026-12-07T12:50:00.000Z') // exatamente 10 min: fica (corte é estrito)
-    const j11 = await insertJob(base(enrA), '2026-12-07T12:49:00.000Z') // 11 min: apagado
-    const j4h = await insertJob(base(enrA), '2026-12-07T09:00:00.000Z') // 4 h: apagado
-    const jYesterday = await insertJob(base(enrA), '2026-12-06T10:00:00.000Z') // ontem: apagado
-    const jFuture = await insertJob(base(enrA), '2026-12-07T15:00:00.000Z') // futuro: fica
-    const jLegacy = await insertJob({ ...base(enrA), jobType: 'pix_followup_60m', automationRuleId: undefined }, '2026-12-07T10:00:00.000Z') // legado: fica
-    const jOtherCo = await insertJob(base(enrB), '2026-12-07T10:00:00.000Z') // outra empresa: fica
-    const jSent = await insertJob({ ...base(enrA), status: 'sent' }, '2026-12-07T10:00:00.000Z') // enviado nunca é apagado
-    const jFailed = await insertJob({ ...base(enrA), status: 'failed' }, '2026-12-07T10:00:00.000Z')
-    const jCancelled = await insertJob({ ...base(enrA), status: 'cancelled' }, '2026-12-07T10:00:00.000Z')
-    const jC1 = await insertJob(base(enrC), '2026-12-07T09:00:00.000Z') // da inscrição C: apagada e a inscrição fecha
-    const jC2 = await insertJob(base(enrC), '2026-12-07T09:30:00.000Z')
-
-    const first = await pauseMod.discardOverdueAutomationJobsAfterUnpause({ companyId: COMPANY_A.id, now })
-    assert.deepEqual(first, { discarded: 5, closed: 1 })
-
-    for (const gone of [j11, j4h, jYesterday, jC1, jC2]) assert.equal(await readJob(gone.id), null, `job ${gone.id} devia ter sido apagado`)
-    for (const kept of [j5, jEdge, jFuture, jLegacy, jOtherCo, jSent, jFailed, jCancelled]) {
-      assert.notEqual(await readJob(kept.id), null, `job ${kept.id} devia continuar`)
-    }
-    assert.equal((await readJob(j5.id))?.scheduled_utc, '2026-12-07T12:55:00.000Z')
-    assert.equal((await readJob(j5.id))?.status, 'pending')
-    assert.equal((await readJob(jSent.id))?.status, 'sent')
-
-    const encerrada = await readEnrollment(enrC.enrollmentId)
-    assert.equal(encerrada.status, 'interrompida')
-    assert.equal(encerrada.stopReason, 'descartada_pela_pausa')
-    assert.ok(encerrada.stoppedAt)
-    assert.equal((await readEnrollment(enrA.enrollmentId)).status, 'ativa')
-    assert.equal((await readEnrollment(enrB.enrollmentId)).status, 'ativa')
-
-    const second = await pauseMod.discardOverdueAutomationJobsAfterUnpause({ companyId: COMPANY_A.id, now })
-    assert.deepEqual(second, { discarded: 0, closed: 0 })
-  })
-
-  test('F11-E9b: uma verificação atrasada só é apagada quando não protege uma mensagem futura da mesma inscrição', async () => {
-    const now = new Date('2026-12-07T13:00:00.000Z')
-    const protegida = await createEnrolledJobs({
-      leadOverrides: { transactionId: 'HP-F11-E9B-1', productId: 'PROD-E9B' },
+    const enrA = await createEnrolledJobs({
+      leadOverrides: { transactionId: 'HP-F11-E9-A', productId: 'PROD-E9A' },
       ruleOverrides: { layout: ['verify', 'message'], delays: [30, 30], stopOn: NO_PAY_STOP },
     })
-    await setJobScheduledUtc(protegida.jobs[0].id, '2026-12-07T09:00:00.000Z') // verificação atrasada
-    await setJobScheduledUtc(protegida.jobs[1].id, '2026-12-07T15:00:00.000Z') // mensagem futura
+    const enrC = await enrollIntoExistingRule({ leadOverrides: { transactionId: 'HP-F11-E9-C', phone: TEST_PHONE_ALT, productId: 'PROD-E9C' } })
+    const atrasos: Array<[number, string]> = [
+      [enrA.jobs[0].id, '2026-12-07T09:00:00.000Z'], // verificação atrasada 4 h
+      [enrA.jobs[1].id, '2026-12-06T10:00:00.000Z'], // mensagem atrasada desde ontem
+      [enrC.jobs[0].id, '2026-12-07T09:00:00.000Z'],
+      [enrC.jobs[1].id, '2026-12-07T09:30:00.000Z'], // inscrição C ficaria sem nenhum envio futuro
+    ]
+    for (const [id, utc] of atrasos) await setJobScheduledUtc(id, utc)
+    setClock(now)
 
-    const solta = await enrollIntoExistingRule({ leadOverrides: { transactionId: 'HP-F11-E9B-2', phone: TEST_PHONE_ALT, productId: 'PROD-E9B2' } })
-    await setJobScheduledUtc(solta.jobs[0].id, '2026-12-07T09:00:00.000Z') // verificação atrasada
-    await setJobScheduledUtc(solta.jobs[1].id, '2026-12-07T09:30:00.000Z') // mensagem também atrasada
+    assert.equal((await callPauseAll({ action: 'pause', confirm: true, reason: 'teste' })).status, 200)
+    assert.equal((await callPauseAll({ action: 'unpause' })).status, 200)
 
-    const result = await pauseMod.discardOverdueAutomationJobsAfterUnpause({ companyId: COMPANY_A.id, now })
-    assert.deepEqual(result, { discarded: 2, closed: 1 })
-    assert.notEqual(await readJob(protegida.jobs[0].id), null, 'a verificação que protege a mensagem futura fica')
-    assert.notEqual(await readJob(protegida.jobs[1].id), null)
-    assert.equal(await readJob(solta.jobs[0].id), null)
-    assert.equal(await readJob(solta.jobs[1].id), null)
-    assert.equal((await readEnrollment(protegida.enrollmentId)).status, 'ativa')
-    assert.equal((await readEnrollment(solta.enrollmentId)).stopReason, 'descartada_pela_pausa')
+    for (const [id, utc] of atrasos) {
+      const job = await readJob(id)
+      assert.notEqual(job, null, `job ${id} não pode ser apagado ao reativar tudo`)
+      assert.equal(job?.status, 'pending')
+      assert.equal(job?.scheduled_utc, utc, 'o horário do job não pode ser mexido')
+    }
+    assert.equal((await readEnrollment(enrA.enrollmentId)).status, 'ativa')
+    const enrolmentC = await readEnrollment(enrC.enrollmentId)
+    assert.equal(enrolmentC.status, 'ativa')
+    assert.equal(enrolmentC.stopReason, null)
   })
 
-  test('F11-E10: POST pause-all unpause apaga o atrasado e registra a contagem; pause não mexe em job nenhum', async () => {
+  test('F11-E10: POST pause-all unpause só desliga a chave e solta o bot, sem registrar contagem de automação; pause não mexe em job nenhum', async () => {
     const { jobs } = await createEnrolledJobs({ leadOverrides: { transactionId: 'HP-F11-E10' } })
     await setJobScheduledUtc(jobs[0].id, '2026-12-07T09:00:00.000Z')
     setClock(TEST_T0) // 2026-12-07T13:00:00.000Z
@@ -599,54 +539,33 @@ describe('Fatia 11 (11A): motor em PGlite (F11-E1 a F11-E16)', () => {
     assert.equal(unpauseRes.status, 200)
     const json = (await unpauseRes.json()) as { ok: boolean; switchActive: boolean }
     assert.equal(json.switchActive, false)
-    assert.equal(await readJob(jobs[0].id), null)
+    assert.notEqual(await readJob(jobs[0].id), null, 'o job de automação atrasado não é apagado')
     const activity = activities.find(a => a.action === 'unpause_all')
-    assert.equal(activity?.details?.automationsDescartadas, 1)
+    assert.ok(activity)
+    assert.equal(activity?.details?.automationsDescartadas, undefined)
+    assert.equal(activity?.details?.automationsEncerradas, undefined)
     assert.equal(activity?.details?.automationsRespread, undefined)
   })
 
-  test('F11-E11: falha no descarte NÃO solta a pausa (nada atrasado sai por engano) e devolve erro; com o motor desligado nenhuma consulta nova roda', async () => {
-    const { jobs } = await createEnrolledJobs({ leadOverrides: { transactionId: 'HP-F11-E11' } })
-    await setJobScheduledUtc(jobs[0].id, '2026-12-07T09:00:00.000Z')
-    await botPauseMod.setPauseSwitch({ companyId: COMPANY_A.id, scope: 'all', active: true, by: 'Teste' })
+  test('F11-E11: o Pausar tudo e o Reativar tudo não fazem nenhuma consulta nas tabelas de automação (com o motor ligado ou desligado)', async () => {
+    await createEnrolledJobs({ leadOverrides: { transactionId: 'HP-F11-E11' } })
     setClock(TEST_T0)
+    const touchesAutomation = () =>
+      harness.getExecutedSql().some(q => /message_jobs|automation_enrollments|automation_rules|automation_steps/.test(q))
 
-    const originalQuery = harness.pg.query
-    let faultTriggered = false
-    ;(harness.pg as unknown as { query: TypedPg['query'] }).query = (async (sqlText: string, params?: unknown[]) => {
-      if (String(sqlText).includes('WITH overdue AS')) {
-        faultTriggered = true
-        throw new Error('falha simulada no descarte')
-      }
-      return originalQuery(sqlText, params)
-    }) as TypedPg['query']
-    try {
-      const res = await callPauseAll({ action: 'unpause' })
-      assert.equal(res.status, 500)
-    } finally {
-      ;(harness.pg as unknown as { query: TypedPg['query'] }).query = originalQuery
-    }
-    assert.equal(faultTriggered, true)
-    assert.equal(await pauseMod.isAutomationPausedForCompany(COMPANY_A.id), true, 'a chave continua ligada: o cron não pega o atrasado')
-    assert.equal(activities.some(a => a.action === 'unpause_all'), false)
-    // O job atrasado continua lá, intacto, e tentando de novo com o banco saudável, descarta.
-    const still = await harness.db.select().from(schema.messageJobs).where(eq(schema.messageJobs.id, jobs[0].id))
-    assert.equal(still.length, 1)
-    const retry = await callPauseAll({ action: 'unpause' })
-    assert.equal(retry.status, 200)
-    assert.equal(await pauseMod.isAutomationPausedForCompany(COMPANY_A.id), false)
-    assert.equal((await harness.db.select().from(schema.messageJobs).where(eq(schema.messageJobs.id, jobs[0].id))).length, 0)
+    harness.resetQueryCounts()
+    assert.equal((await callPauseAll({ action: 'pause', confirm: true, reason: 'teste' })).status, 200)
+    assert.equal((await callPauseAll({ action: 'unpause' })).status, 200)
+    assert.equal(touchesAutomation(), false, 'com o motor ligado a rota pause-all não pode tocar a automação')
 
-    // Motor desligado (variável vazia): o Reativar tudo não executa a consulta do descarte
-    await botPauseMod.setPauseSwitch({ companyId: COMPANY_A.id, scope: 'all', active: true, by: 'Teste' })
     harness.setCompanyIdsEnv(undefined)
     harness.resetQueryCounts()
-    const offRes = await callPauseAll({ action: 'unpause' })
-    assert.equal(offRes.status, 200)
-    assert.equal(harness.getExecutedSql().some(q => q.includes('WITH overdue AS')), false)
+    assert.equal((await callPauseAll({ action: 'pause', confirm: true, reason: 'teste' })).status, 200)
+    assert.equal((await callPauseAll({ action: 'unpause' })).status, 200)
+    assert.equal(touchesAutomation(), false, 'com o motor desligado também não')
   })
 
-  test('F11-E12: venda que acontece durante a pausa não entra e não recebe nada ao reativar; a venda seguinte entra normalmente', async () => {
+  test('F11-E12: venda que acontece durante o Pausar tudo ENTRA normalmente (a chave é só do bot) e recebe a mensagem pela fila', async () => {
     await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_A.id, mode: 'text' })
     await botPauseMod.setPauseSwitch({ companyId: COMPANY_A.id, scope: 'all', active: true, by: 'Teste' })
     const during = await insertLead({ transactionId: 'HP-F11-E12-DURANTE' })
@@ -658,27 +577,17 @@ describe('Fatia 11 (11A): motor em PGlite (F11-E1 a F11-E16)', () => {
       legacySequenceMatched: false,
       now: new Date(TEST_T0.getTime() + 10_000),
     })
-    assert.deepEqual(out, { status: 'ignorado', reason: 'pausa_geral' })
+    assert.equal(out.status, 'inscrito')
+    assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 1)
 
     setClock(DEFAULT_NOW)
-    const res = await callPauseAll({ action: 'unpause' })
-    assert.equal(res.status, 200)
-    assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 0)
-    assert.equal((await harness.db.select().from(schema.messageJobs)).length, 0)
     const run = await callCron()
-    assert.equal(run.sent, 0)
-    assert.equal(harness.sentWhatsAppCalls.length, 0)
+    assert.equal(run.sent, 1, 'com a chave do bot ligada a fila de automação continua enviando')
+    assert.equal(harness.sentWhatsAppCalls.length, 1)
 
-    const depois = await insertLead({ transactionId: 'HP-F11-E12-DEPOIS', createdAt: DEFAULT_NOW, orderDate: DEFAULT_NOW })
-    const outDepois = await enrollMod.enrollFromPlatformEvent({
-      company: COMPANY_A,
-      platform: 'hotmart',
-      lead: depois,
-      trigger: 'boleto_gerado',
-      legacySequenceMatched: false,
-      now: DEFAULT_NOW,
-    })
-    assert.equal(outDepois.status, 'inscrito')
+    // Reativar tudo depois não muda nada para quem já entrou
+    assert.equal((await callPauseAll({ action: 'unpause' })).status, 200)
+    assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 1)
   })
 
   test('F11-E13: nada para trás: evento anterior à ativação (ou à retomada) nunca inscreve; evento posterior inscreve', async () => {

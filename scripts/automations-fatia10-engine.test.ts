@@ -1,5 +1,5 @@
 // Testes de motor em PGlite da Fatia 10 (F10-E1 a F10-E15): D1 conferência de pagamento,
-// D2 pausa geral ("Pausar tudo") e reagendamento ao reativar, D3 janela própria e limite só em recuperação.
+// D2 "Pausar tudo" NÃO afeta automação (a chave é só do bot, ordem do dono em 10/12/2026), D3 janela própria e limite só em recuperação.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { delimiter, dirname } from 'node:path'
@@ -42,7 +42,6 @@ const serverOnlyMock = mockModule(localRequire.resolve('server-only'), { namedEx
 
 type DispatchModule = typeof import('../src/lib/automations/dispatch')
 type EnrollModule = typeof import('../src/lib/automations/enroll')
-type PauseModule = typeof import('../src/lib/automations/pause')
 type BotPauseModule = typeof import('../src/lib/bot-pause')
 type CronRouteModule = typeof import('../src/app/api/cron/route')
 type PauseAllRouteModule = typeof import('../src/app/api/v1/companies/[idOrSlug]/pause-all/route')
@@ -107,7 +106,6 @@ describe('Fatia 10: motor em PGlite (F10-E1 a F10-E15)', () => {
   let harness: Awaited<ReturnType<typeof createAutomationEngineHarness>>
   let dispatchMod: DispatchModule
   let enrollMod: EnrollModule
-  let pauseMod: PauseModule
   let botPauseMod: BotPauseModule
   let cronRoute: CronRouteModule
   let pauseAllRoute: PauseAllRouteModule
@@ -147,7 +145,6 @@ describe('Fatia 10: motor em PGlite (F10-E1 a F10-E15)', () => {
 
     dispatchMod = await import('../src/lib/automations/dispatch')
     enrollMod = await import('../src/lib/automations/enroll')
-    pauseMod = await import('../src/lib/automations/pause')
     botPauseMod = await import('../src/lib/bot-pause')
     cronRoute = await import('../src/app/api/cron/route')
     pauseAllRoute = await import('../src/app/api/v1/companies/[idOrSlug]/pause-all/route')
@@ -700,10 +697,10 @@ describe('Fatia 10: motor em PGlite (F10-E1 a F10-E15)', () => {
     expectSend(await evaluateDefault(jobs[0]))
   })
 
-  test('F10-E9: D2 inscrição bloqueada pela chave all (pausa_geral), liberada com só whatsapp ou all inativa', async () => {
+  test('F10-E9: D2 "Pausar tudo" ligado NÃO bloqueia a inscrição (a chave é só do bot): evento entra, com a chave all, só whatsapp ou nenhuma', async () => {
     await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_A.id, mode: 'text' })
 
-    // Chave 'all' ativa -> ignorado com pausa_geral, 0 inscrições, 0 jobs e 1 auditoria
+    // Chave 'all' ativa -> inscreve normalmente: 1 inscrição, jobs agendados e NENHUMA auditoria de evento ignorado
     await botPauseMod.setPauseSwitch({
       companyId: COMPANY_A.id,
       scope: 'all',
@@ -720,16 +717,14 @@ describe('Fatia 10: motor em PGlite (F10-E1 a F10-E15)', () => {
       legacySequenceMatched: false,
       now: new Date(TEST_T0.getTime() + 10_000),
     })
-    assert.deepEqual(outPaused, { status: 'ignorado', reason: 'pausa_geral' })
-    assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 0)
-    assert.equal((await harness.db.select().from(schema.messageJobs)).length, 0)
-
+    assert.equal(outPaused.status, 'inscrito')
+    assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 1)
+    assert.ok((await harness.db.select().from(schema.messageJobs)).length >= 1)
     const audits = await harness.db
       .select()
       .from(schema.sacAuditEvents)
       .where(eq(schema.sacAuditEvents.type, 'automation_enroll_skipped'))
-    assert.equal(audits.length, 1)
-    assert.equal((audits[0].payload as Record<string, unknown>).reason, 'pausa_geral')
+    assert.equal(audits.length, 0, 'a chave do bot não pode gerar evento ignorado por pausa')
 
     // Só chave 'whatsapp' ativa (all desligada) -> inscreve normalmente
     await botPauseMod.setPauseSwitch({
@@ -755,7 +750,7 @@ describe('Fatia 10: motor em PGlite (F10-E1 a F10-E15)', () => {
     })
     assert.equal(outChannel.status, 'inscrito')
 
-    // Chave 'all' inativa (e whatsapp inativa) -> inscreve normalmente
+    // Nenhuma chave ativa -> inscreve normalmente
     await botPauseMod.setPauseSwitch({
       companyId: COMPANY_A.id,
       scope: 'whatsapp',
@@ -774,7 +769,7 @@ describe('Fatia 10: motor em PGlite (F10-E1 a F10-E15)', () => {
     assert.equal(outFree.status, 'inscrito')
   })
 
-  test('F10-E9b: D2 motor desligado retorna motor_desligado com ZERO consultas (nem company_pause_switches)', async () => {
+  test('F10-E9b: D2 motor desligado retorna motor_desligado com ZERO consultas (com a chave do bot ligada, nada consulta company_pause_switches)', async () => {
     await botPauseMod.setPauseSwitch({
       companyId: COMPANY_A.id,
       scope: 'all',
@@ -803,7 +798,7 @@ describe('Fatia 10: motor em PGlite (F10-E1 a F10-E15)', () => {
     )
   })
 
-  test('F10-E9c: D2 paradas (pagamento) continuam cancelando inscrição existente durante a pausa geral', async () => {
+  test('F10-E9c: D2 paradas (pagamento) continuam cancelando inscrição existente com o Pausar tudo do bot ligado', async () => {
     const { enrollmentId, lead } = await createEnrolledJobs({
       leadOverrides: { transactionId: 'HP-F10-E9C', productId: 'PROD-E9C' },
     })
@@ -838,11 +833,10 @@ describe('Fatia 10: motor em PGlite (F10-E1 a F10-E15)', () => {
     assert.ok(jobs.every(j => j.status === 'cancelled'))
   })
 
-  test('F10-E10: D2 cron segura job automation_step intacto com pausa geral ativa e envia ao desligar a chave', async () => {
+  test('F10-E10: D2 cron ENVIA job automation_step com o Pausar tudo do bot ligado (a chave não segura automação)', async () => {
     const { jobs } = await createEnrolledJobs({
       leadOverrides: { transactionId: 'HP-F10-E10' },
     })
-    const beforePause = await readJobScheduledUtc(harness.pg, jobs[0].id)
 
     await botPauseMod.setPauseSwitch({
       companyId: COMPANY_A.id,
@@ -852,76 +846,14 @@ describe('Fatia 10: motor em PGlite (F10-E1 a F10-E15)', () => {
     })
 
     setClock(DEFAULT_NOW)
-    const pausedRun = await callCron('GET')
-    assert.equal(pausedRun.sent, 0)
-    assert.equal(harness.sentWhatsAppCalls.length, 0)
-
-    const duringPause = await readJobScheduledUtc(harness.pg, jobs[0].id)
-    assert.equal(duringPause.status, 'pending')
-    assert.equal(duringPause.scheduledUtc, beforePause.scheduledUtc)
-
-    // Desliga a chave -> próximo disparo do cron envia uma chamada
-    await botPauseMod.setPauseSwitch({
-      companyId: COMPANY_A.id,
-      scope: 'all',
-      active: false,
-      by: 'Teste',
-    })
-    const resumedRun = await callCron('GET')
-    assert.equal(resumedRun.sent, 1)
+    const run = await callCron('GET')
+    assert.equal(run.sent, 1)
     assert.equal(harness.sentWhatsAppCalls.length, 1)
-
-    const afterResume = await readJobScheduledUtc(harness.pg, jobs[0].id)
-    assert.equal(afterResume.status, 'sent')
+    assert.equal((await readJobScheduledUtc(harness.pg, jobs[0].id)).status, 'sent')
   })
 
-  test('F10-E9c: D2 pausa geral de OUTRA empresa não bloqueia a inscrição desta (isolamento por company_id)', async () => {
-    await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_A.id, mode: 'text' })
-    await botPauseMod.setPauseSwitch({
-      companyId: COMPANY_B.id,
-      scope: 'all',
-      active: true,
-      by: 'Teste',
-      reason: 'pausa geral da empresa B',
-    })
-    try {
-      const lead = await insertLead({ transactionId: 'HP-F10-E9C-1' })
-      const out = await enrollMod.enrollFromPlatformEvent({
-        company: COMPANY_A,
-        platform: 'hotmart',
-        lead,
-        trigger: 'boleto_gerado',
-        legacySequenceMatched: false,
-        now: new Date(TEST_T0.getTime() + 10_000),
-      })
-      assert.equal(out.status, 'inscrito')
-      assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 1)
-    } finally {
-      await botPauseMod.setPauseSwitch({ companyId: COMPANY_B.id, scope: 'all', active: false, by: 'Teste' })
-    }
-  })
-
-  test('F10-E10c: D2 pausa geral de OUTRA empresa não segura o job desta no cron (isolamento por company_id)', async () => {
-    const { jobs } = await createEnrolledJobs({ leadOverrides: { transactionId: 'HP-F10-E10C' } })
-    await botPauseMod.setPauseSwitch({
-      companyId: COMPANY_B.id,
-      scope: 'all',
-      active: true,
-      by: 'Teste',
-    })
-    try {
-      setClock(DEFAULT_NOW)
-      const run = await callCron('GET')
-      assert.equal(run.sent, 1)
-      assert.equal(harness.sentWhatsAppCalls.length, 1)
-      assert.equal((await readJobScheduledUtc(harness.pg, jobs[0].id)).status, 'sent')
-    } finally {
-      await botPauseMod.setPauseSwitch({ companyId: COMPANY_B.id, scope: 'all', active: false, by: 'Teste' })
-    }
-  })
-
-  test('F10-E10b: D2 legado intacto no cron com pausa geral ativa (sequência antiga sai; automation_step fica pendente)', async () => {
-    // 1. Job do motor (deve ficar pendente)
+  test('F10-E10b: D2 legado e automation_step saem juntos no cron com o Pausar tudo do bot ligado', async () => {
+    // 1. Job do motor (também sai: a chave do bot não o segura)
     const { jobs: autoJobs } = await createEnrolledJobs({
       leadOverrides: { phone: TEST_PHONE, transactionId: 'HP-F10-E10B-AUTO' },
     })
@@ -968,9 +900,9 @@ describe('Fatia 10: motor em PGlite (F10-E1 a F10-E15)', () => {
 
     setClock(DEFAULT_NOW)
     const run = await callCron('GET')
-    assert.equal(run.sent, 1)
-    assert.equal(harness.sentWhatsAppCalls.length, 1)
-    assert.equal(harness.sentWhatsAppCalls[0].phone, TEST_PHONE_ALT)
+    assert.equal(run.sent, 2)
+    assert.equal(harness.sentWhatsAppCalls.length, 2)
+    assert.deepEqual(harness.sentWhatsAppCalls.map(call => call.phone).sort(), [TEST_PHONE, TEST_PHONE_ALT].sort())
 
     const [legacyAfter] = await harness.db
       .select()
@@ -982,7 +914,7 @@ describe('Fatia 10: motor em PGlite (F10-E1 a F10-E15)', () => {
       .select()
       .from(schema.messageJobs)
       .where(eq(schema.messageJobs.id, autoJobs[0].id))
-    assert.equal(autoAfter.status, 'pending')
+    assert.equal(autoAfter.status, 'sent')
   })
 
   test('F10-E11: D2 pausa do bot (lead.bot_paused e chave whatsapp) não pausa automação no despacho nem no cron', async () => {
@@ -1052,5 +984,61 @@ describe('Fatia 10: motor em PGlite (F10-E1 a F10-E15)', () => {
       harness.getExecutedSql().some(q => q.includes('company_pause_switches')),
       false,
     )
+  })
+
+  test('F10-E16: D2 PROVA da separação: com "Pausar tudo" ligado pela rota real, a automação IGNORA a chave e o bot a RESPEITA', async () => {
+    const first = await createEnrolledJobs({ leadOverrides: { phone: TEST_PHONE, transactionId: 'HP-F10-E16-1' } })
+
+    const pauseRes = await callPauseAll({ action: 'pause', confirm: true, reason: 'teste' })
+    assert.equal(pauseRes.status, 200)
+
+    // BOT: a chave 'all' bloqueia a IA em todos os canais, e o lead já existente foi marcado como pausado para o bot.
+    for (const channel of ['whatsapp', 'instagram', 'email']) {
+      assert.deepEqual(
+        await botPauseMod.isBotBlocked({ companyId: COMPANY_A.id, channel }),
+        { blocked: true, reason: 'switch', scope: 'all' },
+        `o bot tem de continuar pausado em ${channel}`,
+      )
+    }
+    const [leadAfterPause] = await harness.db.select().from(schema.recoveryLeads).where(eq(schema.recoveryLeads.id, first.lead.id))
+    assert.equal(leadAfterPause.botPaused, true)
+    assert.equal(leadAfterPause.botPausedAll, true)
+
+    // AUTOMAÇÃO: o despacho e o cron enviam o job normalmente, mesmo com a chave e o lead pausados para o bot.
+    expectSend(await evaluateDefault(first.jobs[0]))
+    setClock(DEFAULT_NOW)
+    const run = await callCron('GET')
+    assert.equal(run.sent, 1)
+    assert.equal((await readJobScheduledUtc(harness.pg, first.jobs[0].id)).status, 'sent')
+
+    // AUTOMAÇÃO: evento novo durante a pausa ENTRA (nada de 'pausa_geral'), com jobs agendados.
+    const second = await enrollIntoExistingRule({ leadOverrides: { phone: TEST_PHONE_ALT, transactionId: 'HP-F10-E16-2' } })
+    assert.ok(second.enrollmentId > 0)
+    assert.ok(second.jobs.length >= 1)
+    assert.equal(
+      (await harness.db.select().from(schema.sacAuditEvents).where(eq(schema.sacAuditEvents.type, 'automation_enroll_skipped'))).length,
+      0,
+    )
+
+    // REATIVAR: só desliga a chave e solta o bot; NÃO descarta nada da automação (job atrasado há 4 horas continua pendente e a inscrição ativa).
+    await harness.pg.query(
+      `UPDATE message_jobs SET scheduled_for = $1::timestamp WHERE id = $2::int`,
+      [new Date(DEFAULT_NOW.getTime() - 240 * MINUTE_MS).toISOString().replace('Z', ''), second.jobs[0].id],
+    )
+    const unpauseRes = await callPauseAll({ action: 'unpause' })
+    assert.equal(unpauseRes.status, 200)
+    assert.deepEqual(
+      await botPauseMod.isBotBlocked({ companyId: COMPANY_A.id, channel: 'whatsapp' }),
+      { blocked: false, reason: null },
+      'reativar libera o bot',
+    )
+    const overdue = await readJobScheduledUtc(harness.pg, second.jobs[0].id)
+    assert.equal(overdue.status, 'pending', 'reativar não pode apagar nem cancelar o job de automação')
+    const [enrollmentAfter] = await harness.db
+      .select()
+      .from(schema.automationEnrollments)
+      .where(eq(schema.automationEnrollments.id, second.enrollmentId))
+    assert.equal(enrollmentAfter.status, 'ativa')
+    assert.equal(activities.find(a => a.action === 'unpause_all')?.details?.automationsDescartadas, undefined)
   })
 })

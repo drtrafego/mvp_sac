@@ -25,7 +25,6 @@ import {
   type AutomationStopReason,
 } from './constants'
 import { isAutomationEngineEnabledFor } from './engine-flag'
-import { isAutomationPausedForCompany } from './pause'
 import {
   mapHotmartAutomationEvent,
   type HotmartAutomationEventInput,
@@ -61,7 +60,6 @@ export type EnrollSkipReason =
   | 'pedido_ja_pago'
   | 'carrinho_bloqueado'
   | 'cobranca_vencida'
-  | 'pausa_geral'
 
 export type EnrollOutcome =
   | {
@@ -275,17 +273,8 @@ export async function enrollFromPlatformEvent(
     return { status: 'ignorado', reason: 'motor_desligado' }
   }
 
-  // 1b. "Pausar tudo" da empresa (decisão do dono, 05/12/2026): enquanto estiver ligado, ninguém novo entra.
-  // Fica DEPOIS do interruptor para o motor desligado continuar com zero consultas.
-  // As paradas (pagamento, reembolso, opt-out) NÃO passam por aqui e continuam funcionando durante a pausa.
-  if (await isAutomationPausedForCompany(input.company.id)) {
-    return await recordEnrollSkipped({
-      companyId: input.company.id,
-      leadId: input.lead.id,
-      reason: 'pausa_geral',
-      trigger: input.trigger,
-    })
-  }
+  // "Pausar tudo" (company_pause_switches) é só do bot de IA (ordem do dono, 10/12/2026): a inscrição
+  // não consulta essa chave. Não reintroduzir checagem de pausa do bot aqui.
 
   // 2. Carrinho abandonado nasce bloqueado por padrão (S2).
   const cartEnabled = input.cartEnabled ?? isCartEnabledForCompany(input.company.slug)

@@ -835,7 +835,7 @@ function PausarTudoSection({ slug }: { slug: string }) {
                   <>
                     O bot de IA vai parar de responder <strong className="text-fg">{activeCount}</strong> lead(s)
                     ativo(s) em todos os canais e a chave geral fica ligada: leads novos também entram pausados.
-                    Quem já está pausado por decisão individual não é afetado. Lotes, campanhas, templates aprovados e mensagens humanas continuam disponíveis; opt-out continua bloqueando o envio.
+                    Quem já está pausado por decisão individual não é afetado. O Pausar tudo vale só para o bot de IA: automações de venda, lotes, campanhas, templates aprovados e mensagens humanas continuam disponíveis; opt-out continua bloqueando o envio.
                   </>
                 ) : (
                   <>
@@ -848,8 +848,8 @@ function PausarTudoSection({ slug }: { slug: string }) {
               ) : confirmTarget === 'all' ? (
                 <>
                   Vai reverter a pausa de <strong className="text-fg">{counts?.pausedByMassAction ?? 0}</strong>{' '}
-                  lead(s) pausado(s) por esta ação geral. Pausas individuais feitas por humanos não são revertidas.{' '}
-                  Mensagens de automação de venda que ficaram atrasadas pela pausa (mais de 10 minutos) serão descartadas, não enviadas.
+                  lead(s) pausado(s) por esta ação geral e desliga a chave geral do bot. Pausas individuais feitas por humanos não são revertidas.{' '}
+                  O Pausar tudo vale só para o bot de IA: automações de venda, lotes e campanhas não são afetados.
                 </>
               ) : (
                 <>

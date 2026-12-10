@@ -1,6 +1,5 @@
 import { db } from '@/lib/db'
 import {
-  companies,
   instagramCommentAutomations,
   instagramCommentLogs,
   sacAuditEvents,
@@ -18,11 +17,8 @@ import {
   getInstagramCommentCreatedAt,
 } from '@/lib/instagram'
 import { generateAndSendAiReply } from '@/lib/ai-reply'
-import { getBlockingPauseSwitch, getInheritedPauseFields, isBotBlocked } from '@/lib/bot-pause'
-import {
-  COMMENT_DM_PAUSE_BYPASS_COMPANY_SLUGS,
-  evaluateCommentDmPauseBypass,
-} from '@/lib/instagram-comment-pause-bypass'
+import { getInheritedPauseFields } from '@/lib/bot-pause'
+import { isFollowCheckGatePause, isIndividualLeadPause } from '@/lib/message-job-class'
 import { eq, and, gte, sql } from 'drizzle-orm'
 import { matchesCommentKeywords } from '@/lib/instagram-comment-keywords'
 import { normalizeTag, PESSOA_TAG } from '@/lib/lead-tags'
@@ -157,64 +153,6 @@ async function auditFollowCheck(
   }
 }
 
-type CommentPauseDecision = Awaited<ReturnType<typeof isBotBlocked>> & { bypassed?: boolean }
-
-/** Política legada do Direct, preservada fora do escopo de comentário. */
-async function resolveDirectPauseDecision(
-  companyId: number,
-  commenterId: string,
-  resolveCommentCreatedAt: () => Promise<Date | null>,
-): Promise<CommentPauseDecision> {
-  const [commenterLead] = await db
-    .select({
-      id: recoveryLeads.id,
-      botPaused: recoveryLeads.botPaused,
-      botPausedBy: recoveryLeads.botPausedBy,
-      botPausedAll: recoveryLeads.botPausedAll,
-      botPausedChannel: recoveryLeads.botPausedChannel,
-    })
-    .from(recoveryLeads)
-    .where(and(eq(recoveryLeads.companyId, companyId), eq(recoveryLeads.phone, `ig_${commenterId}`)))
-    .limit(1)
-  const decision = await isBotBlocked({
-    companyId,
-    channel: 'instagram',
-    leadBotPaused: commenterLead?.botPaused ?? false,
-  })
-  if (!decision.blocked) return decision
-
-  const [company] = await db
-    .select({ slug: companies.slug })
-    .from(companies)
-    .where(eq(companies.id, companyId))
-    .limit(1)
-  if (!company || !COMMENT_DM_PAUSE_BYPASS_COMPANY_SLUGS.includes(company.slug)) return decision
-
-  const blockingSwitch = await getBlockingPauseSwitch(companyId, 'instagram')
-  // Tag "pessoa" (qualquer escopo) = humano assumiu, mesmo que a origem gravada
-  // da pausa seja a da chave (a tag não sobrescreve lead já pausado).
-  let hasPessoaTag = false
-  if (commenterLead?.id) {
-    const [pessoaTag] = await db
-      .select({ id: leadTags.id })
-      .from(leadTags)
-      .where(and(eq(leadTags.leadId, commenterLead.id), eq(leadTags.tag, PESSOA_TAG)))
-      .limit(1)
-    hasPessoaTag = Boolean(pessoaTag)
-  }
-  const bypass = evaluateCommentDmPauseBypass({
-    companySlug: company.slug,
-    lead: commenterLead ? { ...commenterLead, hasPessoaTag } : null,
-    switchBlocking: blockingSwitch !== null,
-    commentCreatedAt: await resolveCommentCreatedAt(),
-  })
-  if (!bypass.bypass) {
-    console.warn(`[Comment-to-DM Pause] Empresa ${companyId}: bypass negado (${bypass.reason}); pausa mantida.`)
-    return decision
-  }
-  return { blocked: false, reason: null, bypassed: true }
-}
-
 /**
  * Mudança de regra ordenada pelo Gastão em 16/11/2026: comentário é automação
  * determinística em todas as empresas. Nenhuma pausa ou tag pessoa participa
@@ -237,20 +175,43 @@ async function commentSafetyBlock(companyId: number, commenterId: string): Promi
   return null
 }
 
-async function auditDirectPauseBypass(companyId: number, messageId: string, payload: Record<string, unknown>) {
-  try {
-    await db.insert(sacAuditEvents).values({
-      companyId,
-      actorType: 'system',
-      actorId: 'instagram-direct-keyword-automation',
-      type: 'instagram_direct_keyword_pause_bypass',
-      referenceType: 'instagram_direct_message',
-      referenceId: messageId,
-      payload,
+/**
+ * Travas do Direct por palavra-chave e do gate de seguidor (ordem do dono em 10/12/2026: o "Pausar tudo" é só do bot de IA,
+ * nenhuma outra função do SAC lê a chave company_pause_switches). Estas respostas são regras determinísticas, não IA.
+ * Por isso a chave da empresa/canal e a pausa que ela marca no lead (bot_paused_all, canal, 'auto (...)') NÃO participam.
+ * Continuam bloqueando só as travas que não são a chave: opt-out e anti-loop (mesma checagem do comentário), tag "pessoa" e
+ * pausa individual de atendente (humano assumiu a conversa). Lança em erro de banco: quem chama decide (fail-closed).
+ * Devolve o motivo do bloqueio ou null.
+ * `forGate`: no gate de seguidor a pausa gravada pela própria IA ('IA (...)', 'anti-loop') também trava, como em origin/main
+ * (isFollowCheckGatePause). O Direct por palavra-chave chama sem `forGate` e segue só com a pausa individual.
+ */
+async function resolveDirectBlock(
+  companyId: number,
+  senderId: string,
+  options: { forGate?: boolean } = {},
+): Promise<'optout' | 'anti_loop' | 'tag_pessoa' | 'pausa_individual' | null> {
+  const safety = await commentSafetyBlock(companyId, senderId)
+  if (safety) return safety
+  const [lead] = await db
+    .select({
+      id: recoveryLeads.id,
+      botPaused: recoveryLeads.botPaused,
+      botPausedBy: recoveryLeads.botPausedBy,
+      botPausedAll: recoveryLeads.botPausedAll,
+      botPausedChannel: recoveryLeads.botPausedChannel,
     })
-  } catch (error) {
-    console.error('[Instagram Direct Keyword Pause Bypass Audit Error]:', error)
-  }
+    .from(recoveryLeads)
+    .where(and(eq(recoveryLeads.companyId, companyId), eq(recoveryLeads.phone, `ig_${senderId}`)))
+    .limit(1)
+  if (!lead) return null
+  const [pessoaTag] = await db
+    .select({ id: leadTags.id })
+    .from(leadTags)
+    .where(and(eq(leadTags.leadId, lead.id), eq(leadTags.tag, PESSOA_TAG)))
+    .limit(1)
+  if (pessoaTag) return 'tag_pessoa'
+  if (options.forGate ? isFollowCheckGatePause(lead) : isIndividualLeadPause(lead)) return 'pausa_individual'
+  return null
 }
 
 /**
@@ -761,8 +722,8 @@ export async function processInstagramComment(event: CommentEventData) {
 
 /**
  * Resposta determinística a uma palavra recebida no Direct. Ela usa os mesmos
- * logs do comentário e preserva sua política legada de pausa; nunca executa IA e nunca
- * trata resposta de Story como Direct comum.
+ * logs do comentário; nunca executa IA, nunca trata resposta de Story como Direct comum
+ * e NÃO depende do "Pausar tudo" (ver resolveDirectBlock para as travas que valem).
  */
 export async function processInstagramDirectKeyword(event: DirectKeywordEventData) {
   const { companyId, messageId, senderId, text } = event
@@ -802,18 +763,19 @@ export async function processInstagramDirectKeyword(event: DirectKeywordEventDat
   if (!matchedRule) return { status: 'skipped', reason: 'no_direct_keyword_matched', matched: false }
   const dedupeScope = matchedRule.triggerType === 'both' ? 'both' as const : undefined
 
-  let pauseDecision: CommentPauseDecision
+  // O "Pausar tudo" (chave da empresa/canal) NÃO participa: só opt-out, anti-loop, tag pessoa e pausa individual de atendente.
+  let directBlock: Awaited<ReturnType<typeof resolveDirectBlock>>
   try {
-    pauseDecision = await resolveDirectPauseDecision(companyId, senderId, async () => createdAt)
+    directBlock = await resolveDirectBlock(companyId, senderId)
   } catch (error) {
-    console.error(`[Instagram Direct Keyword Pause Check Error] Empresa ${companyId}, mensagem ${messageId}:`, error)
-    return { status: 'blocked', reason: 'pause_check_failed', matched: false }
+    console.error(`[Instagram Direct Keyword Safety Check Error] Empresa ${companyId}, mensagem ${messageId}:`, error)
+    return { status: 'blocked', reason: 'safety_check_failed', matched: false }
   }
-  if (pauseDecision.blocked) {
+  if (directBlock) {
     await db.insert(instagramCommentLogs).values({
       companyId, automationId: matchedRule.id, commentId: messageId, commenterId: senderId,
       mediaId: null, commentText: text, matchedKeyword, dedupeScope, status: 'ignorado_pausa',
-      errorMessage: 'Bot pausado para este lead. Nenhuma mensagem enviada.',
+      errorMessage: 'Conversa com trava (opt-out, anti-loop, pessoa ou atendente). Nenhuma mensagem enviada.',
     }).onConflictDoNothing()
     return { status: 'ignored', reason: 'ignorado_pausa', matched: false }
   }
@@ -851,38 +813,34 @@ export async function processInstagramDirectKeyword(event: DirectKeywordEventDat
       eq(instagramCommentLogs.status, 'failed'),
     )).returning({ id: instagramCommentLogs.id })
   }
-  // A pausa herdada da chave pode ser removida por um humano. Na allowlist,
-  // reaproveitamos somente o log ignorado_pausa, como no comentário.
+  // Um log 'ignorado_pausa' antigo (trava de atendente, opt-out ou da época em que a chave bloqueava o Direct) ocupa a vaga única
+  // da pessoa. Reaproveita só ele, em qualquer empresa e com UPDATE atômico condicionado ao status, como no comentário.
   if (!claim) {
-    const [company] = await db.select({ slug: companies.slug }).from(companies)
-      .where(eq(companies.id, companyId)).limit(1)
-    if (company && COMMENT_DM_PAUSE_BYPASS_COMPANY_SLUGS.includes(company.slug)) {
-      ;[claim] = await db.update(instagramCommentLogs).set({
-        commentId: messageId, commentText: text, matchedKeyword, status: 'processing',
-        errorMessage: null, sentAt: null, createdAt: new Date(),
-      }).where(and(
-        eq(instagramCommentLogs.companyId, companyId),
-        eq(instagramCommentLogs.automationId, matchedRule.id),
-        eq(instagramCommentLogs.commenterId, senderId),
-        ...(dedupeScope
-          ? [eq(instagramCommentLogs.dedupeScope, dedupeScope)]
-          : [sql`${instagramCommentLogs.mediaId} is null`]),
-        eq(instagramCommentLogs.status, 'ignorado_pausa'),
-      )).returning({ id: instagramCommentLogs.id })
-    }
+    ;[claim] = await db.update(instagramCommentLogs).set({
+      commentId: messageId, commentText: text, matchedKeyword, status: 'processing',
+      errorMessage: null, sentAt: null, createdAt: new Date(),
+    }).where(and(
+      eq(instagramCommentLogs.companyId, companyId),
+      eq(instagramCommentLogs.automationId, matchedRule.id),
+      eq(instagramCommentLogs.commenterId, senderId),
+      ...(dedupeScope
+        ? [eq(instagramCommentLogs.dedupeScope, dedupeScope)]
+        : [sql`${instagramCommentLogs.mediaId} is null`]),
+      eq(instagramCommentLogs.status, 'ignorado_pausa'),
+    )).returning({ id: instagramCommentLogs.id })
   }
   if (!claim) return { status: 'skipped', reason: 'direct_rule_already_claimed', matched: false }
 
-  let lastPauseDecision: CommentPauseDecision | null = null
+  let lastBlock: Awaited<ReturnType<typeof resolveDirectBlock>> | 'safety_check_failed' = 'safety_check_failed'
   try {
-    lastPauseDecision = await resolveDirectPauseDecision(companyId, senderId, async () => createdAt)
+    lastBlock = await resolveDirectBlock(companyId, senderId)
   } catch (error) {
-    console.error(`[Instagram Direct Keyword Pause Recheck Error] Empresa ${companyId}, mensagem ${messageId}:`, error)
+    console.error(`[Instagram Direct Keyword Safety Recheck Error] Empresa ${companyId}, mensagem ${messageId}:`, error)
   }
-  if (!lastPauseDecision || lastPauseDecision.blocked) {
+  if (lastBlock) {
     await db.update(instagramCommentLogs).set({
       status: 'ignorado_pausa',
-      errorMessage: 'Bot pausado antes do envio. Nenhuma mensagem enviada.',
+      errorMessage: 'Conversa com trava antes do envio. Nenhuma mensagem enviada.',
     }).where(eq(instagramCommentLogs.id, claim.id))
     return { status: 'ignored', reason: 'ignorado_pausa', matched: false }
   }
@@ -898,11 +856,8 @@ export async function processInstagramDirectKeyword(event: DirectKeywordEventDat
   await db.update(instagramCommentAutomations).set({
     totalTriggered: sql`${instagramCommentAutomations.totalTriggered} + 1`, updatedAt: now,
   }).where(eq(instagramCommentAutomations.id, matchedRule.id))
-  if (pauseDecision.bypassed || lastPauseDecision.bypassed) {
-    await auditDirectPauseBypass(companyId, messageId, { automationId: matchedRule.id, reason: 'disparo_direct_por_palavra_nao_e_bot' })
-  }
   // O inbound já materializou o lead antes desta função no webhook. Não o
-  // reativa: a automação determinística respeita a pausa e só registra a DM.
+  // reativa nem mexe na pausa dele: a automação determinística só registra a DM.
   try {
     const igPhone = `ig_${senderId}`
     const [lead] = await db.select({ id: recoveryLeads.id }).from(recoveryLeads)
@@ -948,26 +903,22 @@ function unwrapExecRows<T>(result: unknown): T[] {
 }
 
 /**
- * Releitura da pausa COLADA no envio do gate de seguidor. A checagem da entrada
- * de handleFollowCheckReply vale antes da Graph API, mas a pausa pode ligar
- * enquanto ela responde. true = NÃO enviar (pausa ligada ou leitura falhou:
- * fail-closed, nenhuma mensagem sai no escuro).
+ * Releitura das travas COLADA no envio do gate de seguidor. A checagem da entrada
+ * de handleFollowCheckReply vale antes da Graph API, mas uma trava pode surgir
+ * enquanto ela responde. true = NÃO enviar (trava ligada ou leitura falhou:
+ * fail-closed, nenhuma mensagem sai no escuro). O "Pausar tudo" (chave da
+ * empresa/canal) NÃO é trava aqui: ver resolveDirectBlock.
  */
-async function followCheckSendBlocked(companyId: number, leadId: number, where: string): Promise<boolean> {
+async function followCheckSendBlocked(companyId: number, leadId: number, igsid: string, where: string): Promise<boolean> {
   try {
-    const [pausedLead] = await db
-      .select({ botPaused: recoveryLeads.botPaused })
-      .from(recoveryLeads)
-      .where(eq(recoveryLeads.id, leadId))
-      .limit(1)
-    const decision = await isBotBlocked({ companyId, channel: 'instagram', leadBotPaused: pausedLead?.botPaused ?? false })
-    if (decision.blocked) {
-      console.warn(`[Follow Check] Empresa ${companyId}, lead ${leadId}: ignorado_pausa antes do envio (${where}); nada enviado.`)
+    const block = await resolveDirectBlock(companyId, igsid, { forGate: true })
+    if (block) {
+      console.warn(`[Follow Check] Empresa ${companyId}, lead ${leadId}: ignorado antes do envio (${where}, ${block}); nada enviado.`)
       return true
     }
     return false
   } catch (err) {
-    console.error(`[Follow Check] Empresa ${companyId}, lead ${leadId}: falha ao reler a pausa antes do envio (${where}); nada enviado:`, err)
+    console.error(`[Follow Check] Empresa ${companyId}, lead ${leadId}: falha ao reler as travas antes do envio (${where}); nada enviado:`, err)
     return true
   }
 }
@@ -999,21 +950,14 @@ export async function handleFollowCheckReply({
   igsid: string
   automationId: number
 }): Promise<{ status: string; error?: string }> {
-  // Trava de pausa defensiva: os webhooks já só chamam isto com !lead.botPaused,
-  // mas a chave da empresa (Instagram/geral) também vale aqui, e a pausa pode
-  // ter sido ligada entre o webhook e este after(). Pausado = não consulta a
-  // Graph API, não envia nada e mantém o estado pendente do gate.
+  // Travas defensivas (ordem do dono em 10/12/2026: o gate de seguidor é regra determinística e NÃO lê a chave do "Pausar tudo"):
+  // os webhooks já só chamam isto sem pausa individual de atendente, mas opt-out, anti-loop, tag pessoa e atendente podem ter
+  // surgido entre o webhook e este after(). Travado = não consulta a Graph API, não envia nada e mantém o estado pendente do gate.
   try {
-    const [pausedLead] = await db
-      .select({ botPaused: recoveryLeads.botPaused })
-      .from(recoveryLeads)
-      .where(eq(recoveryLeads.id, leadId))
-      .limit(1)
-    const decision = await isBotBlocked({ companyId, channel: 'instagram', leadBotPaused: pausedLead?.botPaused ?? false })
-    if (decision.blocked) return { status: 'ignorado_pausa' }
+    if (await resolveDirectBlock(companyId, igsid, { forGate: true })) return { status: 'ignorado_pausa' }
   } catch (err) {
-    console.error(`[Follow Check] Empresa ${companyId}, lead ${leadId}: falha ao ler a pausa; nada enviado:`, err)
-    return { status: 'pause_check_failed' }
+    console.error(`[Follow Check] Empresa ${companyId}, lead ${leadId}: falha ao ler as travas; nada enviado:`, err)
+    return { status: 'safety_check_failed' }
   }
 
   const [automation] = await db
@@ -1094,7 +1038,7 @@ export async function handleFollowCheckReply({
     // pendente; se a pausa ligou enquanto a Graph API respondia, devolve o gate
     // (só se ninguém mexeu nele) pra próxima resposta, depois da reativação, ainda
     // liberar o conteúdo. Nada é enviado nem gravado como enviado.
-    if (await followCheckSendBlocked(companyId, leadId, 'liberação')) {
+    if (await followCheckSendBlocked(companyId, leadId, igsid, 'liberação')) {
       await db.execute(sql`
         UPDATE recovery_leads
         SET pending_follow_check_automation_id = ${automationId},
@@ -1212,7 +1156,7 @@ export async function handleFollowCheckReply({
 
   // Segunda leitura da pausa, colada no envio do reforço. A tentativa que acabou
   // de ser contada não pode penalizar o lead por uma pausa: desfaz o incremento.
-  if (await followCheckSendBlocked(companyId, leadId, 'reforço')) {
+  if (await followCheckSendBlocked(companyId, leadId, igsid, 'reforço')) {
     await db
       .update(recoveryLeads)
       .set({ pendingFollowCheckAttempts: sql`greatest(coalesce(${recoveryLeads.pendingFollowCheckAttempts}, 0) - 1, 0)` })

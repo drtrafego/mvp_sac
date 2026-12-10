@@ -58,11 +58,6 @@ export const AUTOMATION_CONDITION_STEP_TYPE = 'condition'
 // Fatia 10 (decisão do dono, 05/12/2026): não existe mais horário global de envio. Cada automação tem a sua janela
 // opcional (send_window) e, sem janela, não há restrição de horário.
 
-// "Reativar tudo": envio de automação pendente e atrasado além desta tolerância curta (minutos) é DESCARTADO (apagado). Nunca é
-// reenviado nem reespalhado (dono, 05/12/2026: "nada para trás, o que for para trás elimina"). Atraso até a tolerância é só fila
-// normal do cron e segue como está.
-export const AUTOMATION_UNPAUSE_DISCARD_TOLERANCE_MINUTES = 10
-
 // Escopo de parada quando chega pagamento: 'produto' para só o mesmo produto ou transação; 'telefone' imita o legado (S1).
 export const AUTOMATION_STOP_SCOPE: 'produto' | 'telefone' = 'produto'
 

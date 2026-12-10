@@ -20,6 +20,7 @@ import { isInboundMessageAlreadyProcessed, isUniqueViolation } from "@/lib/webho
 import { AmbiguousCredentialError } from "@/lib/instagram-webhook-errors"
 import { captureInstagramInboundInteraction, isInstagramStoryReaction, isInstagramStoryReply, persistInstagramInboundWithTags, InstagramInboundPersistenceError } from "@/lib/instagram-inbound-tags"
 import { handleInstagramStoryReplyItem } from '@/lib/instagram-story-trigger'
+import { isFollowCheckGatePause } from '@/lib/message-job-class'
 
 
 // Resolve a empresa dona do Instagram Business User ID e,
@@ -595,7 +596,10 @@ export async function POST(req: NextRequest) {
                 // dele mesmo assim. Pendente + pausado agora não cai em
                 // NENHUM dos dois ramos (nem gate, nem IA): não manda nada,
                 // decisão fica 100% com o humano até ele despausar.
-                if (lead?.id && lead.pendingFollowCheckAutomationId && !lead.botPaused) {
+                // Ordem do dono (10/12/2026): o gate de seguidor é regra determinística e NÃO
+                // depende do "Pausar tudo": só a pausa individual e a gravada pela própria IA (isFollowCheckGatePause) o segura.
+                // A pausa marcada no lead pela chave segue barrando só o ramo da IA, logo abaixo.
+                if (lead?.id && lead.pendingFollowCheckAutomationId && !isFollowCheckGatePause(lead)) {
                   const leadId = lead.id
                   const automationId = lead.pendingFollowCheckAutomationId
                   const igsid = sender.id

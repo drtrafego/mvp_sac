@@ -19,6 +19,7 @@ import { generateAndSendAiReply } from "@/lib/ai-reply"
 import { isInboundMessageAlreadyProcessed, isUniqueViolation } from "@/lib/webhook-dedup"
 import { captureInstagramInboundInteraction, isInstagramEntryForCompany, isInstagramStoryReaction, isInstagramStoryReply, persistInstagramInboundWithTags, InstagramInboundPersistenceError } from "@/lib/instagram-inbound-tags"
 import { handleInstagramStoryReplyItem } from '@/lib/instagram-story-trigger'
+import { isFollowCheckGatePause } from '@/lib/message-job-class'
 
 
 function instagramDebugPayload(opts: {
@@ -507,7 +508,9 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
             // FIX CRÍTICO de QA (24/09/2026, 2ª rodada): `!lead.botPaused`
             // também nesta condição — pendente + pausado não manda nada
             // automático (nem gate, nem IA), decisão fica com o humano.
-            if (lead?.id && lead.pendingFollowCheckAutomationId && !lead.botPaused) {
+            // Ordem do dono (10/12/2026): o gate NÃO depende do "Pausar tudo": só a pausa
+            // individual e a gravada pela própria IA (isFollowCheckGatePause) o seguram; a pausa da chave barra só a IA.
+            if (lead?.id && lead.pendingFollowCheckAutomationId && !isFollowCheckGatePause(lead)) {
               const leadId = lead.id
               const automationId = lead.pendingFollowCheckAutomationId
               const igsid = sender.id

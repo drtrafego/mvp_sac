@@ -7,8 +7,6 @@ import { authenticateAgentRequest, logAgentActivity } from '@/lib/agent-auth'
 import { eq, and, sql } from 'drizzle-orm'
 import { getPauseSwitchMap, setPauseSwitch } from '@/lib/bot-pause'
 import { propagateCentralBotPause } from '@/lib/central-bot-pause'
-import { isAutomationEngineEnabledFor } from '@/lib/automations/engine-flag'
-import { discardOverdueAutomationJobsAfterUnpause } from '@/lib/automations/pause'
 
 type Params = { params: Promise<{ idOrSlug: string }> }
 
@@ -32,6 +30,10 @@ type Params = { params: Promise<{ idOrSlug: string }> }
  * Instagram que chegarem durante e depois da ação também ficam sem bot.
  * Despausar DESLIGA a chave antes de liberar os leads. Os leads já existentes
  * continuam sendo marcados como antes (a inbox lê bot_paused deles).
+ *
+ * SÓ O BOT (ordem do dono, 10/12/2026): esta rota mexe apenas na chave, nos
+ * leads (bot_paused*) e no espelho da Gabi. Automação de venda, fila de envio,
+ * disparo, follow-up, Pix/boleto e Portal não leem a chave e não são tocados.
  */
 export async function POST(req: NextRequest, { params }: Params): Promise<NextResponse> {
   const { idOrSlug } = await params
@@ -58,30 +60,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
   const now = new Date()
 
   // Ordem importa: pausar liga a chave ANTES de marcar os leads (nenhum lead novo escapa na janela).
-  // Despausar: primeiro DESCARTA o que as automações deixaram atrasado (a chave ainda segura os envios, então o cron não pega nada
-  // no meio), e só depois desliga a chave. Se o descarte falhar, a chave continua ligada: nada para trás sai por acidente.
-  let automationsDescartadas = 0
-  let automationsEncerradas = 0
-  if (action === 'pause') {
-    await setPauseSwitch({ companyId, scope: 'all', active: true, by: actionBy, reason })
-  } else {
-    // Fatia 11: ao reativar tudo, o que as automações de venda deixaram atrasado pela pausa é DESCARTADO (apagado), nunca reenviado.
-    // Com o motor desligado para a empresa (variável vazia) não existe job de automação: nenhuma consulta nova.
-    if (isAutomationEngineEnabledFor(context.company.id, context.company.slug)) {
-      try {
-        const discard = await discardOverdueAutomationJobsAfterUnpause({ companyId, now })
-        automationsDescartadas = discard.discarded
-        automationsEncerradas = discard.closed
-      } catch (discardError) {
-        console.error('[pause-all] falha ao descartar automações atrasadas; a pausa foi mantida', discardError instanceof Error ? discardError.name : 'erro')
-        return NextResponse.json(
-          { error: 'Não deu para descartar as mensagens atrasadas das automações. A pausa continua ligada para nada sair por engano. Tente de novo.' },
-          { status: 500 }
-        )
-      }
-    }
-    await setPauseSwitch({ companyId, scope: 'all', active: false, by: actionBy, reason })
-  }
+  await setPauseSwitch({ companyId, scope: 'all', active: action === 'pause', by: actionBy, reason })
 
   const updated = action === 'pause'
     ? await db
@@ -124,7 +103,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
     action: action === 'pause' ? 'pause_all' : 'unpause_all',
     entityType: 'company',
     entityId: String(companyId),
-    details: { reason, affected: updated.length, scope: 'all', switchActive: action === 'pause', actionBy, automationsDescartadas, automationsEncerradas },
+    details: { reason, affected: updated.length, scope: 'all', switchActive: action === 'pause', actionBy },
   })
 
   // Gramado Plaza: a Gabi roda fora do SAC e lê a pausa no banco central. Sem

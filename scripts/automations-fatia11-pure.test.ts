@@ -327,12 +327,10 @@ describe('Fatia 11 (11A): validação, simulação e resumo', () => {
     assert.equal(constants.includes('MIN_FIRST_RECOVERY_DELAY_MINUTES'), false)
     assert.equal(constants.includes('AUTOMATION_UNPAUSE_SPREAD_MINUTES'), false)
     assert.equal(constants.includes('AUTOMATION_UNPAUSE_TOLERANCE_MINUTES'), false)
-    assert.ok(constants.includes('AUTOMATION_UNPAUSE_DISCARD_TOLERANCE_MINUTES'))
+    assert.equal(constants.includes('AUTOMATION_UNPAUSE_DISCARD_TOLERANCE_MINUTES'), false, 'Reativar tudo não descarta nada da automação')
     assert.ok(constants.includes('STEP_ORDER_RETRY_MINUTES'))
 
-    const pause = read('src/lib/automations/pause.ts')
-    assert.equal(/respread/i.test(pause), false)
-    assert.ok(pause.includes('discardOverdueAutomationJobsAfterUnpause'))
+    assert.equal(fs.existsSync(path.join(REPO_ROOT, 'src/lib/automations/pause.ts')), false, 'a automação não tem mais módulo de pausa: o Pausar tudo é só do bot')
 
     const dispatch = read('src/lib/automations/dispatch.ts')
     assert.equal(dispatch.includes('MIN_STEP_SPACING_MINUTES'), false)
@@ -351,10 +349,9 @@ describe('Fatia 11 (11A): validação, simulação e resumo', () => {
 
     const route = read('src/app/api/v1/companies/[idOrSlug]/pause-all/route.ts')
     assert.equal(route.includes('automationsRespread'), false)
-    assert.ok(route.includes('automationsDescartadas'))
-
-    const banner = read('src/components/automations/pause-banner.tsx')
-    assert.equal(banner.includes('ficam guardadas'), false)
+    assert.equal(route.includes('automationsDescartadas'), false)
+    assert.equal(route.includes('@/lib/automations'), false, 'pause-all não importa nada de automação')
+    assert.equal(fs.existsSync(path.join(REPO_ROOT, 'src/components/automations/pause-banner.tsx')), false)
   })
 
   test('F11-P11: o histórico tem rótulo para o motivo descartada_pela_pausa e o texto de aguardando passo anterior não cita 5 minutos', () => {
@@ -364,13 +361,14 @@ describe('Fatia 11 (11A): validação, simulação e resumo', () => {
     assert.equal(aguardando.includes('minutos'), false)
   })
 
-  test('F11-P12: o cron decide os passos de uma inscrição em ordem (desempate por id) e o Reativar tudo avisa o descarte', () => {
+  test('F11-P12: o cron decide os passos de uma inscrição em ordem (desempate por id) e o Pausar tudo diz que vale só para o bot', () => {
     const cron = read11('src/app/api/cron/route.ts')
     assert.ok(cron.includes('.orderBy(desc(recoveryLeads.priority), asc(messageJobs.id))'), 'sem o desempate o passo seguinte esperaria 5 minutos escondido')
     const tela = read11('src/app/(dashboard)/configuracoes/page.tsx')
+    assert.equal(tela.includes('serão descartadas, não enviadas'), false, 'Reativar tudo não descarta automação')
     assert.ok(
-      tela.includes('Mensagens de automação de venda que ficaram atrasadas pela pausa (mais de 10 minutos) serão descartadas, não enviadas.'),
-      'o diálogo de Reativar tudo precisa dizer que o atrasado é descartado',
+      tela.includes('O Pausar tudo vale só para o bot de IA: automações de venda'),
+      'o diálogo do Pausar tudo precisa dizer que só o bot é pausado',
     )
     const canvas = read11('src/components/automations/flow-canvas.tsx')
     assert.ok(canvas.includes('setNodes(layout.nodes)') && canvas.includes('if (syncedNodes !== layout.nodes)'), 'os nós voltam ao desenho calculado')

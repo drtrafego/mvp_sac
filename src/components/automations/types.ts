@@ -101,8 +101,6 @@ export type EngineState = 'ligado' | 'desligado' | 'excluida'
 
 export interface EngineStatusDto {
   estado: EngineState
-  /** Fatia 10: "Pausar tudo" ligado na empresa. Ausente quando não foi possível ler. */
-  pausaGeral?: boolean
 }
 
 export interface ActivationPreviewDto {

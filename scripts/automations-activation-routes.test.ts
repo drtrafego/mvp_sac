@@ -2066,8 +2066,8 @@ describe('ACT-R: rotas e persistência da ativação segura (PGlite)', () => {
     assert.equal(listRes.status, 200)
     const listBody = await listRes.json()
     assert.deepEqual(Object.keys(listBody).sort(), ['automacoes', 'fluxosAntigos', 'motor'])
-    // Fatia 10: com o motor ligado a listagem também informa se o Pausar tudo da empresa está ativo.
-    assert.deepEqual(listBody.motor, { estado: 'ligado', pausaGeral: false })
+    // O Pausar tudo é só do bot (ordem do dono, 10/12/2026): o motor nunca devolve pausaGeral.
+    assert.deepEqual(listBody.motor, { estado: 'ligado' })
 
     harness.setCompanyIdsEnv(undefined)
     const catRes = await catalogoRoute.GET()
@@ -2090,42 +2090,31 @@ describe('ACT-R: rotas e persistência da ativação segura (PGlite)', () => {
     assert.deepEqual(catBody.motor, { estado: 'desligado' })
   })
 
-  test('ACT-R19b: pausaGeral só vem com o motor ligado, mostra a pausa ativa e leitura que falha não derruba a rota', async () => {
+  test('ACT-R19b: com o Pausar tudo do bot LIGADO, listagem e catálogo devolvem só { estado }: sem pausaGeral e sem consultar company_pause_switches', async () => {
     await harness.pg.query(
       `INSERT INTO company_pause_switches (company_id, scope, active) VALUES ($1::int, 'all', true)`,
       [companyAId],
     )
     try {
-      // Motor ligado e Pausar tudo ativo: a listagem informa.
       harness.setCompanyIdsEnv(String(companyAId))
+      harness.resetQueryCounts()
       const listOn = await automacoesRoute.GET(new Request('http://localhost/api/automacoes'))
       assert.equal(listOn.status, 200)
-      assert.deepEqual((await listOn.json()).motor, { estado: 'ligado', pausaGeral: true })
-      // O catálogo alimenta o aviso do editor e do diálogo: mesma regra da listagem.
+      assert.deepEqual((await listOn.json()).motor, { estado: 'ligado' })
       const catOn = await catalogoRoute.GET()
       assert.equal(catOn.status, 200)
-      assert.deepEqual((await catOn.json()).motor, { estado: 'ligado', pausaGeral: true })
+      assert.deepEqual((await catOn.json()).motor, { estado: 'ligado' })
+      assert.equal(
+        harness.getExecutedSql().some(q => q.includes('company_pause_switches')),
+        false,
+        'as rotas de automação não podem ler a chave do bot',
+      )
 
-      // Motor desligado: nem a chave aparece, mesmo com a pausa ativa (a rota nem consulta a tabela).
       harness.setCompanyIdsEnv(undefined)
       const listOff = await automacoesRoute.GET(new Request('http://localhost/api/automacoes'))
       assert.deepEqual((await listOff.json()).motor, { estado: 'desligado' })
       const catOff = await catalogoRoute.GET()
       assert.deepEqual((await catOff.json()).motor, { estado: 'desligado' })
-
-      // Leitura que falha (tabela indisponível): a rota segue 200 e só deixa de trazer a chave.
-      harness.setCompanyIdsEnv(String(companyAId))
-      await harness.pg.query('ALTER TABLE company_pause_switches RENAME TO company_pause_switches_off')
-      try {
-        const listFail = await automacoesRoute.GET(new Request('http://localhost/api/automacoes'))
-        assert.equal(listFail.status, 200)
-        assert.deepEqual((await listFail.json()).motor, { estado: 'ligado' })
-        const catFail = await catalogoRoute.GET()
-        assert.equal(catFail.status, 200)
-        assert.deepEqual((await catFail.json()).motor, { estado: 'ligado' })
-      } finally {
-        await harness.pg.query('ALTER TABLE company_pause_switches_off RENAME TO company_pause_switches')
-      }
     } finally {
       await harness.pg.query('DELETE FROM company_pause_switches WHERE company_id = $1::int', [companyAId])
     }

@@ -1,7 +1,6 @@
 import type { NextResponse } from 'next/server'
 import { requireCompanyRole } from '@/lib/auth'
 import { getEngineStatusForCompany } from '@/lib/automations/engine-status'
-import { readPauseAllFlag } from '@/lib/automations/pause'
 import { automationErrorResponse, jsonNoStore, readJson } from '@/lib/automations/http'
 import { createAutomation, listAutomations } from '@/lib/automations/repository'
 import { CreateAutomationSchema } from '@/lib/automations/schemas'
@@ -15,12 +14,8 @@ export async function GET(request: Request): Promise<NextResponse> {
     const incluirArquivadas = url.searchParams.get('arquivadas') === '1'
     const data = await listAutomations(company.id, { incluirArquivadas })
     const estado = getEngineStatusForCompany(company.id, company.slug)
-    // O aviso de "Pausar tudo" só existe com o motor ligado: desligado, não há consulta nem chave nova na resposta.
-    const pausaGeral = estado === 'ligado' ? await readPauseAllFlag(company.id) : undefined
-    const motor = {
-      estado,
-      ...(pausaGeral === undefined ? {} : { pausaGeral }),
-    }
+    // "Pausar tudo" é só do bot de IA (ordem do dono, 10/12/2026): o motor de automações não lê essa chave e a tela não mostra aviso dela.
+    const motor = { estado }
     return jsonNoStore({ ...data, motor }, 200)
   } catch (error) {
     return automationErrorResponse(error, 'automacoes GET')

@@ -1,7 +1,9 @@
 // Mudança de regra ordenada pelo Gastão em 16/11/2026:
 // comentário determinístico ignora qualquer pausa e tag pessoa em toda empresa.
-// Opt-out, anti-loop, dedupe e regras continuam bloqueando. Direct/IA/story
-// mantêm sua política anterior. O teste puro do bypass protege esses consumidores.
+// Opt-out, anti-loop, dedupe e regras continuam bloqueando.
+// Ordem do Gastão em 10/12/2026: o Direct por palavra-chave e o gate de seguidor também NÃO dependem do "Pausar tudo"
+// (o bypass por slug da Isabela e o corte de data saíram junto com o módulo instagram-comment-pause-bypass).
+// Direct e gate mantêm só as travas que não são a chave: opt-out, anti-loop, tag pessoa e pausa individual de atendente.
 // PGlite descartável, transporte Graph interceptado, nenhuma chamada real.
 
 import assert from 'node:assert/strict'
@@ -11,17 +13,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { eq } from 'drizzle-orm'
 import * as schema from '../src/lib/db/schema'
 import { createSacTestDatabase } from './sac-test-pglite'
-import {
-  COMMENT_DM_PAUSE_BYPASS_DEFAULT_CUTOFF_AT,
-  evaluateCommentDmPauseBypass,
-  getCommentDmPauseBypassCutoff,
-} from '../src/lib/instagram-comment-pause-bypass'
 
 const APP_SECRET = 'segredo-local-isabela-comentario'
 const IG_ACCOUNT = 'ACCOUNT_ISABELA_TESTE'
 const DM_TEXT = 'Oii maravilhosa, aqui está o conteúdo do desafio'
 const PUBLIC_TEXT = 'Te mandei no direct!'
-// Posterior ao corte padrão (12/11/2026 18:40 BRT) e anterior a ele.
+// Datas de comentário usadas pelos casos (o corte de 12/11 saiu em 10/12/2026; elas só provam que a data não interfere).
 const AFTER_CUTOFF = new Date('2026-11-13T10:00:00-03:00')
 const BEFORE_CUTOFF = new Date('2026-11-11T22:00:00-03:00')
 
@@ -68,7 +65,7 @@ async function main() {
     },
   })
 
-  const { processInstagramComment, processInstagramDirectKeyword, handleFollowCheckReply } = await import('../src/lib/instagram-comment-processor')
+  const { processInstagramComment, processInstagramDirectKeyword } = await import('../src/lib/instagram-comment-processor')
   const { POST: instagramWebhookPost } = await import('../src/app/api/webhooks/instagram/[slug]/route')
   const { POST: globalWebhookPost } = await import('../src/app/api/webhooks/instagram/route')
   const { setPauseSwitch } = await import('../src/lib/bot-pause')
@@ -125,47 +122,6 @@ async function main() {
         dmMessage: DM_TEXT, publicReply: PUBLIC_TEXT, isActive: true, requireFollowCheck: false,
       })
     }
-
-    await test('(8) puro: só a lista, só pausa da chave, só depois do corte; variável de deploy só adianta o corte', () => {
-      const sw = { botPaused: true, botPausedBy: 'auto (pausa geral ativa)', botPausedAll: true, botPausedChannel: null }
-      const base = { companySlug: 'isabela-fanini', lead: sw, switchBlocking: true, commentCreatedAt: AFTER_CUTOFF, env: {} }
-      assert.deepEqual(evaluateCommentDmPauseBypass(base), { bypass: true })
-      assert.deepEqual(evaluateCommentDmPauseBypass({ ...base, lead: null }), { bypass: true }, 'lead ainda inexistente: só vale a chave')
-      for (const slug of ['outra-empresa', 'autonomia', 'gramado-plaza', null, undefined, '']) {
-        assert.deepEqual(evaluateCommentDmPauseBypass({ ...base, companySlug: slug }), { bypass: false, reason: 'empresa_fora_da_lista' }, String(slug))
-      }
-      const individual = [
-        { botPaused: true, botPausedBy: 'Atendente Maria', botPausedAll: false, botPausedChannel: null },
-        { botPaused: true, botPausedBy: 'optout_whatsapp', botPausedAll: true, botPausedChannel: null },
-        { botPaused: true, botPausedBy: 'revisao_possivel_optout', botPausedAll: false, botPausedChannel: 'instagram' },
-        { botPaused: true, botPausedBy: 'tag:pessoa', botPausedAll: true, botPausedChannel: null },
-        { botPaused: true, botPausedBy: 'Anti-loop (bot do outro lado detectado)', botPausedAll: false, botPausedChannel: null },
-        { botPaused: true, botPausedBy: null, botPausedAll: null, botPausedChannel: null },
-      ]
-      for (const lead of individual) {
-        assert.deepEqual(evaluateCommentDmPauseBypass({ ...base, lead }), { bypass: false, reason: 'pausa_individual_do_lead' }, JSON.stringify(lead))
-      }
-      assert.deepEqual(evaluateCommentDmPauseBypass({ ...base, switchBlocking: false }), { bypass: false, reason: 'pausa_do_lead_sem_chave_ativa' })
-      assert.deepEqual(evaluateCommentDmPauseBypass({ ...base, commentCreatedAt: BEFORE_CUTOFF }), { bypass: false, reason: 'comentario_anterior_ao_corte' })
-      assert.deepEqual(evaluateCommentDmPauseBypass({ ...base, commentCreatedAt: new Date(COMMENT_CUTOFF_MS - 1) }), { bypass: false, reason: 'comentario_anterior_ao_corte' })
-      assert.deepEqual(evaluateCommentDmPauseBypass({ ...base, commentCreatedAt: new Date(COMMENT_CUTOFF_MS) }), { bypass: true })
-      assert.deepEqual(evaluateCommentDmPauseBypass({ ...base, commentCreatedAt: null }), { bypass: false, reason: 'comentario_sem_data' })
-      assert.deepEqual(evaluateCommentDmPauseBypass({ ...base, commentCreatedAt: new Date('invalid') }), { bypass: false, reason: 'comentario_sem_data' })
-
-      assert.equal(getCommentDmPauseBypassCutoff({})?.getTime(), COMMENT_CUTOFF_MS)
-      assert.equal(getCommentDmPauseBypassCutoff({ ISABELA_FORWARD_ONLY_SINCE: '2026-11-14T09:00:00-03:00' })?.toISOString(), new Date('2026-11-14T09:00:00-03:00').toISOString())
-      assert.equal(getCommentDmPauseBypassCutoff({ ISABELA_FORWARD_ONLY_SINCE: '2026-01-01T00:00:00Z' })?.getTime(), COMMENT_CUTOFF_MS, 'variável nunca recua o corte')
-      assert.equal(getCommentDmPauseBypassCutoff({ ISABELA_FORWARD_ONLY_SINCE: 'amanha' }), null)
-      assert.deepEqual(
-        evaluateCommentDmPauseBypass({ ...base, env: { ISABELA_FORWARD_ONLY_SINCE: 'amanha' } }),
-        { bypass: false, reason: 'corte_invalido' },
-        'variável inválida falha fechada',
-      )
-      assert.deepEqual(
-        evaluateCommentDmPauseBypass({ ...base, commentCreatedAt: AFTER_CUTOFF, env: { ISABELA_FORWARD_ONLY_SINCE: '2026-11-14T09:00:00-03:00' } }),
-        { bypass: false, reason: 'comentario_anterior_ao_corte' },
-      )
-    })
 
     await test('(1) pausa geral ligada: o comentário na Isabela manda a DM e a resposta pública da regra, e o lead continua pausado', async () => {
       await reset()
@@ -257,7 +213,7 @@ async function main() {
       assert.deepEqual(privateReplies.map(p => p.companyId), [outra.id, outra.id, isabela.id])
     })
 
-    await test('(5) corte do bypass não interfere na regra comum; reentrega não duplica', async () => {
+    await test('(5) a data do comentário não interfere na regra; reentrega não duplica', async () => {
       await reset()
       await setPauseSwitch({ companyId: isabela.id, scope: 'all', active: true, by: 'Gastão' })
       assert.equal((await comment(isabela.id, '4001', { commentCreatedAt: BEFORE_CUTOFF, commentId: 'c_antigo' })).status, 'sent')
@@ -273,7 +229,7 @@ async function main() {
       assert.equal(timestampLookups, 0, 'apenas a janela própria do template exige data, não a pausa')
     })
 
-    await test('(6) resposta da pessoa no Direct depois da DM segue SEM resposta automática (IA e checagem de seguidor)', async () => {
+    await test('(6) resposta da pessoa no Direct depois da DM segue SEM resposta da IA (a chave continua valendo para o bot)', async () => {
       await reset()
       await setPauseSwitch({ companyId: isabela.id, scope: 'all', active: true, by: 'Gastão' })
       // a pessoa comentou: o webhook cria o lead (pausa herdada) e a DM sai
@@ -290,10 +246,7 @@ async function main() {
       const lead = await leadByPhone('ig_5001')
       assert.equal(lead.botPaused, true)
 
-      // o gate de seguidor também não age
-      const follow = await handleFollowCheckReply({ companyId: isabela.id, leadId: lead.id, igsid: '5001', automationId: 1 })
-      assert.equal(follow.status, 'ignorado_pausa')
-      assert.equal(directMessages.length, 0)
+      // o gate de seguidor NÃO depende mais da chave (cobertura própria em instagram-direct-followcheck-sem-pausa.test.ts)
       assert.equal(privateReplies.length, 1, 'nenhuma DM além da única da regra')
     })
 
@@ -543,7 +496,7 @@ async function main() {
       assert.equal(claims.length, 10, 'o índice comum deixa um único claim por pessoa')
     })
 
-    await test('(Direct) pausa humana, opt-out, tag pessoa, anti-loop e mensagem anterior ao corte não enviam', async () => {
+    await test('(Direct) pausa humana, opt-out, tag pessoa e anti-loop não enviam; a chave "Pausar tudo" ligada NÃO bloqueia', async () => {
       await reset()
       await setPauseSwitch({ companyId: isabela.id, scope: 'all', active: true, by: 'Gastão' })
       const directNow = new Date('2026-11-13T13:00:00Z')
@@ -559,9 +512,6 @@ async function main() {
       const lead = await leadByPhone('ig_9105')
       await db.insert(schema.leadTags).values({ leadId: lead.id, tag: 'pessoa', scopeChannel: 'instagram', createdBy: 'teste' })
       assert.equal((await direct('9105', 'd_9105')).reason, 'ignorado_pausa')
-      const beforeCutoffInside24h = new Date('2026-11-12T20:00:00.000Z')
-      assert.equal(Date.now() - beforeCutoffInside24h.getTime() < 24 * 60 * 60 * 1000, true, 'controle: a mensagem ainda está na janela de 24h')
-      assert.notEqual((await direct('9106', 'd_old', beforeCutoffInside24h)).status, 'sent', 'corte, e não a janela de 24h, bloqueia mensagem anterior')
       assert.equal(directMessages.length, 0)
       assert.equal((await direct('9107', 'd_switch_bypass')).status, 'sent', 'pausa geral da Isabela não barra a regra determinística')
       assert.equal(directMessages.length, 1)
@@ -592,8 +542,6 @@ async function main() {
     await fixture.close()
   }
 }
-
-const COMMENT_CUTOFF_MS = COMMENT_DM_PAUSE_BYPASS_DEFAULT_CUTOFF_AT.getTime()
 
 main().catch(err => {
   console.error(err)

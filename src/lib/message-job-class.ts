@@ -135,6 +135,36 @@ export function isSwitchGeneratedPause(lead: PauseState): boolean {
     || (lead.botPausedBy != null && lead.botPausedBy.startsWith('auto (canal '))
 }
 
+/**
+ * Pausa individual: lead pausado que NÃO veio da chave "Pausar tudo"/"Pausar canal" (atendente assumiu, tag pessoa,
+ * opt-out, anti-loop). É a única pausa de lead que as regras determinísticas do Instagram (Direct por palavra-chave e gate
+ * de seguidor) respeitam; a pausa gerada pela chave não vale para elas (ordem do dono em 10/12/2026).
+ */
+export function isIndividualLeadPause(lead: PauseState): boolean {
+  return lead.botPaused === true && !isSwitchGeneratedPause(lead)
+}
+
+/**
+ * Pausa que o gate de seguidor (follow-check) respeita. LISTA POSITIVA do que é "da chave" (só isto NÃO segura o gate):
+ *   - botPausedAll === true (marca do "Pausar tudo");
+ *   - motivo 'auto (pausa geral...' ou 'auto (canal ...' (lead nascido/tocado sob a chave);
+ *   - motivo '<ator> (Agente IA)' COM canal preenchido (o "Pausar canal").
+ * QUALQUER outra pausa gravada segura o gate, como em origin/main: atendente, tag pessoa, opt-out, anti-loop e tudo que a própria
+ * IA/funil grava ao se pausar ('IA (...)', 'pedido_do_usuario', motivos futuros), mesmo com o canal do lead preenchido.
+ * O Direct por palavra-chave NÃO usa esta função: segue só com isIndividualLeadPause.
+ */
+export function isFollowCheckGatePause(lead: PauseState): boolean {
+  if (lead.botPaused !== true) return false
+  if (isOptOutPause(lead)) return true
+  const by = (lead.botPausedBy ?? '').trim().toLowerCase()
+  const channel = (lead.botPausedChannel ?? '').trim()
+  const fromSwitch = lead.botPausedAll === true
+    || by.startsWith('auto (pausa geral')
+    || by.startsWith('auto (canal ')
+    || (channel !== '' && by.endsWith('(agente ia)') && !by.startsWith('ia ('))
+  return !fromSwitch
+}
+
 /** Compatibilidade de leitura: só opt-out é bloqueio universal; pausa do agente não é. */
 export function isHardLeadPause(lead: PauseState): boolean {
   return isOptOutPause(lead)

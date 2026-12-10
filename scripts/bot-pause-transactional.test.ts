@@ -212,7 +212,8 @@ async function main() {
 
       const funnelLead = await newLead(isabela.id, { eventType: 'compra_aprovada', ...SWITCH_PAUSE, botPausedBy: 'auto (pausa geral ativa)' })
       const funnelJob = await newJob(funnelLead.id, welcomeMsg.id, { jobType: 'isabela_purchase_sequence', idempotencyKey: 'k1' })
-      const boletoLead = await newLead(isabela.id, { eventType: 'boleto', ...SWITCH_PAUSE })
+      // O template de boleto precisa de código e vencimento reais (sem eles o job falha com "Variável {{2}} não foi resolvida", sem relação com a pausa).
+      const boletoLead = await newLead(isabela.id, { eventType: 'boleto', boletoCode: '34191.79001 01043.510047', boletoExpiry: new Date(Date.now() + 86_400_000), ...SWITCH_PAUSE })
       const boletoJob = await newJob(boletoLead.id, boletoMsg.id, { jobType: 'boleto_followup_immediate', idempotencyKey: 'k-b' })
 
       // Mesmo lead da Isabela: sequência de evento (transacional) + upsell (promocional).

@@ -1,4 +1,4 @@
-// Testes de interface da Fatia 10 (T4: F10-U1 a F10-U6 e a parte de telas do F10-P11).
+// Testes de interface da Fatia 10 (T4: F10-U1 a F10-U6 e a parte de telas do F10-P11; U3 e U7 do aviso de Pausar tudo saíram em 10/12/2026).
 // Sem banco e sem rede; renderização estática com renderToStaticMarkup e checagens estáticas em src/components/automations/.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -17,14 +17,6 @@ import {
 } from '../src/lib/automations/simulation'
 import { ActivationDialogBody } from '../src/components/automations/activation-dialog'
 import type { EditorStep } from '../src/components/automations/flow-reducer'
-import {
-  getPauseBannerMessage,
-  PauseBanner,
-  readPausaGeralFromMotor,
-  shouldShowEditorPauseBanner,
-  shouldShowListPauseBanner,
-  type PauseBannerVariant,
-} from '../src/components/automations/pause-banner'
 import { RulesPanel } from '../src/components/automations/rules-panel'
 import { SimulationTable } from '../src/components/automations/simulation-table'
 import type { ActivationPreviewDto } from '../src/components/automations/types'
@@ -326,47 +318,6 @@ describe('Fatia 10 T4: testes de interface e estáticos de tela', () => {
     assert.equal(html.includes('mínimo de 5 minutos'), false)
   })
 
-  test('F10-U3: PauseBanner exibe Pausar tudo e role=status nas 3 variantes, sem afirmar envio (cobre M29)', () => {
-    const variants: PauseBannerVariant[] = ['editor', 'dialog', 'lista']
-    const messages = new Set<string>()
-
-    for (const variant of variants) {
-      const msg = getPauseBannerMessage(variant)
-      messages.add(msg)
-      assert.ok(msg.includes('Pausar tudo'), `mensagem da variante ${variant} deve citar Pausar tudo`)
-      assert.equal(
-        msg.toLowerCase().includes('está enviando'),
-        false,
-        `mensagem da variante ${variant} não pode dizer "está enviando"`,
-      )
-      assert.equal(msg.includes('\u2014'), false, 'sem travessão em PauseBanner')
-      assert.equal(msg.includes('\u2013'), false, 'sem meia-risca em PauseBanner')
-
-      const html = renderToStaticMarkup(<PauseBanner variant={variant} />)
-      assert.ok(html.length > 0, `PauseBanner(${variant}) não pode devolver vazio`)
-      assert.ok(html.includes('role="status"'), `PauseBanner(${variant}) precisa de role="status"`)
-      assert.ok(
-        html.includes('Pausar tudo'),
-        `HTML de PauseBanner(${variant}) deve conter Pausar tudo`,
-      )
-      assert.equal(
-        html.toLowerCase().includes('está enviando'),
-        false,
-        `HTML de PauseBanner(${variant}) não pode conter "está enviando"`,
-      )
-      assert.ok(
-        html.includes('text-amber-800 dark:text-amber-200'),
-        `PauseBanner(${variant}) deve manter contraste claro/escuro`,
-      )
-    }
-
-    assert.equal(messages.size, 3, 'getPauseBannerMessage deve devolver texto distinto por variante')
-    assert.ok(
-      getPauseBannerMessage('dialog').includes('nada será enviado até reativar'),
-      'variante dialog deve seguir R-G7 ("nada será enviado até reativar")',
-    )
-  })
-
   test('F10-U4: SimulationTable exibe marca de conferência de pagamento só quando confereSePagou é true e integra simulateActivation (cobre M27)', () => {
     // 1. Fixture direta: linha 1 com confereSePagou=true, linha 2 adiada por fora_do_horario com confereSePagou=false
     const mixedHtml = renderToStaticMarkup(<SimulationTable simulacao={makeSimulation()} />)
@@ -478,12 +429,11 @@ describe('Fatia 10 T4: testes de interface e estáticos de tela', () => {
     )
   })
 
-  test('F10-U5: ActivationDialogBody mostra PauseBanner quando pausaGeral=true e oculta quando false, além do resumo atualizado (cobre M29 e M30)', () => {
+  test('F10-U5: ActivationDialogBody NÃO mostra aviso de Pausar tudo (a chave é só do bot) e mostra o resumo atualizado (cobre M30)', () => {
     const preview = makePreview()
 
-    const withPauseHtml = renderToStaticMarkup(
+    const html = renderToStaticMarkup(
       <ActivationDialogBody
-        pausaGeral={true}
         acao="ativar"
         fase="pronto"
         previa={preview}
@@ -496,130 +446,41 @@ describe('Fatia 10 T4: testes de interface e estáticos de tela', () => {
       />,
     )
     assert.ok(
-      withPauseHtml.includes('O motor está desligado para esta empresa.'),
-      'aviso do motor deve continuar aparecendo junto do aviso de pausa',
+      html.includes('O motor está desligado para esta empresa.'),
+      'aviso do motor deve continuar aparecendo',
     )
+    assert.equal(html.includes('Pausar tudo'), false, 'o diálogo de ativação não pode citar o Pausar tudo')
+    assert.equal(html.includes('nada será enviado até reativar'), false)
     assert.ok(
-      withPauseHtml.includes('Pausar tudo'),
-      'com pausaGeral=true o diálogo deve mostrar o PauseBanner',
-    )
-    assert.ok(
-      withPauseHtml.includes('Você pode ativar, mas nada será enviado até reativar tudo.'),
-      'variante dialog do PauseBanner deve aparecer no corpo do diálogo',
-    )
-    assert.ok(
-      withPauseHtml.includes(
+      html.includes(
         'Sem restrição de horário: cada mensagem sai no momento previsto, de dia ou de noite.',
       ),
       'resumo dentro do diálogo deve exibir o texto novo da linha horario (cobre M30)',
     )
     assert.ok(
-      withPauseHtml.includes('Para ao pagar'),
+      html.includes('Para ao pagar'),
       'resumo de boleto_gerado no diálogo deve mostrar a linha Para ao pagar (opção visível da regra)',
     )
     assert.equal(
-      withPauseHtml.toLowerCase().includes('horário de atendimento da empresa'),
+      html.toLowerCase().includes('horário de atendimento da empresa'),
       false,
       'resumo no diálogo não pode voltar ao texto antigo de horário',
     )
     assert.equal(
-      withPauseHtml.toLowerCase().includes('está enviando'),
+      html.toLowerCase().includes('está enviando'),
       false,
       'diálogo não pode afirmar envio em andamento',
     )
-
-    const withoutPauseHtml = renderToStaticMarkup(
-      <ActivationDialogBody
-        pausaGeral={false}
-        acao="ativar"
-        fase="pronto"
-        previa={preview}
-        erro={null}
-        confirmado={false}
-        onConfirmadoChange={noop}
-        onRecarregar={noop}
-        onCancel={noop}
-        onConfirm={noop}
-      />,
-    )
-    assert.ok(withoutPauseHtml.includes('O motor está desligado para esta empresa.'))
-    assert.equal(
-      withoutPauseHtml.includes('Pausar tudo'),
-      false,
-      'com pausaGeral=false o PauseBanner não pode aparecer',
-    )
-
-    const defaultPauseHtml = renderToStaticMarkup(
-      <ActivationDialogBody
-        acao="ativar"
-        fase="pronto"
-        previa={preview}
-        erro={null}
-        confirmado={false}
-        onConfirmadoChange={noop}
-        onRecarregar={noop}
-        onCancel={noop}
-        onConfirm={noop}
-      />,
-    )
-    assert.equal(
-      defaultPauseHtml.includes('Pausar tudo'),
-      false,
-      'com pausaGeral omitida o PauseBanner não pode aparecer',
-    )
   })
 
-  test('F10-U7: decisão do aviso de Pausar tudo (lista, editor e leitura da resposta) em funções puras', () => {
-    // Leitura da resposta: só `true` explícito liga o aviso. Ausente (motor desligado ou leitura que falhou) = sem aviso.
-    assert.equal(readPausaGeralFromMotor({ pausaGeral: true }), true)
-    assert.equal(readPausaGeralFromMotor({ pausaGeral: false }), false)
-    assert.equal(readPausaGeralFromMotor({}), false)
-    assert.equal(readPausaGeralFromMotor(undefined), false)
-    assert.equal(readPausaGeralFromMotor(null), false)
-
-    // Lista: precisa de pausa ligada E de ao menos uma automação ativa.
-    assert.equal(shouldShowListPauseBanner(true, ['ativa', 'rascunho']), true)
-    assert.equal(shouldShowListPauseBanner(true, ['rascunho', 'pausada']), false)
-    assert.equal(shouldShowListPauseBanner(true, []), false)
-    assert.equal(shouldShowListPauseBanner(false, ['ativa']), false)
-
-    // Editor: só automação ativa ou pausada; rascunho e arquivada não mostram.
-    assert.equal(shouldShowEditorPauseBanner(true, 'ativa'), true)
-    assert.equal(shouldShowEditorPauseBanner(true, 'pausada'), true)
-    assert.equal(shouldShowEditorPauseBanner(true, 'rascunho'), false)
-    assert.equal(shouldShowEditorPauseBanner(true, 'arquivada'), false)
-    assert.equal(shouldShowEditorPauseBanner(false, 'ativa'), false)
-  })
-
-  test('F10-U6b: pausaGeral passa por todos os níveis do diálogo de ativação e lista e editor usam as funções puras', () => {
-    const dialogSrc = fs.readFileSync(
-      path.join(REPO_ROOT, 'src/components/automations/activation-dialog.tsx'),
-      'utf8',
-    )
-    // Dialog -> Session e Session -> Body: duas passagens `pausaGeral={pausaGeral}`.
-    assert.equal(
-      dialogSrc.split('pausaGeral={pausaGeral}').length - 1,
-      2,
-      'pausaGeral deve ser repassada do Dialog para a Session e da Session para o Body',
-    )
-    assert.equal(
-      dialogSrc.split('pausaGeral?: boolean').length - 1,
-      3,
-      'Props do Body, da Session e do Dialog devem declarar pausaGeral',
-    )
-    const listSrc = fs.readFileSync(
-      path.join(REPO_ROOT, 'src/components/automations/automation-list.tsx'),
-      'utf8',
-    )
-    assert.ok(listSrc.includes('readPausaGeralFromMotor(payload.motor)'))
-    assert.ok(listSrc.includes('shouldShowListPauseBanner(pausaGeral'))
-    const editorSrc = fs.readFileSync(
-      path.join(REPO_ROOT, 'src/components/automations/automation-editor.tsx'),
-      'utf8',
-    )
-    assert.ok(editorSrc.includes('readPausaGeralFromMotor(catalogPayload.motor)'))
-    assert.ok(editorSrc.includes('shouldShowEditorPauseBanner(pausaGeral, state.status)'))
-    assert.ok(editorSrc.includes('pausaGeral={pausaGeral}'), 'o editor deve repassar pausaGeral ao diálogo')
+  test('F10-U6b: lista, editor e diálogo de ativação não leem nem repassam pausaGeral (o Pausar tudo é só do bot) e o canvas limita só lembretes de pagamento', () => {
+    for (const rel of ['activation-dialog', 'automation-list', 'automation-editor', 'types']) {
+      const src = fs.readFileSync(path.join(REPO_ROOT, `src/components/automations/${rel}.${rel === 'types' ? 'ts' : 'tsx'}`), 'utf8')
+      assert.equal(src.includes('pausaGeral'), false, `${rel} não pode ter pausaGeral`)
+      assert.equal(src.includes('PauseBanner'), false, `${rel} não pode ter PauseBanner`)
+      assert.equal(src.includes('pause-banner'), false, `${rel} não pode importar pause-banner`)
+    }
+    assert.equal(fs.existsSync(path.join(REPO_ROOT, 'src/components/automations/pause-banner.tsx')), false)
 
     // Resumo do desenho do fluxo: o limite por contato só vale para lembretes de pagamento (a rota do canvas não roda aqui).
     const canvasSrc = fs.readFileSync(
@@ -634,26 +495,6 @@ describe('Fatia 10 T4: testes de interface e estáticos de tela', () => {
   })
 
   test('F10-U6: contraste claro/escuro nas classes novas, alvo h-11 no celular e save-bar acima da barra de abas', () => {
-    const pauseBannerSrc = fs.readFileSync(
-      path.join(REPO_ROOT, 'src/components/automations/pause-banner.tsx'),
-      'utf8',
-    )
-    assert.ok(
-      pauseBannerSrc.includes('text-amber-800 dark:text-amber-200'),
-      'pause-banner.tsx deve usar par claro/escuro text-amber-800 dark:text-amber-200',
-    )
-    assert.ok(
-      pauseBannerSrc.includes('text-amber-600 dark:text-amber-400'),
-      'ícone de pause-banner.tsx deve usar par claro/escuro text-amber-600 dark:text-amber-400',
-    )
-    assert.equal(
-      pauseBannerSrc.includes('text-amber-300'),
-      false,
-      'pause-banner.tsx não pode usar text-amber-300 no tema claro',
-    )
-    assert.ok(pauseBannerSrc.includes('role="status"'))
-    assert.equal(pauseBannerSrc.toLowerCase().includes('está enviando'), false)
-
     const waitPanelSrc = fs.readFileSync(
       path.join(REPO_ROOT, 'src/components/automations/wait-panel.tsx'),
       'utf8',
@@ -692,27 +533,6 @@ describe('Fatia 10 T4: testes de interface e estáticos de tela', () => {
       saveBarSrc.includes('bottom-[calc(4rem+env(safe-area-inset-bottom))]'),
       'save-bar.tsx (intocado) deve continuar acima da barra de abas no celular',
     )
-
-    // Conferência de encadeamento da pausa geral na lista, editor e diálogo
-    const listSrc = fs.readFileSync(
-      path.join(REPO_ROOT, 'src/components/automations/automation-list.tsx'),
-      'utf8',
-    )
-    assert.ok(listSrc.includes('<PauseBanner variant="lista" />'))
-    assert.ok(listSrc.includes('setPausaGeral(readPausaGeralFromMotor(payload.motor))'))
-
-    const editorSrc = fs.readFileSync(
-      path.join(REPO_ROOT, 'src/components/automations/automation-editor.tsx'),
-      'utf8',
-    )
-    assert.ok(editorSrc.includes('<PauseBanner variant="editor" />'))
-    assert.ok(editorSrc.includes('pausaGeral={pausaGeral}'))
-
-    const dialogSrc = fs.readFileSync(
-      path.join(REPO_ROOT, 'src/components/automations/activation-dialog.tsx'),
-      'utf8',
-    )
-    assert.ok(dialogSrc.includes('{pausaGeral ? <PauseBanner variant="dialog" /> : null}'))
   })
 
   test('F10-P11 (parte de telas): src/components/automations sem SEND_FLOOR nem literais 08:00/21:00 fora de DEFAULT_CUSTOM_WINDOW', () => {

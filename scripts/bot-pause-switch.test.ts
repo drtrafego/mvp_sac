@@ -385,7 +385,7 @@ async function main() {
       }
     })
 
-    await test('(1b) gate de seguidor, LIBERAÇÃO: pausa ligada enquanto a Graph API responde NÃO envia o conteúdo e devolve o gate; depois de reativar, libera', async () => {
+    await test('(1b) gate de seguidor, LIBERAÇÃO: "Pausar canal" ligado enquanto a Graph API responde NÃO segura o conteúdo (regra determinística, não é o bot)', async () => {
       await reset()
       const [auto] = await db.insert(schema.instagramCommentAutomations).values({
         companyId: company.id, name: 'Gate', keywords: 'GATE', matchType: 'contains',
@@ -400,22 +400,17 @@ async function main() {
       duringFollowCheck = async () => { await callPauseChannel('instagram', 'pause') }
       try {
         const res = await handleFollowCheckReply(args)
-        assert.equal(res.status, 'ignorado_pausa')
-        assert.equal(directMessages.length, 0, 'nada pode sair com a pausa ligada no meio')
-        assert.equal(await db.select().from(schema.whatsappMessages).then(r => r.length), 0, 'nada gravado como enviado')
+        assert.equal(res.status, 'released', 'a chave do bot ligada no meio não segura o gate de seguidor')
+        assert.equal(directMessages.length, 1)
+        assert.equal(directMessages[0].text, 'Conteúdo do gate')
         const after = await db.select().from(schema.recoveryLeads).where(eq(schema.recoveryLeads.id, lead.id)).then(r => r[0])
-        assert.equal(after.pendingFollowCheckAutomationId, auto.id, 'o gate volta pendente pra não perder a promessa ao lead')
+        assert.equal(after.pendingFollowCheckAutomationId, null, 'o gate foi concluído')
       } finally { duringFollowCheck = null }
-
       await callPauseChannel('instagram', 'unpause')
-      const res2 = await handleFollowCheckReply(args)
-      assert.equal(res2.status, 'released')
-      assert.equal(directMessages.length, 1)
-      assert.equal(directMessages[0].text, 'Conteúdo do gate')
       await db.delete(schema.instagramCommentAutomations).where(eq(schema.instagramCommentAutomations.id, auto.id))
     })
 
-    await test('(1c) gate de seguidor, REFORÇO (não segue): pausa ligada durante a Graph API NÃO envia e não gasta tentativa', async () => {
+    await test('(1c) gate de seguidor, REFORÇO (não segue): "Pausar tudo" ligado durante a Graph API NÃO segura o reforço', async () => {
       await reset()
       const [auto] = await db.insert(schema.instagramCommentAutomations).values({
         companyId: company.id, name: 'Gate2', keywords: 'GATE2', matchType: 'contains',
@@ -430,21 +425,14 @@ async function main() {
       duringFollowCheck = async () => { await callPauseAll('pause') }
       try {
         const res = await handleFollowCheckReply(args)
-        assert.equal(res.status, 'ignorado_pausa')
-        assert.equal(directMessages.length, 0)
-        assert.equal(await db.select().from(schema.whatsappMessages).then(r => r.length), 0)
+        assert.equal(res.status, 'still_pending', 'o reforço sai mesmo com a chave do bot ligada no meio')
+        assert.equal(directMessages.length, 1)
         const after = await db.select().from(schema.recoveryLeads).where(eq(schema.recoveryLeads.id, lead.id)).then(r => r[0])
-        assert.equal(after.pendingFollowCheckAttempts, 0, 'a tentativa contada é desfeita')
+        assert.equal(after.pendingFollowCheckAttempts, 1, 'a tentativa contada vale')
         assert.equal(after.pendingFollowCheckAutomationId, auto.id)
       } finally { duringFollowCheck = null; followCheckFollows = true }
 
-      // Sem pausa e sem corrida o reforço continua saindo normalmente (não regrediu).
       await callPauseAll('unpause')
-      followCheckFollows = false
-      const res2 = await handleFollowCheckReply(args)
-      followCheckFollows = true
-      assert.equal(res2.status, 'still_pending')
-      assert.equal(directMessages.length, 1)
       await db.delete(schema.instagramCommentAutomations).where(eq(schema.instagramCommentAutomations.id, auto.id))
     })
 

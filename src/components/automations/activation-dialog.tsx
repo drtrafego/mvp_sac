@@ -14,7 +14,6 @@ import {
 import { ActivationSummary } from './activation-summary'
 import { EngineBanner } from './engine-banner'
 import { GraphSimulationList } from './graph-simulation-list'
-import { PauseBanner } from './pause-banner'
 import { ProblemsList } from './problems-list'
 import { SimulationTable } from './simulation-table'
 import type { ActivationPreviewDto, AutomationTransitionResponseDto } from './types'
@@ -28,13 +27,11 @@ export interface ActivationDialogProps {
   open: boolean
   acao: ActivationAction
   automacaoId: number
-  pausaGeral?: boolean
   onOpenChange: (open: boolean) => void
   onDone: (resultado: AutomationTransitionResponseDto) => void
 }
 
 export interface ActivationDialogBodyProps {
-  pausaGeral?: boolean
   acao: ActivationAction
   fase: ActivationPhase
   previa: ActivationPreviewDto | null
@@ -65,7 +62,6 @@ function ActivationLoadingSkeleton() {
 }
 
 export function ActivationDialogBody({
-  pausaGeral = false,
   acao,
   fase,
   previa,
@@ -133,7 +129,6 @@ export function ActivationDialogBody({
           ) : null}
 
           <EngineBanner estado={previa.motor.estado} variant="dialog" />
-          {pausaGeral ? <PauseBanner variant="dialog" /> : null}
 
           {hasBlockers ? (
             <section className="space-y-2">
@@ -213,7 +208,6 @@ export function ActivationDialogBody({
 }
 
 interface ActivationDialogSessionProps {
-  pausaGeral?: boolean
   acao: ActivationAction
   automacaoId: number
   onSubmittingChange: (submitting: boolean) => void
@@ -222,7 +216,6 @@ interface ActivationDialogSessionProps {
 }
 
 function ActivationDialogSession({
-  pausaGeral,
   acao,
   automacaoId,
   onSubmittingChange,
@@ -278,7 +271,6 @@ function ActivationDialogSession({
       </DialogHeader>
 
       <ActivationDialogBody
-        pausaGeral={pausaGeral}
         acao={acao}
         fase={fase}
         previa={previa}
@@ -297,7 +289,6 @@ export function ActivationDialog({
   open,
   acao,
   automacaoId,
-  pausaGeral,
   onOpenChange,
   onDone,
 }: ActivationDialogProps) {
@@ -313,7 +304,6 @@ export function ActivationDialog({
       {open ? (
         <ActivationDialogSession
           key={`${automacaoId}-${acao}`}
-          pausaGeral={pausaGeral}
           acao={acao}
           automacaoId={automacaoId}
           onSubmittingChange={busy => {

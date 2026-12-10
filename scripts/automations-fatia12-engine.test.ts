@@ -45,7 +45,6 @@ const serverOnlyMock = mockModule(localRequire.resolve('server-only'), { namedEx
 
 type DispatchModule = typeof import('../src/lib/automations/dispatch')
 type EnrollModule = typeof import('../src/lib/automations/enroll')
-type PauseModule = typeof import('../src/lib/automations/pause')
 type BotPauseModule = typeof import('../src/lib/bot-pause')
 type CronRouteModule = typeof import('../src/app/api/cron/route')
 type PauseAllRouteModule = typeof import('../src/app/api/v1/companies/[idOrSlug]/pause-all/route')
@@ -89,7 +88,6 @@ describe('Fatia 12: motor do grafo em PGlite (F12-E1 a F12-E12)', () => {
   let harness: Awaited<ReturnType<typeof createAutomationEngineHarness>>
   let dispatchMod: DispatchModule
   let enrollMod: EnrollModule
-  let pauseMod: PauseModule
   let botPauseMod: BotPauseModule
   let cronRoute: CronRouteModule
   let pauseAllRoute: PauseAllRouteModule
@@ -124,7 +122,6 @@ describe('Fatia 12: motor do grafo em PGlite (F12-E1 a F12-E12)', () => {
 
     dispatchMod = await import('../src/lib/automations/dispatch')
     enrollMod = await import('../src/lib/automations/enroll')
-    pauseMod = await import('../src/lib/automations/pause')
     botPauseMod = await import('../src/lib/bot-pause')
     cronRoute = await import('../src/app/api/cron/route')
     pauseAllRoute = await import('../src/app/api/v1/companies/[idOrSlug]/pause-all/route')
@@ -740,22 +737,20 @@ describe('Fatia 12: motor do grafo em PGlite (F12-E1 a F12-E12)', () => {
     assert.equal(texto.includes(TEST_LEAD_EMAIL), false)
   })
 
-  test('F12-E12: "Reativar tudo": o bloco atrasado de um fluxo em grafo é descartado, a inscrição fecha como descartada pela pausa e NADA volta a nascer', async () => {
+  test('F12-E12: "Reativar tudo" NÃO descarta nada de um fluxo em grafo: o bloco atrasado e a inscrição ficam como estavam', async () => {
     await seedGraphRule()
     const { jobs, enrollmentId } = await inscrever({ transactionId: 'HP-F12-E12', productId: 'P-E12' })
     await setJobScheduledUtc(jobs[0].id, '2026-12-07T09:00:00.000Z')
     setClock(TEST_T0)
     assert.equal((await callPauseAll({ action: 'pause', confirm: true, reason: 'teste' })).status, 200)
     assert.equal((await callPauseAll({ action: 'unpause' })).status, 200)
-    assert.equal(await readJob(jobs[0].id), null)
+    const job = await readJob(jobs[0].id)
+    assert.notEqual(job, null, 'o bloco atrasado não pode ser apagado ao reativar tudo')
+    assert.equal(job?.status, 'pending')
     const inscricao = await readEnrollment(enrollmentId)
-    assert.equal(inscricao.status, 'interrompida')
-    assert.equal(inscricao.stopReason, 'descartada_pela_pausa')
-    assert.equal((await jobsOf(enrollmentId)).length, 0)
-    const { reconcileGraphEnrollments } = await import('../src/lib/automations/graph-engine')
-    const depois = await reconcileGraphEnrollments({ now: new Date(TEST_T0.getTime() + HOUR_MS), env: { AUTOMATION_ENGINE_COMPANY_IDS: String(COMPANY_A.id) }, finalize: enrollMod.finalizeEnrollmentIfDone })
-    assert.equal(depois.examinadas, 0)
-    assert.equal((await jobsOf(enrollmentId)).length, 0, 'nada para trás: o que foi descartado nunca é recriado')
+    assert.equal(inscricao.status, 'ativa')
+    assert.equal(inscricao.stopReason, null)
+    assert.equal((await jobsOf(enrollmentId)).length, jobs.length, 'nada é apagado nem recriado')
   })
   test('F12-E18: regra de tipo das etapas: UM nome só (automation_steps_type_check_v2) aceitando condition; o SQL da fatia 11 não mexe, e a 0055 repetida ou sobre a regra antiga converge', async () => {
     const regras = () =>

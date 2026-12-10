@@ -248,18 +248,8 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
         WHERE c.meta_phone_number_id = ${settings.metaPhoneNumberId}
           AND c.cooldown_until > ${nowIso}
       )`,
-      // Fatia 10 (D2): "Pausar tudo" da empresa segura as automações de venda. O job fica pendente e intacto e sai quando reativar.
-      // Só afeta job_type 'automation_step': fila antiga, lote e follow-up seguem como sempre (a pausa nunca bloqueou fila).
-      sql`NOT (
-        COALESCE(${messageJobs.jobType}, '') = ${AUTOMATION_JOB_TYPE}::text
-        AND EXISTS (
-          SELECT 1
-          FROM company_pause_switches ps
-          WHERE ps.company_id = ${recoveryLeads.companyId}
-            AND ps.scope = 'all'
-            AND ps.active = true
-        )
-      )`,
+      // "Pausar tudo" (company_pause_switches) é só do bot de IA (ordem do dono, 10/12/2026): nenhum job da fila,
+      // inclusive o de automação de venda, depende dessa chave. Não reintroduzir filtro de pausa aqui.
     ]
     if (authorizedQuizExceptionOnly) {
       pendingConditions.push(and(eq(messageJobs.jobType, ISABELLA_QUIZ_AUTHORIZED_EXCEPTION_JOB_TYPE), eq(companies.slug, 'isabela-fanini'))!)
