@@ -730,9 +730,23 @@ describe('ACT-V: validateActivation (todos os códigos novos)', () => {
   })
 })
 
-describe('PLA: plataforma que segue no fluxo antigo (Isabela e a Kiwify)', () => {
+describe('PLA: plataforma que segue no fluxo antigo (mecanismo continua; hoje nenhuma empresa está presa, a Isabela entra na Kiwify)', () => {
   const MSG_KIWIFY =
     'A Kiwify desta empresa segue no fluxo antigo; use Hotmart, Greenn, Zouti ou a API de eventos.'
+  // Empresa sintética: o mapa do código está vazio, então o mecanismo é provado injetando este slug DENTRO do teste
+  // e removendo no finally (mesmo padrão do bloco EXC).
+  const LEGACY_TEST_SLUG = 'empresa-fluxo-antigo-teste'
+
+  function withLegacyFlow<T>(slug: string, platforms: string[], fn: () => T): T {
+    const map = AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY as Record<string, readonly string[]>
+    assert.equal(Object.prototype.hasOwnProperty.call(map, slug), false, 'slug sintético não pode existir no código')
+    map[slug] = platforms
+    try {
+      return fn()
+    } finally {
+      delete map[slug]
+    }
+  }
 
   function flowOn(plataforma: AutomationPlatform | null) {
     return makeBaseFlow({
@@ -740,85 +754,132 @@ describe('PLA: plataforma que segue no fluxo antigo (Isabela e a Kiwify)', () =>
     })
   }
 
-  test('PLA-1: Isabela + kiwify é recusada com PLATAFORMA_NO_FLUXO_ANTIGO e a mensagem exata (slug normalizado)', () => {
+  test('PLA-0: o mapa do código está vazio e a Isabela + kiwify NÃO é mais recusada, nem avisada (slug normalizado)', () => {
+    assert.deepEqual(AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY, {})
+    assert.deepEqual(Object.keys(AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY), [])
     for (const slug of ['isabela-fanini', ' ISABELA-Fanini ']) {
-      const problemas = validateActivation(
-        makeActivationInput({ flow: flowOn('kiwify'), empresaSlug: slug }),
-      )
-      const found = problemas.find(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
-      assert.ok(found, slug)
-      assert.equal(found.gravidade, 'erro')
-      assert.equal(found.bloco, 'gatilho')
-      assert.equal(found.campo, 'plataforma')
-      assert.equal(found.mensagem, MSG_KIWIFY)
-    }
-  })
-
-  test('PLA-2: Isabela + hotmart, greenn, zouti e api_propria não recebem o código novo', () => {
-    for (const plataforma of ['hotmart', 'greenn', 'zouti', 'api_propria'] as const) {
-      const problemas = validateActivation(
-        makeActivationInput({ flow: flowOn(plataforma), empresaSlug: 'isabela-fanini' }),
-      )
-      assert.equal(
-        problemas.some(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO'),
-        false,
-        plataforma,
-      )
-    }
-  })
-
-  test('PLA-3: Isabela + qualquer plataforma (null) NÃO é bloqueada e recebe só um AVISO claro', () => {
-    const problemas = validateActivation(
-      makeActivationInput({ flow: flowOn(null), empresaSlug: 'isabela-fanini' }),
-    )
-    const found = problemas.filter(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
-    assert.equal(found.length, 1)
-    assert.equal(found[0].gravidade, 'aviso')
-    assert.match(found[0].mensagem, /Kiwify desta empresa segue no fluxo antigo e não dispara por esta automação/)
-    assert.equal(problemas.filter(p => p.gravidade === 'erro' && p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO').length, 0)
-  })
-
-  test('PLA-4: outra empresa, slug ausente ou slug herdado do protótipo não mudam em nada', () => {
-    for (const slug of ['empresa-a', 'demo-sac', null, undefined, '', '   ', 'constructor', '__proto__']) {
-      for (const plataforma of ['kiwify', null] as Array<AutomationPlatform | null>) {
+      assert.deepEqual(getPlatformsOnLegacyFlow(slug), [], slug)
+      for (const plataforma of ['kiwify', 'hotmart', 'greenn', 'zouti', 'api_propria', null] as Array<AutomationPlatform | null>) {
         const problemas = validateActivation(
           makeActivationInput({ flow: flowOn(plataforma), empresaSlug: slug }),
         )
         assert.equal(
           problemas.some(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO'),
           false,
-          `${String(slug)} ${String(plataforma)}`,
+          `${slug} ${String(plataforma)}`,
         )
+        assert.equal(problemas.filter(p => p.gravidade === 'erro').length, 0, `${slug} ${String(plataforma)}`)
       }
     }
-    assert.deepEqual(getPlatformsOnLegacyFlow('isabela-fanini'), ['kiwify'])
-    assert.deepEqual(getPlatformsOnLegacyFlow('empresa-a'), [])
-    assert.deepEqual(AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY['isabela-fanini'], ['kiwify'])
+    // O resumo da ativação da Isabela não cita mais fluxo antigo.
+    const resumo = buildActivationSummary({
+      flow: flowOn('kiwify'),
+      produtos: [],
+      motor: 'ligado',
+      plataformaTemMotor: true,
+      plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow('isabela-fanini'),
+    })
+    assert.equal(resumo.some(l => l.id === 'fluxo_antigo'), false)
+  })
+
+  test('PLA-1: empresa com kiwify presa ao fluxo antigo é recusada com PLATAFORMA_NO_FLUXO_ANTIGO e a mensagem exata (slug normalizado)', () => {
+    withLegacyFlow(LEGACY_TEST_SLUG, ['kiwify'], () => {
+      for (const slug of [LEGACY_TEST_SLUG, ` ${LEGACY_TEST_SLUG.toUpperCase()} `]) {
+        const problemas = validateActivation(
+          makeActivationInput({ flow: flowOn('kiwify'), empresaSlug: slug }),
+        )
+        const found = problemas.find(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
+        assert.ok(found, slug)
+        assert.equal(found.gravidade, 'erro')
+        assert.equal(found.bloco, 'gatilho')
+        assert.equal(found.campo, 'plataforma')
+        assert.equal(found.mensagem, MSG_KIWIFY)
+      }
+    })
+    // Voltou ao normal depois do bloco: mapa vazio de novo.
+    assert.deepEqual(AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY, {})
+  })
+
+  test('PLA-2: empresa presa na kiwify + hotmart, greenn, zouti e api_propria não recebem o código novo', () => {
+    withLegacyFlow(LEGACY_TEST_SLUG, ['kiwify'], () => {
+      for (const plataforma of ['hotmart', 'greenn', 'zouti', 'api_propria'] as const) {
+        const problemas = validateActivation(
+          makeActivationInput({ flow: flowOn(plataforma), empresaSlug: LEGACY_TEST_SLUG }),
+        )
+        assert.equal(
+          problemas.some(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO'),
+          false,
+          plataforma,
+        )
+      }
+    })
+  })
+
+  test('PLA-3: empresa presa na kiwify + qualquer plataforma (null) NÃO é bloqueada e recebe só um AVISO claro', () => {
+    withLegacyFlow(LEGACY_TEST_SLUG, ['kiwify'], () => {
+      const problemas = validateActivation(
+        makeActivationInput({ flow: flowOn(null), empresaSlug: LEGACY_TEST_SLUG }),
+      )
+      const found = problemas.filter(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
+      assert.equal(found.length, 1)
+      assert.equal(found[0].gravidade, 'aviso')
+      assert.match(found[0].mensagem, /Kiwify desta empresa segue no fluxo antigo e não dispara por esta automação/)
+      assert.equal(problemas.filter(p => p.gravidade === 'erro' && p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO').length, 0)
+    })
+  })
+
+  test('PLA-4: outra empresa, a Isabela, slug ausente ou slug herdado do protótipo não mudam em nada, mesmo com o mecanismo em uso por outra empresa', () => {
+    withLegacyFlow(LEGACY_TEST_SLUG, ['kiwify'], () => {
+      for (const slug of ['isabela-fanini', 'empresa-a', 'demo-sac', null, undefined, '', '   ', 'constructor', '__proto__']) {
+        for (const plataforma of ['kiwify', null] as Array<AutomationPlatform | null>) {
+          const problemas = validateActivation(
+            makeActivationInput({ flow: flowOn(plataforma), empresaSlug: slug }),
+          )
+          assert.equal(
+            problemas.some(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO'),
+            false,
+            `${String(slug)} ${String(plataforma)}`,
+          )
+        }
+      }
+      assert.deepEqual(getPlatformsOnLegacyFlow(LEGACY_TEST_SLUG), ['kiwify'])
+      assert.deepEqual(getPlatformsOnLegacyFlow(` ${LEGACY_TEST_SLUG.toUpperCase()} `), ['kiwify'])
+      assert.deepEqual(getPlatformsOnLegacyFlow('isabela-fanini'), [])
+      assert.deepEqual(getPlatformsOnLegacyFlow('empresa-a'), [])
+      assert.deepEqual(AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY[LEGACY_TEST_SLUG], ['kiwify'])
+    })
+    assert.deepEqual(getPlatformsOnLegacyFlow(LEGACY_TEST_SLUG), [])
+    assert.deepEqual(AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY, {})
   })
 
   test('PLA-5: o resumo da ativação só cita o fluxo antigo para a empresa com a entrada e nunca promete a plataforma barrada', () => {
     const base = { produtos: [], motor: 'ligado' as const, plataformaTemMotor: true }
     const ids = (lines: Array<{ id: string }>) => lines.map(l => l.id)
 
-    const qualquer = buildActivationSummary({
-      ...base,
-      flow: flowOn(null),
-      plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow('isabela-fanini'),
-    })
-    const linha = qualquer.find(l => l.id === 'fluxo_antigo')
-    assert.ok(linha)
-    assert.equal(linha.texto, 'Kiwify desta empresa segue no fluxo antigo e não dispara por esta automação.')
+    withLegacyFlow(LEGACY_TEST_SLUG, ['kiwify'], () => {
+      const qualquer = buildActivationSummary({
+        ...base,
+        flow: flowOn(null),
+        plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow(LEGACY_TEST_SLUG),
+      })
+      const linha = qualquer.find(l => l.id === 'fluxo_antigo')
+      assert.ok(linha)
+      assert.equal(linha.texto, 'Kiwify desta empresa segue no fluxo antigo e não dispara por esta automação.')
 
-    const hotmart = buildActivationSummary({
-      ...base,
-      flow: flowOn('hotmart'),
-      plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow('isabela-fanini'),
-    })
-    assert.equal(ids(hotmart).includes('fluxo_antigo'), false)
+      const hotmart = buildActivationSummary({
+        ...base,
+        flow: flowOn('hotmart'),
+        plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow(LEGACY_TEST_SLUG),
+      })
+      assert.equal(ids(hotmart).includes('fluxo_antigo'), false)
 
-    const outra = buildActivationSummary({ ...base, flow: flowOn(null), plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow('empresa-a') })
-    assert.equal(ids(outra).includes('fluxo_antigo'), false)
-    assert.deepEqual(ids(outra), ids(buildActivationSummary({ ...base, flow: flowOn(null) })))
+      // A Isabela e outra empresa, com o mecanismo em uso pela empresa sintética, não ganham a linha.
+      for (const slug of ['isabela-fanini', 'empresa-a']) {
+        const outra = buildActivationSummary({ ...base, flow: flowOn(null), plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow(slug) })
+        assert.equal(ids(outra).includes('fluxo_antigo'), false, slug)
+        assert.deepEqual(ids(outra), ids(buildActivationSummary({ ...base, flow: flowOn(null) })), slug)
+      }
+    })
   })
 })
 

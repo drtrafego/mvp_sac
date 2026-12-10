@@ -19,12 +19,13 @@ export const AUTOMATION_EXCLUDED_COMPANY_SLUGS: readonly string[] = []
 
 // Plataformas que, para uma empresa, AINDA seguem no fluxo antigo: a rota do webhook dela nunca chama o motor para essa plataforma,
 // então uma automação ativada ali jamais dispararia. A ativação é barrada (PLATAFORMA_NO_FLUXO_ANTIGO) para a tela não prometer o que
-// não entrega. Hoje: a rota da Kiwify da Isabela tem `if (!isIsabela)` ao redor de runAutomationEngineForPlatform e
-// runAutomationStopsForPlatform (src/app/api/webhooks/kiwify/[slug]/route.ts). Tirar esse guard da rota e esta entrada JUNTOS.
+// não entrega. O mapa está VAZIO desde 10/12/2026 (dono: "pode fazer"): a rota da Kiwify da Isabela deixou de ter `if (!isIsabela)`
+// ao redor de runAutomationEngineForPlatform e runAutomationStopsForPlatform, e esta entrada saiu JUNTO. Hoje nenhuma empresa tem
+// plataforma presa ao fluxo antigo. O mecanismo (tipo, getPlatformsOnLegacyFlow e a barragem na ativação) continua existindo. Para
+// prender de novo uma plataforma de uma empresa: pôr aqui `'slug-da-empresa': ['plataforma']` E o guard na rota do webhook daquela
+// plataforma, SEMPRE juntos (se só um dos dois entrar, a tela promete automação que não dispara, ou o motor roda sem a tela saber).
 // Chave: slug da empresa em minúsculas. Valor: plataformas (mesmos valores de ENGINE_PLATFORMS).
-export const AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY: Readonly<Record<string, readonly string[]>> = {
-  'isabela-fanini': ['kiwify'],
-}
+export const AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY: Readonly<Record<string, readonly string[]>> = {}
 
 // Teto de jobs do motor por execução do cron para proteger o maxDuration de 60 s.
 export const MAX_AUTOMATION_JOBS_PER_RUN = 20

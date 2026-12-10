@@ -589,25 +589,116 @@ describe('Motor de Automações: Rota Webhook Kiwify (KIW-1 a KIW-16)', () => {
     }
   })
 
-  test('KIW-12: rota Kiwify da Isabela segue no fluxo antigo (guard !isIsabela da rota) mesmo com id na lista e regra ativa, 0 consultas automation_* (M7)', async () => {
-    // 08/12/2026: a trava por slug saiu do motor (constants/engine-flag), mas a rota da Kiwify ainda tem `if (!isIsabela)` ao redor de
-    // runAutomationEngineForPlatform/runAutomationStopsForPlatform: a Isabela segue no fluxo antigo da Kiwify (forward-only, sequências
-    // próprias) até o dono decidir tirar esse guard. Este teste fixa esse comportamento para a troca ser deliberada, nunca por acidente.
-    await seedBoletoRuleFixture(harness.pg, {
+  test('KIW-12: rota Kiwify da Isabela AGORA entra no motor (sem o guard !isIsabela): boleto com id na lista e regra ativa inscreve igual à empresa A (KIW-3), sem vazar para outra empresa', async () => {
+    // 10/12/2026 (dono: "pode fazer"): o `if (!isIsabela)` da rota saiu junto com a entrada de AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY.
+    // Antes este teste afirmava 0 consultas e 0 inscrições para a Isabela; agora ela se comporta como qualquer empresa habilitada.
+    const { ruleId, stepIds } = await seedBoletoRuleFixture(harness.pg, {
       companyId: COMPANY_ISABELA.id,
       platform: 'kiwify',
       name: 'Regra Isabela',
     })
+    // Regra equivalente na empresa A (mesmo id de plataforma): nada dela pode ser tocado pelo evento da Isabela.
+    await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_A.id, platform: 'kiwify', name: 'Regra A' })
     harness.setCompanyIdsEnv(String(COMPANY_ISABELA.id))
     harness.resetQueryCounts()
 
     const resp = await postKiwify(
       COMPANY_ISABELA.slug,
-      buildKiwifyPayload({ orderId: 'KW-12-ISA' }),
+      buildKiwifyPayload({ orderId: 'KW-12-ISA', createdAt: '2026-12-07 10:00' }),
     )
     assert.equal(resp.status, 200)
     const body = (await resp.json()) as { ok: boolean; results: Array<{ outcome: string }> }
     assert.equal(body.ok, true)
+    assert.equal(body.results[0].outcome, 'processed')
+
+    // O motor foi consultado (antes eram 0 consultas).
+    assert.ok(harness.getAutomationTableQueryCount() > 0, 'a rota da Isabela agora consulta o motor')
+
+    const enrollments = await harness.db.select().from(schema.automationEnrollments)
+    assert.equal(enrollments.length, 1)
+    assert.equal(enrollments[0].companyId, COMPANY_ISABELA.id)
+    assert.equal(enrollments[0].ruleId, ruleId)
+    assert.equal(enrollments[0].platform, 'kiwify')
+    assert.equal(enrollments[0].triggerEvent, 'boleto_gerado')
+    assert.equal(enrollments[0].status, 'ativa')
+    assert.equal(enrollments[0].transactionId, 'KW-12-ISA')
+    assert.equal(enrollments[0].eventOccurredAt.toISOString(), TEST_T0.toISOString())
+
+    // Um job do motor por etapa ativa, todos presos à inscrição da Isabela; nenhum job legado (a Isabela não tem sequência antiga aqui).
+    const jobs = await harness.db
+      .select()
+      .from(schema.messageJobs)
+      .orderBy(asc(schema.messageJobs.scheduledFor))
+    assert.equal(jobs.length, stepIds.length)
+    assert.ok(jobs.every(j => j.jobType === AUTOMATION_JOB_TYPE && j.automationEnrollmentId === enrollments[0].id))
+
+    // Catálogo de produtos da Kiwify passa a ser populado para a Isabela, só com a empresa dela.
+    const products = await harness.db.select().from(schema.checkoutProducts)
+    assert.ok(products.length >= 1)
+    assert.ok(products.every(p => p.companyId === COMPANY_ISABELA.id && p.platform === 'kiwify'))
+  })
+
+  test('KIW-12b: Isabela no motor: order_approved do mesmo pedido interrompe a inscrição com pagou (paradas também rodam na rota da Isabela)', async () => {
+    await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_ISABELA.id, platform: 'kiwify' })
+    harness.setCompanyIdsEnv(String(COMPANY_ISABELA.id))
+
+    const boleto = await postKiwify(
+      COMPANY_ISABELA.slug,
+      buildKiwifyPayload({ orderId: 'KW-12B-ISA', createdAt: '2026-12-07 10:00' }),
+    )
+    assert.equal(boleto.status, 200)
+    const [enrAtiva] = await harness.db.select().from(schema.automationEnrollments)
+    assert.equal(enrAtiva.status, 'ativa')
+
+    const paid = await postKiwify(
+      COMPANY_ISABELA.slug,
+      buildKiwifyPayload({
+        orderId: 'KW-12B-ISA',
+        webhookEventType: 'order_approved',
+        approvedDate: '2026-12-07 10:00',
+      }),
+    )
+    assert.equal(paid.status, 200)
+    const enrollments = await harness.db.select().from(schema.automationEnrollments)
+    assert.equal(enrollments.length, 1)
+    assert.equal(enrollments[0].companyId, COMPANY_ISABELA.id)
+    assert.equal(enrollments[0].status, 'interrompida')
+    assert.equal(enrollments[0].stopReason, 'pagou')
+  })
+
+  test('KIW-12c: Isabela no motor: sequência antiga ativa do mesmo evento tem prioridade (fluxo_antigo_em_uso) e o motor não cria inscrição nem job duplicado', async () => {
+    await seedLegacySequence(COMPANY_ISABELA.id, 'boleto', [0])
+    await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_ISABELA.id, platform: 'kiwify' })
+    harness.setCompanyIdsEnv(String(COMPANY_ISABELA.id))
+
+    const resp = await postKiwify(
+      COMPANY_ISABELA.slug,
+      buildKiwifyPayload({ orderId: 'KW-12C-ISA', createdAt: '2026-12-07 10:00' }),
+    )
+    assert.equal(resp.status, 200)
+
+    assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 0)
+    const jobs = await harness.db.select().from(schema.messageJobs)
+    assert.ok(jobs.every(j => j.jobType !== AUTOMATION_JOB_TYPE && j.automationEnrollmentId === null))
+    const audits = await harness.db
+      .select()
+      .from(schema.sacAuditEvents)
+      .where(eq(schema.sacAuditEvents.type, 'automation_enroll_skipped'))
+    assert.equal(audits.length, 1)
+    assert.equal((audits[0].payload as Record<string, unknown>).reason, 'fluxo_antigo_em_uso')
+  })
+
+  test('KIW-12d: Isabela com o id FORA da lista continua no legado: 0 consultas automation_*, 0 inscrições e sem catálogo (o deploy não liga nada sozinho)', async () => {
+    await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_ISABELA.id, platform: 'kiwify' })
+    harness.setCompanyIdsEnv(String(COMPANY_A.id))
+    harness.resetQueryCounts()
+
+    const resp = await postKiwify(
+      COMPANY_ISABELA.slug,
+      buildKiwifyPayload({ orderId: 'KW-12D-ISA', createdAt: '2026-12-07 10:00' }),
+    )
+    assert.equal(resp.status, 200)
+    const body = (await resp.json()) as { ok: boolean; results: Array<{ outcome: string }> }
     assert.equal(body.results[0].outcome, 'processed')
 
     assert.equal(harness.getAutomationTableQueryCount(), 0)

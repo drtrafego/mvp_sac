@@ -6,6 +6,7 @@ import type { SimulationResult, SummaryLine } from '../src/lib/automations/simul
 import { getPlatformsOnLegacyFlow, validateActivation } from '../src/lib/automations/activation-validate'
 import { buildActivationSummary } from '../src/lib/automations/simulation'
 import type { AutomationPlatform } from '../src/lib/automations/catalog'
+import { AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY } from '../src/lib/automations/constants'
 import type { Problema } from '../src/lib/automations/validate'
 import { ActivationDialogBody } from '../src/components/automations/activation-dialog'
 import { ActivationSummary } from '../src/components/automations/activation-summary'
@@ -268,7 +269,21 @@ describe('UI-3: ActivationSummary', () => {
   })
 })
 
-describe('UI-3b: plataforma que segue no fluxo antigo aparece no diálogo de ativação e no resumo', () => {
+describe('UI-3b: plataforma que segue no fluxo antigo aparece no diálogo de ativação e no resumo (mecanismo; hoje nenhuma empresa está presa)', () => {
+  // Empresa sintética: o mapa do código está vazio (a Isabela entrou no motor da Kiwify em 10/12/2026), então o mecanismo é
+  // provado injetando este slug DENTRO do teste e removendo no finally.
+  const LEGACY_TEST_SLUG = 'empresa-fluxo-antigo-teste'
+  function withLegacyFlow<T>(fn: () => T): T {
+    const map = AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY as Record<string, readonly string[]>
+    assert.equal(Object.prototype.hasOwnProperty.call(map, LEGACY_TEST_SLUG), false)
+    map[LEGACY_TEST_SLUG] = ['kiwify']
+    try {
+      return fn()
+    } finally {
+      delete map[LEGACY_TEST_SLUG]
+    }
+  }
+
   function flowOn(plataforma: AutomationPlatform | null) {
     return {
       revisao: 1,
@@ -290,7 +305,7 @@ describe('UI-3b: plataforma que segue no fluxo antigo aparece no diálogo de ati
       ],
     }
   }
-  function problemasDa(plataforma: AutomationPlatform | null) {
+  function problemasDa(plataforma: AutomationPlatform | null, empresaSlug: string = LEGACY_TEST_SLUG) {
     return validateActivation({
       flow: flowOn(plataforma),
       ruleId: 1,
@@ -300,12 +315,12 @@ describe('UI-3b: plataforma que segue no fluxo antigo aparece no diálogo de ati
       produtosDaRegra: [],
       sequenciaAntiga: null,
       motor: 'ligado',
-      empresaSlug: 'isabela-fanini',
+      empresaSlug,
     })
   }
 
-  test('UI-3b-1: Isabela + Kiwify: o diálogo mostra o motivo no bloco "O que impede de ativar" e bloqueia Confirmar', () => {
-    const blocker = problemasDa('kiwify').find(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
+  test('UI-3b-1: empresa com Kiwify presa: o diálogo mostra o motivo no bloco "O que impede de ativar" e bloqueia Confirmar', () => {
+    const blocker = withLegacyFlow(() => problemasDa('kiwify')).find(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
     assert.ok(blocker, 'o validador devolve o código novo')
     const html = renderToStaticMarkup(
       <ActivationDialogBody
@@ -329,17 +344,19 @@ describe('UI-3b: plataforma que segue no fluxo antigo aparece no diálogo de ati
     assert.equal(isButtonDisabled(confirmBtn), true)
   })
 
-  test('UI-3b-2: Isabela + qualquer plataforma: o aviso aparece em "Avisos (não impedem)" e o resumo avisa que a Kiwify não dispara', () => {
-    const aviso = problemasDa(null).find(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
+  test('UI-3b-2: empresa com Kiwify presa + qualquer plataforma: o aviso aparece em "Avisos (não impedem)" e o resumo avisa que a Kiwify não dispara', () => {
+    const aviso = withLegacyFlow(() => problemasDa(null)).find(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
     assert.ok(aviso)
     assert.equal(aviso.gravidade, 'aviso')
-    const linhas = buildActivationSummary({
-      flow: flowOn(null),
-      produtos: [],
-      motor: 'ligado',
-      plataformaTemMotor: true,
-      plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow('isabela-fanini'),
-    })
+    const linhas = withLegacyFlow(() =>
+      buildActivationSummary({
+        flow: flowOn(null),
+        produtos: [],
+        motor: 'ligado',
+        plataformaTemMotor: true,
+        plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow(LEGACY_TEST_SLUG),
+      }),
+    )
     const html = renderToStaticMarkup(
       <ActivationDialogBody
         acao="ativar"
@@ -356,6 +373,40 @@ describe('UI-3b: plataforma que segue no fluxo antigo aparece no diálogo de ati
     assert.ok(html.includes('Avisos (não impedem)'))
     assert.ok(html.includes('Kiwify desta empresa segue no fluxo antigo e não dispara por esta automação'))
     assert.equal(html.includes('O que impede de ativar'), false)
+    const confirmBtn = extractButtonsHtml(html).find(btn => btn.includes('>Confirmar<'))
+    assert.ok(confirmBtn)
+    assert.equal(isButtonDisabled(confirmBtn), false)
+  })
+
+  test('UI-3b-3: Isabela + Kiwify NÃO tem mais bloqueio nem aviso: o diálogo não mostra "O que impede de ativar" e Confirmar fica habilitado', () => {
+    assert.deepEqual(getPlatformsOnLegacyFlow('isabela-fanini'), [])
+    for (const plataforma of ['kiwify', null] as Array<AutomationPlatform | null>) {
+      const problemas = problemasDa(plataforma, 'isabela-fanini')
+      assert.equal(problemas.some(p => p.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO'), false, String(plataforma))
+    }
+    const linhas = buildActivationSummary({
+      flow: flowOn('kiwify'),
+      produtos: [],
+      motor: 'ligado',
+      plataformaTemMotor: true,
+      plataformasNoFluxoAntigo: getPlatformsOnLegacyFlow('isabela-fanini'),
+    })
+    assert.equal(linhas.some(l => l.id === 'fluxo_antigo'), false)
+    const html = renderToStaticMarkup(
+      <ActivationDialogBody
+        acao="ativar"
+        fase="pronto"
+        previa={makePreview({ podeAtivar: true, bloqueios: [], avisos: [], resumo: linhas })}
+        erro={null}
+        confirmado={true}
+        onConfirmadoChange={noop}
+        onRecarregar={noop}
+        onCancel={noop}
+        onConfirm={noop}
+      />,
+    )
+    assert.equal(html.includes('O que impede de ativar'), false)
+    assert.equal(html.includes('segue no fluxo antigo'), false)
     const confirmBtn = extractButtonsHtml(html).find(btn => btn.includes('>Confirmar<'))
     assert.ok(confirmBtn)
     assert.equal(isButtonDisabled(confirmBtn), false)

@@ -8,6 +8,7 @@ import {
   AUTOMATION_ENGINE_COMPANIES_ENV,
   AUTOMATION_EXCLUDED_COMPANY_SLUGS,
   AUTOMATION_JOB_TYPE,
+  AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY,
 } from '../src/lib/automations/constants'
 import {
   createAutomationEngineHarness,
@@ -1671,12 +1672,13 @@ describe('ACT-R: rotas e persistência da ativação segura (PGlite)', () => {
     )
   })
 
-  test('ACT-R16: plataforma que segue no fluxo antigo: Isabela + kiwify recusada (422), hotmart ativa, qualquer ativa com aviso, outra empresa + kiwify como antes', async () => {
+  test('ACT-R16: Isabela + kiwify ativa sem bloqueio nem aviso (mapa do código vazio); o mecanismo continua: empresa com kiwify presa recebe 422, hotmart ativa, qualquer ativa com aviso, outra empresa + kiwify como antes', async () => {
     const MSG =
       'A Kiwify desta empresa segue no fluxo antigo; use Hotmart, Greenn, Zouti ou a API de eventos.'
     await seedDefaultApprovedTemplates(companyAId)
+    await seedDefaultApprovedTemplates(companyBId)
     await seedDefaultApprovedTemplates(companyIsabelaId)
-    harness.setCompanyIdsEnv(`${companyAId},${companyIsabelaId}`)
+    harness.setCompanyIdsEnv(`${companyAId},${companyBId},${companyIsabelaId}`)
     const ativar = (ruleId: number) =>
       ativarRoute.POST(
         jsonRequest(`http://localhost/api/automacoes/${ruleId}/ativar`, 'POST', {
@@ -1687,73 +1689,111 @@ describe('ACT-R: rotas e persistência da ativação segura (PGlite)', () => {
       )
     const statusOf = async (ruleId: number) =>
       (await pg.query<{ status: string }>(`SELECT status FROM automation_rules WHERE id = $1`, [ruleId])).rows[0].status
+    const previa = async (ruleId: number) =>
+      (
+        await ativacaoRoute.GET(
+          new Request(`http://localhost/api/automacoes/${ruleId}/ativacao`),
+          idContext(ruleId),
+        )
+      ).json()
 
-    // (1) Isabela + kiwify: a prévia mostra o motivo e a ativação é recusada com 422, sem ativar nada.
+    // (0) Hoje nenhuma empresa tem plataforma presa ao fluxo antigo (dono, 10/12/2026: a Kiwify da Isabela entra no motor).
+    assert.deepEqual(AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY, {})
+
+    // (1) Isabela + kiwify: a prévia não tem bloqueio nem aviso nem linha de fluxo antigo, e a ativação passa (200).
     asCompany(companyIsabelaId, 'isabela-fanini')
-    const rKiwify = await seedRule({ companyId: companyIsabelaId, platform: 'kiwify' })
-    const prev = await (
-      await ativacaoRoute.GET(
-        new Request(`http://localhost/api/automacoes/${rKiwify.ruleId}/ativacao`),
-        idContext(rKiwify.ruleId),
+    const rIsaKiwify = await seedRule({ companyId: companyIsabelaId, platform: 'kiwify' })
+    const prevIsaKiwify = await previa(rIsaKiwify.ruleId)
+    assert.equal(prevIsaKiwify.podeAtivar, true)
+    assert.equal(JSON.stringify(prevIsaKiwify).includes('PLATAFORMA_NO_FLUXO_ANTIGO'), false)
+    assert.equal(prevIsaKiwify.resumo.some((l: { id: string }) => l.id === 'fluxo_antigo'), false)
+    const resIsaKiwify = await ativar(rIsaKiwify.ruleId)
+    assert.equal(resIsaKiwify.status, 200)
+    const bodyIsaKiwify = await resIsaKiwify.json()
+    assert.equal(bodyIsaKiwify.automacao.status, 'ativa')
+    assert.equal(JSON.stringify(bodyIsaKiwify).includes('PLATAFORMA_NO_FLUXO_ANTIGO'), false)
+    assert.equal(await statusOf(rIsaKiwify.ruleId), 'ativa')
+
+    // (1b) Isabela + hotmart e Isabela + qualquer plataforma: também sem código novo (nem aviso), e ativam.
+    const rIsaHotmart = await seedRule({ companyId: companyIsabelaId, platform: 'hotmart' })
+    const resIsaHotmart = await ativar(rIsaHotmart.ruleId)
+    assert.equal(resIsaHotmart.status, 200)
+    assert.equal(JSON.stringify(await resIsaHotmart.json()).includes('PLATAFORMA_NO_FLUXO_ANTIGO'), false)
+    const rIsaQualquer = await seedRule({ companyId: companyIsabelaId, platform: null })
+    const prevIsaQualquer = await previa(rIsaQualquer.ruleId)
+    assert.equal(prevIsaQualquer.podeAtivar, true)
+    assert.equal(JSON.stringify(prevIsaQualquer).includes('PLATAFORMA_NO_FLUXO_ANTIGO'), false)
+    assert.equal(prevIsaQualquer.resumo.some((l: { id: string }) => l.id === 'fluxo_antigo'), false)
+    const resIsaQualquer = await ativar(rIsaQualquer.ruleId)
+    assert.equal(resIsaQualquer.status, 200)
+    assert.equal((await resIsaQualquer.json()).automacao.status, 'ativa')
+
+    // O mecanismo segue testado: injeta a plataforma presa numa empresa do banco de teste (empresa-b, mesmo padrão do ACT-R17)
+    // e remove no finally. A rota lê getPlatformsOnLegacyFlow(slug da sessão), então a injeção vale para a rota real.
+    const blockedMap = AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY as Record<string, readonly string[]>
+    assert.equal(Object.prototype.hasOwnProperty.call(blockedMap, 'empresa-b'), false)
+    blockedMap['empresa-b'] = ['kiwify']
+    try {
+      // (2) Empresa presa + kiwify: a prévia mostra o motivo e a ativação é recusada com 422, sem ativar nada.
+      asCompany(companyBId, 'empresa-b')
+      const rKiwify = await seedRule({ companyId: companyBId, platform: 'kiwify' })
+      const prev = await previa(rKiwify.ruleId)
+      assert.equal(prev.podeAtivar, false)
+      const bloqueio = prev.bloqueios.find((b: { codigo: string }) => b.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
+      assert.ok(bloqueio)
+      assert.equal(bloqueio.mensagem, MSG)
+      assert.ok(prev.resumo.some((l: { id: string }) => l.id === 'fluxo_antigo'))
+      const resKiwify = await ativar(rKiwify.ruleId)
+      assert.equal(resKiwify.status, 422)
+      const bodyKiwify = await resKiwify.json()
+      assert.ok(
+        bodyKiwify.bloqueios.some(
+          (b: { codigo: string; mensagem: string }) => b.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO' && b.mensagem === MSG,
+        ),
       )
-    ).json()
-    assert.equal(prev.podeAtivar, false)
-    const bloqueio = prev.bloqueios.find((b: { codigo: string }) => b.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
-    assert.ok(bloqueio)
-    assert.equal(bloqueio.mensagem, MSG)
-    assert.ok(prev.resumo.some((l: { id: string }) => l.id === 'fluxo_antigo'))
-    const resKiwify = await ativar(rKiwify.ruleId)
-    assert.equal(resKiwify.status, 422)
-    const bodyKiwify = await resKiwify.json()
-    assert.ok(
-      bodyKiwify.bloqueios.some(
-        (b: { codigo: string; mensagem: string }) => b.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO' && b.mensagem === MSG,
-      ),
-    )
-    assert.equal(await statusOf(rKiwify.ruleId), 'rascunho')
+      assert.equal(await statusOf(rKiwify.ruleId), 'rascunho')
 
-    // (2) Isabela + hotmart: ativa normal, sem o código novo.
-    const rHotmart = await seedRule({ companyId: companyIsabelaId, platform: 'hotmart' })
-    const resHotmart = await ativar(rHotmart.ruleId)
-    assert.equal(resHotmart.status, 200)
-    const bodyHotmart = await resHotmart.json()
-    assert.equal(bodyHotmart.automacao.status, 'ativa')
-    assert.equal(JSON.stringify(bodyHotmart).includes('PLATAFORMA_NO_FLUXO_ANTIGO'), false)
+      // (3) Empresa presa + hotmart: ativa normal, sem o código novo.
+      const rHotmart = await seedRule({ companyId: companyBId, platform: 'hotmart' })
+      const resHotmart = await ativar(rHotmart.ruleId)
+      assert.equal(resHotmart.status, 200)
+      const bodyHotmart = await resHotmart.json()
+      assert.equal(bodyHotmart.automacao.status, 'ativa')
+      assert.equal(JSON.stringify(bodyHotmart).includes('PLATAFORMA_NO_FLUXO_ANTIGO'), false)
 
-    // (3) Isabela + qualquer plataforma: ativa, e a prévia traz o AVISO (não impede) e a linha do resumo.
-    const rQualquer = await seedRule({ companyId: companyIsabelaId, platform: null })
-    const prevQ = await (
-      await ativacaoRoute.GET(
-        new Request(`http://localhost/api/automacoes/${rQualquer.ruleId}/ativacao`),
-        idContext(rQualquer.ruleId),
-      )
-    ).json()
-    assert.equal(prevQ.podeAtivar, true)
-    const aviso = prevQ.avisos.find((a: { codigo: string }) => a.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
-    assert.ok(aviso)
-    assert.equal(aviso.gravidade, 'aviso')
-    assert.match(aviso.mensagem, /Kiwify desta empresa segue no fluxo antigo e não dispara por esta automação/)
-    assert.ok(prevQ.resumo.some((l: { id: string }) => l.id === 'fluxo_antigo'))
-    const resQualquer = await ativar(rQualquer.ruleId)
-    assert.equal(resQualquer.status, 200)
-    assert.equal((await resQualquer.json()).automacao.status, 'ativa')
+      // (4) Empresa presa + qualquer plataforma: ativa, e a prévia traz o AVISO (não impede) e a linha do resumo.
+      const rQualquer = await seedRule({ companyId: companyBId, platform: null })
+      const prevQ = await previa(rQualquer.ruleId)
+      assert.equal(prevQ.podeAtivar, true)
+      const aviso = prevQ.avisos.find((a: { codigo: string }) => a.codigo === 'PLATAFORMA_NO_FLUXO_ANTIGO')
+      assert.ok(aviso)
+      assert.equal(aviso.gravidade, 'aviso')
+      assert.match(aviso.mensagem, /Kiwify desta empresa segue no fluxo antigo e não dispara por esta automação/)
+      assert.ok(prevQ.resumo.some((l: { id: string }) => l.id === 'fluxo_antigo'))
+      const resQualquer = await ativar(rQualquer.ruleId)
+      assert.equal(resQualquer.status, 200)
+      assert.equal((await resQualquer.json()).automacao.status, 'ativa')
 
-    // (4) Outra empresa + kiwify: ativa como antes, sem código novo nem linha nova no resumo.
-    asCompany(companyAId, 'empresa-a')
-    const rA = await seedRule({ companyId: companyAId, platform: 'kiwify' })
-    const prevA = await (
-      await ativacaoRoute.GET(
-        new Request(`http://localhost/api/automacoes/${rA.ruleId}/ativacao`),
-        idContext(rA.ruleId),
-      )
-    ).json()
-    assert.equal(JSON.stringify(prevA).includes('PLATAFORMA_NO_FLUXO_ANTIGO'), false)
-    assert.equal(prevA.resumo.some((l: { id: string }) => l.id === 'fluxo_antigo'), false)
-    const resA = await ativar(rA.ruleId)
-    assert.equal(resA.status, 200)
-    assert.equal((await resA.json()).automacao.status, 'ativa')
+      // (5) Outra empresa (A) + kiwify, com o mecanismo em uso pela B: ativa como antes, sem código novo nem linha nova no resumo.
+      asCompany(companyAId, 'empresa-a')
+      const rA = await seedRule({ companyId: companyAId, platform: 'kiwify' })
+      const prevA = await previa(rA.ruleId)
+      assert.equal(JSON.stringify(prevA).includes('PLATAFORMA_NO_FLUXO_ANTIGO'), false)
+      assert.equal(prevA.resumo.some((l: { id: string }) => l.id === 'fluxo_antigo'), false)
+      const resA = await ativar(rA.ruleId)
+      assert.equal(resA.status, 200)
+      assert.equal((await resA.json()).automacao.status, 'ativa')
 
-    // (5) Nada para trás: nenhuma ativação criou inscrição nem job.
+      // (5b) A Isabela, com o mecanismo em uso pela B, também segue sem bloqueio.
+      asCompany(companyIsabelaId, 'isabela-fanini')
+      const rIsaDepois = await seedRule({ companyId: companyIsabelaId, platform: 'kiwify' })
+      assert.equal(JSON.stringify(await previa(rIsaDepois.ruleId)).includes('PLATAFORMA_NO_FLUXO_ANTIGO'), false)
+    } finally {
+      delete blockedMap['empresa-b']
+    }
+    assert.deepEqual(AUTOMATION_PLATFORMS_BLOCKED_BY_COMPANY, {})
+
+    // (6) Nada para trás: nenhuma ativação criou inscrição nem job.
     assert.equal(
       (await pg.query<{ total: number }>(`SELECT count(*)::int AS total FROM message_jobs`)).rows[0].total,
       0,

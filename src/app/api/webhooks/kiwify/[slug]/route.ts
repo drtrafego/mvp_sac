@@ -788,16 +788,14 @@ export async function POST(
       if (mappedType === 'compra_aprovada' && draft.phone) {
         await cancelPixFollowupsForPayment({ companyId: company.id, phone: draft.phone, transactionId: draft.transactionId })
       }
-      if (!isIsabela) {
-        await runAutomationStopsForPlatform({
-          platform: 'kiwify',
-          company: { id: company.id, slug: company.slug },
-          payload: item,
-          transactionId: draft.transactionId,
-          phone: draft.phone,
-          productId: draft.productId,
-        })
-      }
+      await runAutomationStopsForPlatform({
+        platform: 'kiwify',
+        company: { id: company.id, slug: company.slug },
+        payload: item,
+        transactionId: draft.transactionId,
+        phone: draft.phone,
+        productId: draft.productId,
+      })
       await logReceived({
         companyId: company.id, slug, event: eventLabel, processed: false,
         skipReason: 'duplicate_transaction', rawBody: rawForLog, headers: headersObj,
@@ -1173,16 +1171,16 @@ export async function POST(
       }
     }
 
-    // Motor de automações de venda (fatia 7): depois do fluxo legado, nunca derruba o webhook. Isabela fica no fluxo antigo.
-    if (!isIsabela) {
-      await runAutomationEngineForPlatform({
-        platform: 'kiwify',
-        company: { id: company.id, slug: company.slug },
-        leadId: lead.id,
-        legacySequenceMatched: sequence !== null,
-        payload: item,
-      })
-    }
+    // Motor de automações de venda (fatia 7): depois do fluxo legado, nunca derruba o webhook. Vale para todas as empresas, inclusive
+    // a Isabela (dono, 10/12/2026: "pode fazer"); o motor só age se o id da empresa estiver em AUTOMATION_ENGINE_COMPANY_IDS e a
+    // sequência antiga do mesmo evento (legacySequenceMatched) tem prioridade, então nada sai em duplicidade.
+    await runAutomationEngineForPlatform({
+      platform: 'kiwify',
+      company: { id: company.id, slug: company.slug },
+      leadId: lead.id,
+      legacySequenceMatched: sequence !== null,
+      payload: item,
+    })
 
     // Notificação interna (fire-and-forget).
     if (config?.notificationPhone && scheduleAllowed) {

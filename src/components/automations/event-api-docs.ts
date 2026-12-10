@@ -137,7 +137,7 @@ const EVENT_DOC_META: Record<ApiEventName, EventDocMeta> = {
   carrinho_abandonado: {
     rotulo: 'Carrinho abandonado',
     descricao:
-      'Registra o abandono de checkout no SAC. Hoje o motor mantém o gatilho de carrinho desligado.',
+      'Registra o abandono de checkout no SAC. O gatilho de carrinho abandonado só dispara automação para empresas habilitadas pela equipe; nas demais o motor mantém o carrinho desligado.',
     exemplo: {
       evento: 'carrinho_abandonado',
       transacao: 'PED-1003',
