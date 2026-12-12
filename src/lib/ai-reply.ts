@@ -167,7 +167,7 @@ const productionDependencies: AiReplyDependencies = {
     return company
   },
   async readHistory(companyId, leadId) {
-    return db.select({ id: whatsappMessages.id, direction: whatsappMessages.direction, content: whatsappMessages.content, messageType: whatsappMessages.messageType, mediaUrl: whatsappMessages.mediaUrl, createdAt: whatsappMessages.createdAt, sendState: whatsappMessages.sendState, externalId: whatsappMessages.externalId, reasoning: whatsappMessages.reasoning })
+    return db.select({ id: whatsappMessages.id, direction: whatsappMessages.direction, content: whatsappMessages.content, messageType: whatsappMessages.messageType, mediaUrl: whatsappMessages.mediaUrl, createdAt: whatsappMessages.createdAt, sendState: whatsappMessages.sendState, externalId: whatsappMessages.externalId, reasoning: whatsappMessages.reasoning, channel: whatsappMessages.channel })
       .from(whatsappMessages).where(and(eq(whatsappMessages.companyId, companyId), eq(whatsappMessages.leadId, leadId), or(
         eq(whatsappMessages.direction, 'inbound'),
         and(eq(whatsappMessages.direction, 'outbound'), or(inArray(whatsappMessages.sendState, [...OUTBOUND_EVIDENCE_STATES]), and(isNull(whatsappMessages.sendState), isNotNull(whatsappMessages.externalId)))),

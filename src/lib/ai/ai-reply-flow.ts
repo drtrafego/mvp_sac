@@ -6,12 +6,13 @@ import type { sendOutboundForLead } from '@/lib/outbound-send'
 import { extractAudioMediaId } from '@/lib/whatsapp/audio-media'
 import { isOutboundEvidence } from '@/lib/email/brevo-history'
 import { isLeadPauseBlockingChannel } from '@/lib/bot-pause'
+import { PASSIVE_INSTAGRAM_MESSAGE_TYPES, isInstagramAttachmentLabel } from '@/lib/instagram-attachments'
 
 type Lead = typeof recoveryLeads.$inferSelect
 type Config = typeof settings.$inferSelect
 type Company = typeof companies.$inferSelect
 type Message = typeof whatsappMessages.$inferSelect
-export type AiReplyHistoryRow = Pick<Message, 'id' | 'direction' | 'content' | 'messageType' | 'mediaUrl' | 'createdAt' | 'sendState' | 'externalId'> & { reasoning?: Message['reasoning'] }
+export type AiReplyHistoryRow = Pick<Message, 'id' | 'direction' | 'content' | 'messageType' | 'mediaUrl' | 'createdAt' | 'sendState' | 'externalId'> & { reasoning?: Message['reasoning']; channel?: Message['channel'] }
 
 /** The production handler and tests share this workflow. External effects are injected. */
 export interface AiReplyDependencies {
@@ -147,7 +148,14 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       if (!bot) return
       const rows = (await deps.readHistory(lead.companyId, lead.id)).filter(row => row.direction === 'inbound' || (row.direction === 'outbound' && isOutboundEvidence(row.sendState, row.externalId)))
       // A failed/uncertain outbound can be newer than the request; never treat it as inbound.
-      const currentIndex = rows.findIndex(row => row.direction === 'inbound')
+      // Instagram: figurinha, imagem, vídeo, arquivo, compartilhamento e "não suportado" são só registro e nunca viram a mensagem atual.
+      // Exceção: lead de anúncio. Anúncio + anexo aciona a IA e grava o texto do próprio lead (nunca o rótulo "Enviou uma ..."),
+      // então linha com tipo de anexo mas com texto do lead continua podendo ser a mensagem atual.
+      const isPassiveInstagram = (row: AiReplyHistoryRow) =>
+        (row.channel ?? lead.channel) === 'instagram'
+        && PASSIVE_INSTAGRAM_MESSAGE_TYPES.has(row.messageType ?? '')
+        && !(lead.trackingSource === 'instagram_ad' && row.content?.trim() && !isInstagramAttachmentLabel(row.content))
+      const currentIndex = rows.findIndex(row => row.direction === 'inbound' && !isPassiveInstagram(row))
       if (currentIndex < 0) return
       const current = rows[currentIndex]
       const delivery = emailDelivery(lead, current)

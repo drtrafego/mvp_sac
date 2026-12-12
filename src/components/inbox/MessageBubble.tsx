@@ -1,10 +1,11 @@
 'use client'
 
 import React, { useState } from 'react'
-import { User, Bot, UserCog, FileText, Volume2, Brain, Mail, Mic, Copy, Check } from 'lucide-react'
+import { User, Bot, UserCog, FileText, Volume2, Brain, Mail, Mic, Copy, Check, Share2, AlertCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { cleanMessage } from '@/lib/clean-content'
 import { audioPlayerUrl } from '@/lib/whatsapp/audio-media'
+import { fileKindLabel, fileMediaName, inboundFileUrl, isFileMediaMarker } from '@/lib/whatsapp/inbound-media'
 import { ChannelIcon } from './ChannelBadge'
 import { brevoHistoryStateLabel } from '@/lib/email/brevo-history'
 
@@ -56,6 +57,46 @@ function formatDateSeparator(dateStr: string) {
   })
 }
 
+// Instagram: o texto do compartilhamento pode trazer link de página (instagram.com / facebook.com).
+// Só https desses domínios vira link clicável; qualquer outra coisa fica como texto puro.
+const SHARE_LINK_PATTERN = /(https:\/\/[^\s<>"']+)/g
+
+function isSafeShareLink(value: string): boolean {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || url.username || url.password) return false
+    const host = url.hostname.toLowerCase()
+    return ['instagram.com', 'facebook.com'].some(d => host === d || host.endsWith(`.${d}`))
+  } catch {
+    return false
+  }
+}
+
+function isHttpsUrl(value: string | null | undefined): value is string {
+  if (!value) return false
+  try {
+    return new URL(value).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function linkifyShareText(text: string): React.ReactNode[] {
+  return text.split(SHARE_LINK_PATTERN).map((part, index) => {
+    if (index % 2 === 0) return part
+    // pontuação colada no fim do link não faz parte dele
+    const trimmed = part.replace(/[.,;:!?)\]]+$/, '')
+    const rest = part.slice(trimmed.length)
+    if (!isSafeShareLink(trimmed)) return part
+    return (
+      <React.Fragment key={index}>
+        <a href={trimmed} target="_blank" rel="noopener noreferrer" className="underline text-brand-ink break-all">{trimmed}</a>
+        {rest}
+      </React.Fragment>
+    )
+  })
+}
+
 export function MessageBubble({
   message,
   contactName,
@@ -87,10 +128,43 @@ export function MessageBubble({
 
   const [copiedTranscription, setCopiedTranscription] = useState(false)
   const [audioUnavailable, setAudioUnavailable] = useState(false)
+  const [fileUnavailable, setFileUnavailable] = useState(false)
   const isAudio = message.messageType === 'audio' || media.some(m => m.kind === 'audio')
   const proxyAudioUrl = isInbound ? audioPlayerUrl(message.id, message.mediaUrl) : null
   const audioUrl = proxyAudioUrl
     ?? (message.mediaUrl?.startsWith('wa-media:') ? undefined : message.mediaUrl || media.find(m => m.kind === 'audio')?.file)
+
+  // Imagem, vídeo, documento e figurinha recebidos: o arquivo vem da rota autenticada do SAC.
+  // O marcador interno (wa-file:/wa-media:) nunca vira src nem href.
+  const proxyFileUrl = isInbound ? inboundFileUrl(message.id, message.mediaUrl) : null
+  const externalMediaUrl = message.mediaUrl && !isFileMediaMarker(message.mediaUrl) && !message.mediaUrl.startsWith('wa-media:')
+    ? message.mediaUrl
+    : undefined
+  const isShare = message.messageType === 'share'
+  const isUnsupported = message.messageType === 'unsupported'
+  const isSticker = message.messageType === 'sticker'
+  const isImage = message.messageType === 'image' || isSticker || media.some(m => m.kind === 'image')
+  const isVideo = message.messageType === 'video'
+  const isDocument = message.messageType === 'document' || media.some(m => m.kind === 'document')
+  const imageSrc = proxyFileUrl && (message.messageType === 'image' || isSticker)
+    ? proxyFileUrl
+    : externalMediaUrl || media.find(m => m.kind === 'image')?.file
+  const videoSrc = proxyFileUrl && isVideo ? proxyFileUrl : isVideo ? externalMediaUrl : undefined
+  const documentHref = proxyFileUrl && message.messageType === 'document'
+    ? proxyFileUrl
+    : externalMediaUrl || media.find(m => m.kind === 'document')?.file
+  const documentName = fileMediaName(message.mediaUrl)
+  // Instagram: compartilhamento com prévia em CDN. Nunca em <img> (em reel é arquivo de vídeo): só botão com link seguro.
+  const shareMediaHref = isInbound && isShare && isHttpsUrl(externalMediaUrl) ? externalMediaUrl : null
+  // Mídia de CDN do Instagram vai sem referrer; a rota autenticada do WhatsApp não precisa.
+  const referrerPolicy = isInbound && !proxyFileUrl ? 'no-referrer' : undefined
+  // Rótulo no lugar da mídia quando ela falha ao carregar (ex.: expirou na Meta).
+  const mediaLabel = fileKindLabel(message.messageType)
+
+  const imageShown = isImage && !!imageSrc && !fileUnavailable
+  const videoShown = isVideo && !!videoSrc && !fileUnavailable
+  const documentShown = isDocument && !!documentHref
+  const mediaShown = isAudio || imageShown || videoShown || documentShown || !!shareMediaHref || (fileUnavailable && !!mediaLabel)
 
   function handleCopyTranscription() {
     if (!text) return
@@ -207,36 +281,100 @@ export function MessageBubble({
           </div>
         )}
 
-        {/* Imagem */}
-        {(message.messageType === 'image' || media.some(m => m.kind === 'image')) && (
+        {/* Arquivo que não abriu (expirou na Meta ou falhou): rótulo no lugar da mídia, nunca bolha vazia */}
+        {fileUnavailable && mediaLabel && (
+          <p className="my-1.5 text-[11px] text-fg-faint italic px-1">
+            {mediaLabel}: mídia indisponível ({proxyFileUrl ? 'a Meta guarda a mídia por 30 dias' : 'o link da mídia expirou ou foi recusado'}).
+          </p>
+        )}
+
+        {/* Imagem e figurinha */}
+        {isImage && imageSrc && !fileUnavailable && (
           <div className="my-1.5 space-y-1">
-            <img
-              src={message.mediaUrl || media.find(m => m.kind === 'image')?.file}
-              alt="Mídia da conversa"
-              className="rounded-xl border border-line-subtle max-w-[280px] max-h-[300px] object-cover"
+            {isSticker ? (
+              <img
+                src={imageSrc}
+                alt="Figurinha"
+                loading="lazy"
+                referrerPolicy={referrerPolicy}
+                onError={() => setFileUnavailable(true)}
+                className="max-w-[160px] max-h-[160px] object-contain"
+              />
+            ) : (
+              <a href={imageSrc} target="_blank" rel="noopener noreferrer" className="block w-fit">
+                <img
+                  src={imageSrc}
+                  alt="Mídia da conversa"
+                  loading="lazy"
+                  referrerPolicy={referrerPolicy}
+                  onError={() => setFileUnavailable(true)}
+                  className="rounded-xl border border-line-subtle max-w-[280px] max-h-[300px] object-cover"
+                />
+              </a>
+            )}
+          </div>
+        )}
+
+        {/* Vídeo */}
+        {isVideo && videoSrc && !fileUnavailable && (
+          <div className="my-1.5 space-y-1">
+            <video
+              controls
+              preload="metadata"
+              src={videoSrc}
+              onError={() => setFileUnavailable(true)}
+              className="rounded-xl border border-line-subtle max-w-[280px] max-h-[300px]"
             />
           </div>
         )}
 
         {/* Documento */}
-        {(message.messageType === 'document' || media.some(m => m.kind === 'document')) && (
+        {isDocument && documentHref && (
           <a
-            href={message.mediaUrl || media.find(m => m.kind === 'document')?.file}
+            href={documentHref}
             target="_blank"
             rel="noopener noreferrer"
             className="my-1.5 inline-flex items-center gap-2 rounded-xl border border-line-subtle bg-surface-base px-3 py-2 text-micro text-fg hover:border-brand-solid/50 transition-colors"
           >
             <FileText className="size-4 text-fg-subtle shrink-0" />
-            <span className="truncate max-w-[200px]">Documento Anexo</span>
+            <span className="truncate max-w-[200px]">{documentName ?? 'Documento Anexo'}</span>
           </a>
         )}
 
+        {/* Compartilhamento do Instagram (post, reel, menção em story): texto com link clicável e botão da prévia */}
+        {isShare && (
+          <div className="my-1 space-y-1.5">
+            <p className="flex items-start gap-1.5 whitespace-pre-wrap break-words text-[0.875rem] leading-relaxed select-text">
+              <Share2 className="mt-1 size-3.5 shrink-0 text-fg-subtle" />
+              <span className="min-w-0">{text ? linkifyShareText(text) : 'Compartilhou um conteúdo'}</span>
+            </p>
+            {shareMediaHref && (
+              <a
+                href={shareMediaHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-xl border border-line-subtle bg-surface-base px-3 py-2 text-micro text-fg hover:border-brand-solid/50 transition-colors"
+              >
+                Abrir mídia compartilhada
+              </a>
+            )}
+          </div>
+        )}
+
+        {/* Conteúdo que o Instagram não entrega: aviso discreto, sem tentar mídia */}
+        {isUnsupported && (
+          <p className="my-1 flex items-center gap-1.5 text-[11px] text-fg-faint italic px-1">
+            <AlertCircle className="size-3.5 shrink-0" />
+            <span>{text || 'Conteúdo não suportado: o Instagram não permite exibir aqui.'}</span>
+          </p>
+        )}
+
         {/* Texto da Mensagem (para mensagens não-áudio) */}
-        {!isAudio && text ? (
+        {!isAudio && !isShare && !isUnsupported && text ? (
           <p className="whitespace-pre-wrap break-words text-[0.875rem] leading-relaxed select-text">
             {text}
           </p>
-        ) : !isAudio && !message.mediaUrl && media.length === 0 ? (
+        ) : !isAudio && !isShare && !isUnsupported && !text && !mediaShown ? (
           <p className="text-fg-faint italic text-micro flex items-center gap-1">
             {message.messageType === 'sticker'
               ? '🏷️ [Figurinha]'

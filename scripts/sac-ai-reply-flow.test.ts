@@ -354,5 +354,153 @@ test('Isabela resolve bela sem tocar Nina ou Amanda', async () => {
   assert.equal(f.counts().transportCount, 1)
 })
 
+
+// ---- Instagram: anexo/figurinha/compartilhamento é só registro e nunca vira a "mensagem atual" da IA ----
+type HistoryRows = Awaited<ReturnType<AiReplyDependencies['readHistory']>>
+const at = (minute: number) => new Date(Date.UTC(2026, 11, 12, 12, minute))
+const row = (id: number, minute: number, over: Partial<HistoryRows[number]>): HistoryRows[number] => ({
+  id, direction: 'inbound', content: null, messageType: 'text', mediaUrl: null, sendState: null, externalId: null, createdAt: at(minute), ...over,
+})
+function withChannel(f: ReturnType<typeof fixture>, channel: string, extra: Record<string, unknown> = {}) {
+  const read = f.deps.readLead
+  f.deps.readLead = async id => { const lead = await read(id); return lead && { ...lead, channel, ...extra } as Lead }
+}
+// histórico vem do mais novo para o mais antigo, como em readHistory
+function withHistory(f: ReturnType<typeof fixture>, rows: HistoryRows) { f.deps.readHistory = async () => rows }
+function spyGenerate(f: ReturnType<typeof fixture>) {
+  const seen: { mensagem: string; historico: string[] }[] = []
+  f.deps.generate = async opts => {
+    seen.push({ mensagem: opts.mensagem, historico: opts.historico.map(turn => turn.text) })
+    return { ok: true, resposta: { ok: true, status: 'ok', resposta: 'Resposta' } }
+  }
+  return seen
+}
+
+test('Instagram: texto seguido de figurinha continua respondendo ao texto', async () => {
+  const f = fixture()
+  withChannel(f, 'instagram')
+  withHistory(f, [
+    row(103, 5, { messageType: 'sticker', content: 'Enviou uma figurinha', mediaUrl: 'https://scontent.cdninstagram.com/s.png' }),
+    row(102, 4, { messageType: 'sticker', content: 'Enviou um coração' }),
+    row(100, 0, { content: 'Quanto custa o plano?' }),
+  ])
+  const seen = spyGenerate(f)
+  await generateAndSendAiReply(20, f.deps)
+  assert.deepEqual(seen, [{ mensagem: 'Quanto custa o plano?', historico: [] }])
+  assert.equal(f.intent()?.clientRequestId, 'ai-reply:7:20:100')
+  assert.equal(f.counts().transportCount, 1)
+})
+
+test('Instagram: figurinha ANTES do texto continua no histórico e o texto é a mensagem atual', async () => {
+  const f = fixture()
+  withChannel(f, 'instagram')
+  withHistory(f, [row(101, 5, { content: 'Oi, tudo bem?' }), row(100, 0, { messageType: 'share', content: 'Compartilhou um reel: https://www.instagram.com/reel/x/' })])
+  const seen = spyGenerate(f)
+  await generateAndSendAiReply(20, f.deps)
+  assert.deepEqual(seen, [{ mensagem: 'Oi, tudo bem?', historico: ['Compartilhou um reel: https://www.instagram.com/reel/x/'] }])
+})
+
+test('Instagram: só figurinha (ou imagem, vídeo, arquivo, compartilhamento, não suportado) não aciona a IA nem envia nada', async () => {
+  for (const messageType of ['image', 'video', 'sticker', 'share', 'unsupported', 'document']) {
+    const f = fixture()
+    withChannel(f, 'instagram')
+    withHistory(f, [row(100, 0, { messageType, content: 'Enviou algo' })])
+    const seen = spyGenerate(f)
+    await generateAndSendAiReply(20, f.deps)
+    assert.equal(seen.length, 0, messageType)
+    assert.deepEqual(f.counts(), { generateCount: 0, actionCount: 0, sendCount: 0, transportCount: 0, releaseCount: 1 }, messageType)
+    assert.equal(f.audit().length, 0, messageType)
+  }
+})
+
+test('Instagram: só figurinha depois de uma resposta já enviada não gera nova resposta', async () => {
+  const f = fixture()
+  withChannel(f, 'instagram')
+  withHistory(f, [
+    row(102, 6, { messageType: 'sticker', content: 'Enviou uma figurinha' }),
+    row(101, 5, { direction: 'outbound', content: 'Custa R$ 100', sendState: 'accepted', externalId: 'ig-out-1' }),
+  ])
+  const seen = spyGenerate(f)
+  await generateAndSendAiReply(20, f.deps)
+  assert.equal(seen.length, 0)
+  assert.equal(f.counts().transportCount, 0)
+})
+
+test('Instagram: lead de anúncio com 1ª mensagem em anexo continua acionando a IA (texto de sempre)', async () => {
+  const f = fixture()
+  withChannel(f, 'instagram', { trackingSource: 'instagram_ad' })
+  withHistory(f, [row(100, 0, { messageType: 'image', content: 'Vim do anúncio do Instagram e quero saber mais.', mediaUrl: 'https://scontent.cdninstagram.com/a.jpg' })])
+  const seen = spyGenerate(f)
+  await generateAndSendAiReply(20, f.deps)
+  assert.deepEqual(seen, [{ mensagem: 'Vim do anúncio do Instagram e quero saber mais.', historico: [] }])
+  assert.equal(f.counts().transportCount, 1)
+})
+
+test('Instagram: lead de anúncio com texto e depois figurinha responde ao texto, não à figurinha', async () => {
+  const f = fixture()
+  withChannel(f, 'instagram', { trackingSource: 'instagram_ad' })
+  withHistory(f, [row(101, 5, { messageType: 'sticker', content: 'Enviou uma figurinha' }), row(100, 0, { content: 'Quero saber o preço' })])
+  const seen = spyGenerate(f)
+  await generateAndSendAiReply(20, f.deps)
+  assert.deepEqual(seen.map(item => item.mensagem), ['Quero saber o preço'])
+})
+
+test('WhatsApp e demais canais: comportamento igual ao de antes (mídia e figurinha continuam sendo a mensagem atual)', async () => {
+  for (const [channel, messageType] of [['whatsapp', 'sticker'], ['whatsapp', 'image'], ['whatsapp', 'document'], ['whatsapp', 'video'], ['email', 'image']] as const) {
+    const f = fixture()
+    withChannel(f, channel)
+    withHistory(f, [row(101, 5, { messageType, content: null }), row(100, 0, { content: 'Texto anterior' })])
+    const seen = spyGenerate(f)
+    await generateAndSendAiReply(20, f.deps)
+    assert.deepEqual(seen, [{ mensagem: `[${messageType}]`, historico: ['Texto anterior'] }], `${channel}/${messageType}`)
+    assert.equal(f.intent()?.clientRequestId, 'ai-reply:7:20:101')
+  }
+  // mensagem de WhatsApp de um lead que hoje está marcado como instagram: a linha manda (channel da mensagem)
+  const mixed = fixture()
+  withChannel(mixed, 'instagram')
+  withHistory(mixed, [row(101, 5, { messageType: 'image', content: 'foto do contrato', channel: 'whatsapp' }), row(100, 0, { content: 'oi', channel: 'instagram' })])
+  const seen = spyGenerate(mixed)
+  await generateAndSendAiReply(20, mixed.deps)
+  assert.deepEqual(seen.map(item => item.mensagem), ['foto do contrato'])
+})
+
+
+test('Instagram: lead de anúncio que volta com anúncio + anexo é respondido pela mensagem NOVA (como na base)', async () => {
+  const f = fixture()
+  withChannel(f, 'instagram', { trackingSource: 'instagram_ad' })
+  withHistory(f, [
+    row(103, 10, { messageType: 'image', content: 'Vim do anúncio do Instagram e quero saber mais.', mediaUrl: 'https://scontent.cdninstagram.com/b.jpg' }),
+    row(102, 5, { direction: 'outbound', content: 'Custa R$ 100', sendState: 'accepted', externalId: 'ig-out-1' }),
+    row(100, 0, { content: 'Quero saber o preço' }),
+  ])
+  const seen = spyGenerate(f)
+  await generateAndSendAiReply(20, f.deps)
+  assert.deepEqual(seen, [{ mensagem: 'Vim do anúncio do Instagram e quero saber mais.', historico: ['Quero saber o preço', 'Custa R$ 100'] }])
+  assert.equal(f.intent()?.clientRequestId, 'ai-reply:7:20:103')
+})
+
+test('Instagram: anúncio + anexo com texto do próprio lead também é a mensagem atual; figurinha e share (rótulo) depois dele não', async () => {
+  const f = fixture()
+  withChannel(f, 'instagram', { trackingSource: 'instagram_ad' })
+  withHistory(f, [
+    row(105, 12, { messageType: 'sticker', content: 'Enviou uma figurinha' }),
+    row(104, 11, { messageType: 'share', content: 'Compartilhou um reel: https://www.instagram.com/reel/x/' }),
+    row(103, 10, { messageType: 'image', content: 'Esse é o valor do anúncio?', mediaUrl: 'https://scontent.cdninstagram.com/b.jpg' }),
+    row(100, 0, { content: 'Oi' }),
+  ])
+  const seen = spyGenerate(f)
+  await generateAndSendAiReply(20, f.deps)
+  assert.deepEqual(seen.map(item => item.mensagem), ['Esse é o valor do anúncio?'])
+})
+
+test('Instagram sem anúncio: imagem com texto do lead depois de um texto NÃO vira a mensagem atual (só registro)', async () => {
+  const f = fixture()
+  withChannel(f, 'instagram', { trackingSource: 'instagram_direct' })
+  withHistory(f, [row(103, 10, { messageType: 'image', content: 'olha essa foto' }), row(100, 0, { content: 'Quanto custa?' })])
+  const seen = spyGenerate(f)
+  await generateAndSendAiReply(20, f.deps)
+  assert.deepEqual(seen.map(item => item.mensagem), ['Quanto custa?'])
+})
+
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

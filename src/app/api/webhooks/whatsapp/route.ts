@@ -7,6 +7,7 @@ export const maxDuration = 180
 import { ensureLeadPausedBySwitch, getInheritedPauseFields } from '@/lib/bot-pause'
 import { extractAdReferral, summarizeReferralForAudit } from '@/lib/whatsapp/ad-referral'
 import { extractAudioMedia } from '@/lib/whatsapp/audio-media'
+import { describeNonMediaMessage, extractMetaFileMedia, fileMediaMarker, isInboundFileType, isInboundInfoType } from '@/lib/whatsapp/inbound-media'
 import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
 import { db } from '@/lib/db'
@@ -106,16 +107,22 @@ function extractMeta(body: Record<string, unknown>) {
           content = buttonText ?? buttonPayload
           optOutRequested = isWhatsAppOptOutText(buttonText) || isWhatsAppOptOutText(buttonPayload)
             || isWhatsAppOptOutButtonLabel(buttonText) || isWhatsAppOptOutButtonLabel(buttonPayload)
-        } else if (type === 'image') {
-          messageType = 'image'
+        } else if (isInboundFileType(type)) {
+          // Imagem, vídeo, documento e figurinha: guarda o marcador wa-file:<id>
+          // (o arquivo é buscado na Meta sob demanda, pela rota autenticada do
+          // Inbox) e a legenda. Sem legenda o content continua null.
+          messageType = type
+          const file = extractMetaFileMedia(msg)
+          mediaUrl = fileMediaMarker(file?.id, file?.filename)
+          content = file?.caption ?? null
+        } else if (isInboundInfoType(type)) {
+          // Localização, contato e reação não têm arquivo: viram uma linha de texto legível.
+          messageType = type
+          content = describeNonMediaMessage(msg)
         } else if (type === 'audio') {
           messageType = 'audio'
           const mediaId = extractAudioMedia(msg.audio)
           if (mediaId) mediaUrl = `wa-media:${mediaId}`
-        } else if (type === 'video') {
-          messageType = 'video'
-        } else if (type === 'document') {
-          messageType = 'document'
         }
         const contacts = (value.contacts as Record<string, unknown>[]) ?? []
         const name = contacts[0] ? (contacts[0].profile as Record<string, string>)?.name ?? null : null
@@ -362,9 +369,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     const [companyForOptOut] = await db.select({ slug: companies.slug })
       .from(companies).where(eq(companies.id, companyId)).limit(1)
-    const textOptOut = companyForOptOut?.slug === 'isabela-fanini'
+    // Meta oficial: legenda de mídia e a descrição de localização/contato/reação não são texto
+    // digitado e continuam fora do opt-out por texto, como eram antes de serem gravadas.
+    // UazAPI já gravava a legenda como content (imagem/vídeo/figurinha): lá o opt-out por legenda
+    // vale como na base, então a guarda só se aplica ao provedor Meta.
+    const isTypedText = parsed.provider !== 'meta' || (!isInboundFileType(messageType) && !isInboundInfoType(messageType))
+    const textOptOut = isTypedText && (companyForOptOut?.slug === 'isabela-fanini'
       ? isWhatsAppOptOutText(content)
-      : isWhatsAppOptOutExactText(content)
+      : isWhatsAppOptOutExactText(content))
     // O mesmo celular pode estar gravado com ou sem o 9: o pedido de parar vale para as duas formas.
     const phoneForms = phoneLookupVariants(phone)
     const phoneFormsSql = sql.join(phoneForms.map(form => sql`${form}`), sql`, `)

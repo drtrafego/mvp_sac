@@ -29,6 +29,8 @@ export interface ConversationSummary {
   allOrigins?: string[]
   allEventTypes?: string[]
   lastMessage: string | null
+  // Tipo da última mensagem: a prévia mostra "📷 Imagem" etc. quando não há texto.
+  lastMessageType?: string | null
   lastDirection: string | null
   lastMessageAt: string | null
   lastInboundAt?: string | null
@@ -268,6 +270,7 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
         leadId: whatsappMessages.leadId,
         direction: whatsappMessages.direction,
         content: whatsappMessages.content,
+        messageType: whatsappMessages.messageType,
         createdAt: whatsappMessages.createdAt,
       })
       .from(whatsappMessages)
@@ -280,6 +283,7 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
             normalizedPhone: normalizedMessagePhone,
             direction: whatsappMessages.direction,
             content: whatsappMessages.content,
+            messageType: whatsappMessages.messageType,
             createdAt: whatsappMessages.createdAt,
           })
           .from(whatsappMessages)
@@ -360,6 +364,7 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
       adName: lead.adName,
       createdAt: lead.createdAt?.toISOString() ?? null,
       lastMessage: lastMessage?.content ?? null,
+      lastMessageType: lastMessage?.messageType ?? null,
       lastDirection: lastMessage?.direction ?? null,
       // Keep the displayed timestamp identical to the ordering/cursor key.
       // Otherwise updatedAt could make a card look newer than its position

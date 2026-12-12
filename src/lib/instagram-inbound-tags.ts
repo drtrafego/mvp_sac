@@ -184,6 +184,7 @@ export async function persistInstagramInboundWithTags({
   text,
   isStoryReply,
   additionalTags = [],
+  skipRuleTags = false,
   message,
 }: {
   companyId: number
@@ -191,10 +192,14 @@ export async function persistInstagramInboundWithTags({
   text: string
   isStoryReply: boolean
   additionalTags?: Array<{ tag: string; createdBy: string }>
+  // Mensagem só registrada (anexo/compartilhamento sem texto): as tags fixas do
+  // canal entram, mas as regras de tag por palavra-chave/"qualquer mensagem" não
+  // rodam, para um anexo nunca disparar o que antes não disparava.
+  skipRuleTags?: boolean
   message: typeof whatsappMessages.$inferInsert
 }) {
   try {
-    const matched = await findInstagramInboundTags({ companyId, text, isStoryReply, executor: db })
+    const matched = skipRuleTags ? [] : await findInstagramInboundTags({ companyId, text, isStoryReply, executor: db })
     const ruleTags = matched.map(({ tag, trigger }) => ({
       tag,
       createdBy: `automation:instagram:${trigger}`,
@@ -229,7 +234,9 @@ export async function persistInstagramInboundWithTags({
 
     // Keeps alternate drivers and the unit-test double working. Production uses neon-http above.
     return await db.transaction(async tx => {
-      const tagResult = await applyInstagramInboundTagRules({ companyId, leadId, text, isStoryReply, executor: tx })
+      const tagResult = skipRuleTags
+        ? { matched: [] as string[], applied: [] as string[] }
+        : await applyInstagramInboundTagRules({ companyId, leadId, text, isStoryReply, executor: tx })
       for (const { tag, createdBy } of additionalTags) {
         await tx.insert(leadTags).values({ leadId, tag: normalizeTag(tag), scopeChannel: 'instagram', createdBy }).onConflictDoNothing()
       }

@@ -1,0 +1,186 @@
+// Bolha do Inbox para mídia recebida pelo WhatsApp. Sem banco e sem rede: renderização estática.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { MessageBubble, type InboxMessage } from '../src/components/inbox/MessageBubble'
+
+function render(overrides: Partial<InboxMessage>) {
+  const message: InboxMessage = {
+    id: 42, phone: '5500000000001', channel: 'whatsapp', direction: 'inbound',
+    content: null, messageType: 'text', mediaUrl: null, sentBy: 'user', createdAt: '2026-12-12T12:00:00.000Z',
+    ...overrides,
+  }
+  return renderToStaticMarkup(<MessageBubble message={message} contactName="Cliente" />)
+}
+
+test('imagem sem legenda: <img> aponta para a rota do SAC e o marcador nunca aparece', () => {
+  const html = render({ messageType: 'image', mediaUrl: 'wa-file:1234567890' })
+  assert.match(html, /<img[^>]+src="\/api\/inbox\/messages\/42\/media"/)
+  assert.doesNotMatch(html, /wa-file/)
+  assert.doesNotMatch(html, /Imagem recebida/)
+})
+
+test('imagem com legenda: legenda aparece abaixo da imagem', () => {
+  const html = render({ messageType: 'image', mediaUrl: 'wa-file:1234567890', content: 'Olha essa foto' })
+  assert.ok(html.indexOf('<img') >= 0 && html.indexOf('Olha essa foto') > html.indexOf('<img'))
+  assert.doesNotMatch(html, /wa-file/)
+})
+
+test('figurinha vira imagem; vídeo vira player com controles', () => {
+  const sticker = render({ messageType: 'sticker', mediaUrl: 'wa-file:1234567890' })
+  assert.match(sticker, /<img[^>]+alt="Figurinha"[^>]+src="\/api\/inbox\/messages\/42\/media"|<img[^>]+src="\/api\/inbox\/messages\/42\/media"[^>]+alt="Figurinha"/)
+  const video = render({ messageType: 'video', mediaUrl: 'wa-file:1234567890', content: 'treino de hoje' })
+  assert.match(video, /<video[^>]+controls/)
+  assert.match(video, /src="\/api\/inbox\/messages\/42\/media"/)
+  assert.ok(video.indexOf('treino de hoje') > video.indexOf('<video'))
+  assert.doesNotMatch(sticker + video, /wa-file/)
+})
+
+test('documento: link de download com o nome do arquivo (ou nome padrão)', () => {
+  const named = render({ messageType: 'document', mediaUrl: 'wa-file:1234567890:Contrato%20final.pdf' })
+  assert.match(named, /<a[^>]+href="\/api\/inbox\/messages\/42\/media"/)
+  assert.match(named, /Contrato final\.pdf/)
+  assert.doesNotMatch(named, /wa-file/)
+  const unnamed = render({ messageType: 'document', mediaUrl: 'wa-file:1234567890' })
+  assert.match(unnamed, /href="\/api\/inbox\/messages\/42\/media"/)
+  assert.match(unnamed, /Documento Anexo/)
+})
+
+test('localização, contato e reação aparecem como texto', () => {
+  assert.match(render({ messageType: 'location', content: '📍 Localização: Escritório (-23.55, -46.63)' }), /📍 Localização: Escritório \(-23\.55, -46\.63\)/)
+  assert.match(render({ messageType: 'contacts', content: '👤 Contato compartilhado: Maria Souza' }), /Contato compartilhado: Maria Souza/)
+  assert.match(render({ messageType: 'reaction', content: 'Reagiu com 👍' }), /Reagiu com 👍/)
+})
+
+test('mensagens antigas (gravadas sem arquivo) não ficam vazias e não ganham imagem quebrada', () => {
+  const oldImage = render({ messageType: 'image', mediaUrl: null, content: null })
+  assert.match(oldImage, /Imagem recebida/)
+  assert.doesNotMatch(oldImage, /<img/)
+  const oldDoc = render({ messageType: 'document', mediaUrl: null, content: null })
+  assert.match(oldDoc, /Documento recebido/)
+  assert.doesNotMatch(oldDoc, /<a /)
+  assert.match(render({ messageType: 'sticker', mediaUrl: null, content: null }), /Figurinha/)
+})
+
+test('o que já existia continua igual: imagem enviada com URL, áudio do SAC e texto', () => {
+  const outbound = render({ direction: 'outbound', sentBy: 'human', messageType: 'image', mediaUrl: 'https://cdn.example.test/foto.jpg', content: 'segue' })
+  assert.match(outbound, /<img[^>]+src="https:\/\/cdn\.example\.test\/foto\.jpg"/)
+  assert.match(outbound, /segue/)
+  const audio = render({ messageType: 'audio', mediaUrl: 'wa-media:1234567890' })
+  assert.match(audio, /<audio[^>]+src="\/api\/inbox\/messages\/42\/audio"/)
+  assert.doesNotMatch(audio, /wa-media/)
+  const text = render({ content: 'bom dia' })
+  assert.match(text, /bom dia/)
+  assert.doesNotMatch(text, /<img|<video|<audio/)
+})
+
+test('mensagem enviada pelo atendente nunca usa a rota de mídia recebida', () => {
+  const html = render({ direction: 'outbound', sentBy: 'human', messageType: 'image', mediaUrl: 'wa-file:1234567890' })
+  assert.doesNotMatch(html, /wa-file/)
+  assert.doesNotMatch(html, /messages\/42\/media/)
+})
+
+// ---- Instagram: mediaUrl é URL https de CDN (nunca wa-file), sem rota intermediária ----
+const IG_CDN = 'https://scontent-gru1-1.cdninstagram.com/v/t51/abc123.jpg?sig=a&b=c'
+
+function renderIg(overrides: Partial<InboxMessage>) {
+  return render({ channel: 'instagram', phone: 'ig:1789', ...overrides })
+}
+
+test('Instagram imagem: <img> direto da CDN, sem referrer, e o texto continua visível', () => {
+  const html = renderIg({ messageType: 'image', mediaUrl: IG_CDN, content: 'Enviou uma imagem' })
+  assert.match(html, /<img[^>]+src="https:\/\/scontent-gru1-1\.cdninstagram\.com\/v\/t51\/abc123\.jpg\?sig=a&amp;b=c"/)
+  assert.match(html, /referrerPolicy="no-referrer"|referrerpolicy="no-referrer"/i)
+  assert.match(html, /loading="lazy"/)
+  assert.match(html, /Enviou uma imagem/)
+  assert.doesNotMatch(html, /messages\/42\/media/)
+})
+
+test('Instagram imagem sem URL: nada de <img> quebrada, texto aparece', () => {
+  const html = renderIg({ messageType: 'image', mediaUrl: null, content: 'Enviou uma imagem' })
+  assert.doesNotMatch(html, /<img/)
+  assert.match(html, /Enviou uma imagem/)
+  const bare = renderIg({ messageType: 'image', mediaUrl: null, content: null })
+  assert.doesNotMatch(bare, /<img/)
+  assert.match(bare, /Imagem recebida/)
+})
+
+test('Instagram figurinha e coração: imagem pequena da CDN', () => {
+  const html = renderIg({ messageType: 'sticker', mediaUrl: IG_CDN, content: 'Enviou uma figurinha' })
+  assert.match(html, /<img[^>]+alt="Figurinha"/)
+  assert.match(html, /src="https:\/\/scontent-gru1-1\.cdninstagram\.com\//)
+  assert.match(html, /max-w-\[160px\]/)
+  const heart = renderIg({ messageType: 'sticker', mediaUrl: null, content: 'Enviou um coração' })
+  assert.doesNotMatch(heart, /<img/)
+  assert.match(heart, /Enviou um coração/)
+})
+
+test('Instagram vídeo: player com controles apontando para a CDN', () => {
+  const html = renderIg({ messageType: 'video', mediaUrl: IG_CDN, content: 'Enviou um vídeo' })
+  assert.match(html, /<video[^>]+controls/)
+  assert.match(html, /<video[^>]+src="https:\/\/scontent-gru1-1\.cdninstagram\.com\//)
+  assert.match(html, /Enviou um vídeo/)
+})
+
+test('Instagram compartilhamento: ícone, link da página clicável com noopener noreferrer e botão da prévia; prévia nunca vira <img>', () => {
+  const html = renderIg({
+    messageType: 'share',
+    mediaUrl: IG_CDN,
+    content: 'Compartilhou um reel: https://www.instagram.com/reel/AbC123/.\nolha isso',
+  })
+  assert.match(html, /<a[^>]+href="https:\/\/www\.instagram\.com\/reel\/AbC123\/"[^>]*rel="noopener noreferrer"/)
+  assert.match(html, /<a[^>]+target="_blank"/)
+  assert.match(html, /Compartilhou um reel/)
+  assert.match(html, /olha isso/)
+  assert.match(html, /Abrir mídia compartilhada/)
+  assert.match(html, /<a[^>]+href="https:\/\/scontent-gru1-1\.cdninstagram\.com\/[^"]*"[^>]*rel="noopener noreferrer"/)
+  assert.doesNotMatch(html, /<img|<video/)
+  // o ponto final colado no link não entra no href
+  assert.doesNotMatch(html, /AbC123\/\."/)
+})
+
+test('Instagram compartilhamento: link de domínio estranho e javascript: ficam como texto, sem <a>', () => {
+  const html = renderIg({
+    messageType: 'share',
+    mediaUrl: null,
+    content: 'Compartilhou um post: https://evil.example.com/x e https://instagram.com.evil.test/p javascript:alert(1)',
+  })
+  assert.doesNotMatch(html, /<a[\s>]/)
+  assert.match(html, /https:\/\/evil\.example\.com\/x/)
+  const hostile = renderIg({ messageType: 'share', mediaUrl: 'javascript:alert(1)', content: 'Compartilhou um post' })
+  assert.doesNotMatch(hostile, /<a[\s>]|javascript:/)
+  const http = renderIg({ messageType: 'share', mediaUrl: 'http://scontent.cdninstagram.com/a.jpg', content: 'Compartilhou um post' })
+  assert.doesNotMatch(http, /<a[\s>]/)
+})
+
+test('Instagram não suportado: aviso discreto, sem mídia e sem link', () => {
+  const html = renderIg({ messageType: 'unsupported', mediaUrl: null, content: 'Enviou um conteúdo que o Instagram não permite exibir aqui' })
+  assert.match(html, /Enviou um conteúdo que o Instagram não permite exibir aqui/)
+  assert.match(html, /italic/)
+  assert.doesNotMatch(html, /<img|<video|<audio|<a[\s>]/)
+})
+
+test('nenhuma mensagem sem content e sem mídia aparece em branco', () => {
+  for (const messageType of ['share', 'unsupported', 'sticker', 'video', 'image', 'document', 'text', 'location', 'contacts', 'reaction']) {
+    for (const channel of ['instagram', 'whatsapp']) {
+      const html = render({ channel, messageType, content: null, mediaUrl: null })
+      // corpo da bolha = tudo menos o cabeçalho (nome do emissor e hora)
+      const body = html.replace(/<[^>]*>/g, ' ').replace('Cliente', '').replace(/\d{2}:\d{2}/, '').trim()
+      assert.ok(body.length > 3, `${channel}/${messageType} ficou em branco: ${html}`)
+    }
+  }
+  // mídia presente, content vazio e tipo que não tem player: ainda assim mostra algo
+  const odd = renderIg({ messageType: 'text', mediaUrl: IG_CDN, content: null })
+  assert.match(odd.replace(/<[^>]*>/g, ' '), /Mensagem sem texto/)
+  const shareBare = renderIg({ messageType: 'share', mediaUrl: null, content: null })
+  assert.match(shareBare, /Compartilhou um conteúdo/)
+  const unsupportedBare = renderIg({ messageType: 'unsupported', mediaUrl: null, content: null })
+  assert.match(unsupportedBare, /não permite exibir/)
+})
+
+test('WhatsApp (wa-file) não ganha referrerPolicy nem texto do Instagram', () => {
+  const html = render({ messageType: 'image', mediaUrl: 'wa-file:1234567890' })
+  assert.doesNotMatch(html, /referrerpolicy/i)
+  assert.doesNotMatch(html, /Abrir mídia compartilhada|Instagram/)
+})

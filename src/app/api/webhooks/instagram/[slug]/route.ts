@@ -20,6 +20,7 @@ import { isInboundMessageAlreadyProcessed, isUniqueViolation } from "@/lib/webho
 import { captureInstagramInboundInteraction, isInstagramEntryForCompany, isInstagramStoryReaction, isInstagramStoryReply, persistInstagramInboundWithTags, InstagramInboundPersistenceError } from "@/lib/instagram-inbound-tags"
 import { handleInstagramStoryReplyItem } from '@/lib/instagram-story-trigger'
 import { isFollowCheckGatePause } from '@/lib/message-job-class'
+import { isPassiveInstagramInbound, summarizeInstagramAttachments } from '@/lib/instagram-attachments'
 
 
 function instagramDebugPayload(opts: {
@@ -160,6 +161,7 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
           referral?: Record<string, unknown>
           reply_to?: Record<string, unknown>
           is_story_reply?: boolean
+          is_unsupported?: boolean
         } | undefined
         const recipient = item.recipient as { id?: string } | undefined
         const ownAccountIds = [companySettingsForSecret?.instagramAccountId].filter(Boolean)
@@ -185,7 +187,9 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
         const attachmentTypes = (message?.attachments || []).map((a) => a.type || 'unknown')
         const hasAttachments = attachmentTypes.length > 0
         const hasAudioAttachment = attachmentTypes.includes('audio')
-        const hasOnlyIgnoredShare = hasAttachments && !hasAudioAttachment && !earlyIsAd
+        // 12/12/2026: a decisão antiga continua (SEM IA, SEM palavra-chave, SEM gate de seguidor e SEM
+        // automação de story), mas a mensagem agora É GRAVADA no banco e aparece no Inbox.
+        const hasOnlyIgnoredShare = isPassiveInstagramInbound(message, { isAd: earlyIsAd })
         // ‼️ Checagem de origem por anúncio (Instagram Ad / Click to Direct)
         const referral = (item.referral || message?.referral) as {
           ref?: string
@@ -220,6 +224,18 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
         const trackingSource = isAd ? 'instagram_ad' : 'instagram_direct'
 
         const inboundText = (message?.text || '').trim() || (hasAudioAttachment ? 'Recebi um áudio no Instagram.' : '') || (isAd ? 'Vim do anúncio do Instagram e quero saber mais.' : '')
+
+        // Anexo no banco: mensagem só-anexo grava o rótulo legível (ex.: "Enviou uma imagem"); anúncio
+        // com anexo mantém o texto que a IA lê e só ganha messageType/mediaUrl do anexo. Áudio fica como está.
+        const attachmentSummary = hasOnlyIgnoredShare || (hasAttachments && !hasAudioAttachment)
+          ? summarizeInstagramAttachments(message?.attachments, { text: message?.text })
+          : null
+        const attachmentCarriesMedia = Boolean(attachmentSummary && attachmentSummary.messageType !== 'unsupported' && attachmentSummary.messageType !== 'audio')
+        const storedContent = hasOnlyIgnoredShare && attachmentSummary ? attachmentSummary.content : inboundText
+        const storedMessageType = hasOnlyIgnoredShare && attachmentSummary
+          ? attachmentSummary.messageType
+          : attachmentCarriesMedia && attachmentSummary ? attachmentSummary.messageType : 'text'
+        const storedMediaUrl = hasOnlyIgnoredShare || attachmentCarriesMedia ? (attachmentSummary?.mediaUrl ?? null) : null
 
         let instagramItemLogId: number | null = null
         try {
@@ -294,21 +310,10 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
           continue
         }
 
-        if (hasOnlyIgnoredShare) {
-          if (sender?.id && isInstagramStoryReply(message)) {
-            await captureInstagramInboundInteraction({
-              companyId: company.id,
-              instagramUserId: sender.id,
-              interaction: 'story_reply',
-            })
-          }
-          const types = attachmentTypes.join(', ')
-          await markInstagramItemLog({ processed: false, skipReason: `anexo/partilha ignorado para IA (types=${types})`, decision: 'skip_attachment_share' })
-          console.log(`[Instagram Webhook] anexo/partilha ignorado para IA (types=${types}), slug=${slug}, mid=${message?.mid}`)
-          continue
-        }
-
-        if (sender?.id && inboundText) {
+        // Anexo/compartilhamento (12/12/2026): segue pelo MESMO caminho do texto (dedup por mid, lead
+        // achado/criado pelo mesmo upsert, tags do canal, mensagem em whatsapp_messages), mas para
+        // logo depois de gravar: nada de palavra-chave, gate de seguidor, story ou IA.
+        if (sender?.id && (inboundText || hasOnlyIgnoredShare)) {
           try {
             // Idempotência contra reentrega de webhook da Meta: reentrega é
             // comportamento real dela, não hipotético. Sem isso, o mesmo
@@ -445,6 +450,7 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
                 leadId: lead.id,
                 text: inboundText,
                 isStoryReply: isInstagramStoryReply(message),
+                skipRuleTags: hasOnlyIgnoredShare,
                 additionalTags: [
                   { tag: isInstagramStoryReply(message) ? 'instagram_resposta_story' : 'instagram_direct', createdBy: `system:instagram_${isInstagramStoryReply(message) ? 'story_reply' : 'direct'}` },
                   ...(isAd ? [{ tag: 'anuncio', createdBy: 'system:instagram_ad' }] : []),
@@ -455,8 +461,9 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
                 phone: igPhone,
                 channel: 'instagram',
                 direction: 'inbound',
-                content: inboundText,
-                messageType: 'text',
+                content: storedContent,
+                messageType: storedMessageType,
+                mediaUrl: storedMediaUrl,
                 sentBy: 'user',
                 externalId: message?.mid ?? null,
                 },
@@ -474,10 +481,14 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
               throw err
             }
 
-            await markInstagramItemLog({ processed: true, leadId: lead?.id ?? null, decision: isAd ? 'processed_as_instagram_ad' : 'processed_as_instagram_direct' })
+            await markInstagramItemLog({ processed: true, leadId: lead?.id ?? null, decision: hasOnlyIgnoredShare ? 'recorded_attachment_no_ai' : isAd ? 'processed_as_instagram_ad' : 'processed_as_instagram_direct' })
 
             // Mensagem real trocada: se for a primeira, marca a abordagem do lead
             await markLeadContacted(lead?.id)
+            if (hasOnlyIgnoredShare) {
+              console.log(`[Instagram Webhook] anexo/partilha gravado sem IA (types=${attachmentTypes.join(', ') || 'nenhum'}), slug=${slug}, mid=${message?.mid}`)
+              continue
+            }
             if (await handleInstagramStoryReplyItem({ companyId: company.id, companySlug: company.slug, instagramAccountId, senderId: sender.id, message, itemTimestamp: (item.timestamp ?? entry.time) as string | number | undefined, lead })) continue
 
             let directKeyword: { matched?: boolean } = { matched: false }

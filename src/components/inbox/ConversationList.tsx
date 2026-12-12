@@ -28,6 +28,7 @@ import {
 import { matchesInboxSourceFilter } from '@/lib/inbox-source-filter'
 import { isInstagramDelivery } from '@/lib/lead-delivery-channel'
 import type { ConversationSummary, InboxPage } from '@/lib/inbox-conversations'
+import { previewLabelForType } from '@/lib/whatsapp/inbound-media'
 import {
   inboxClientErrorMessage,
   mergeInboxPage,
@@ -660,7 +661,7 @@ export function ConversationList({
                       {conv.lastDirection === 'outbound' && (
                         <span className="text-fg-faint shrink-0 font-semibold">Você:</span>
                       )}
-                      <span className="truncate">{conv.lastMessage || 'Conversa iniciada'}</span>
+                      <span className="truncate">{conv.lastMessage || previewLabelForType(conv.lastMessageType) || 'Conversa iniciada'}</span>
                     </div>
                     {timeInfo.relative && timeInfo.relative !== 'agora' && (
                       <span suppressHydrationWarning className="text-[10px] text-fg-faint shrink-0 font-mono">
