@@ -5,7 +5,7 @@
 export const maxDuration = 180
 
 import { ensureLeadPausedBySwitch, getInheritedPauseFields } from '@/lib/bot-pause'
-import { extractAdReferral } from '@/lib/whatsapp/ad-referral'
+import { extractAdReferral, summarizeReferralForAudit } from '@/lib/whatsapp/ad-referral'
 import { extractAudioMedia } from '@/lib/whatsapp/audio-media'
 import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
@@ -119,7 +119,7 @@ function extractMeta(body: Record<string, unknown>) {
         }
         const contacts = (value.contacts as Record<string, unknown>[]) ?? []
         const name = contacts[0] ? (contacts[0].profile as Record<string, string>)?.name ?? null : null
-        return { phone: normalizeWhatsAppPhone(from), name, content, mediaUrl, messageType, externalId: msg.id as string | null, phoneNumberId, optOutRequested, referral: extractAdReferral(msg), provider: 'meta' as const }
+        return { phone: normalizeWhatsAppPhone(from), name, content, mediaUrl, messageType, externalId: msg.id as string | null, phoneNumberId, optOutRequested, referral: extractAdReferral(msg), referralAudit: summarizeReferralForAudit(msg), provider: 'meta' as const }
       }
     }
   }
@@ -226,6 +226,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     const { phone, name, content, mediaUrl, messageType, externalId, optOutRequested } = parsed
     const adReferral = 'referral' in parsed ? parsed.referral : null
+    const referralAudit = 'referralAudit' in parsed ? parsed.referralAudit : null
 
     let companyId: number | null = null
 
@@ -310,6 +311,27 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // ligada passa a constar como pausado (o UPDATE só pega bot_paused = false).
     const lead = await ensureLeadPausedBySwitch(upsertedLead)
     const leadId = lead.id
+
+    // Rastro da marcação de anúncio: lead novo (primeiro contato) ou mensagem
+    // que trouxe `referral`. Sem isso não dá para saber, depois, se a Meta
+    // mandou ou não a origem (caso 11/12/2026: lead de anúncio entrou como
+    // "whatsapp_direto" e o corpo do webhook não é guardado). Só metadados.
+    if (referralAudit) {
+      const leadIsNew = Date.now() - new Date(upsertedLead.createdAt ?? 0).getTime() < 20_000
+      if (leadIsNew || referralAudit.present) {
+        await db.insert(sacAuditEvents).values({
+          companyId,
+          leadId,
+          type: 'whatsapp_inbound_referral_check',
+          actorType: 'system',
+          actorId: 'whatsapp_webhook',
+          actorName: 'Webhook WhatsApp',
+          referenceType: 'lead',
+          referenceId: String(leadId),
+          payload: { ...referralAudit, messageType, leadIsNew, trackingSource: lead.trackingSource ?? null },
+        }).catch(() => {})
+      }
+    }
 
     try {
       await db.insert(whatsappMessages).values({

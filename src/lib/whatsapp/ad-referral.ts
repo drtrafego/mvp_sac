@@ -33,3 +33,29 @@ export function extractAdReferral(message: unknown): WhatsAppAdReferral | null {
     ctwaClid,
   }
 }
+
+// Resumo SEM dado pessoal do que a Meta mandou no campo `referral`, para o
+// registro de auditoria: só nomes de campo, tipo da origem e se há id/clid.
+// Nunca guarda o valor do clid, o texto do anúncio nem o link.
+export type ReferralAudit = {
+  present: boolean
+  accepted: boolean
+  keys: string[]
+  sourceType: string | null
+  hasSourceId: boolean
+  hasClid: boolean
+}
+
+export function summarizeReferralForAudit(message: unknown): ReferralAudit {
+  const raw = message && typeof message === 'object' ? (message as { referral?: unknown }).referral : undefined
+  const present = !!raw && typeof raw === 'object' && !Array.isArray(raw)
+  const referral = present ? (raw as Record<string, unknown>) : {}
+  return {
+    present,
+    accepted: extractAdReferral(message) !== null,
+    keys: Object.keys(referral).filter((k) => /^[a-z_]{1,40}$/.test(k)).slice(0, 20),
+    sourceType: clean(referral.source_type, 20)?.toLowerCase() ?? null,
+    hasSourceId: !!clean(referral.source_id, 40),
+    hasClid: !!clean(referral.ctwa_clid, 300),
+  }
+}

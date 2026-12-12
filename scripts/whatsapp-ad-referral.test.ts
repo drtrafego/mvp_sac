@@ -21,3 +21,17 @@ test('source_id inválido vira null mas o lead continua marcado como anúncio', 
   assert.equal(r?.metaAdId, null)
   assert.equal(r?.adName, 'x y')
 })
+
+test('resumo de auditoria do referral: só metadados, nunca valor', async () => {
+  const { summarizeReferralForAudit } = await import('../src/lib/whatsapp/ad-referral')
+  const ok = summarizeReferralForAudit({ referral: { source_type: 'ad', source_id: '120248976767490686', ctwa_clid: 'SEGREDO', headline: 'Texto do anúncio', source_url: 'https://fb.me/x' } })
+  assert.deepEqual(ok, { present: true, accepted: true, keys: ['source_type', 'source_id', 'ctwa_clid', 'headline', 'source_url'], sourceType: 'ad', hasSourceId: true, hasClid: true })
+  assert.ok(!JSON.stringify(ok).includes('SEGREDO'))
+  assert.ok(!JSON.stringify(ok).includes('Texto do anúncio'))
+  assert.deepEqual(summarizeReferralForAudit({}), { present: false, accepted: false, keys: [], sourceType: null, hasSourceId: false, hasClid: false })
+  assert.deepEqual(summarizeReferralForAudit(null), { present: false, accepted: false, keys: [], sourceType: null, hasSourceId: false, hasClid: false })
+  const semClid = summarizeReferralForAudit({ referral: { source_type: 'post', source_id: '123456' } })
+  assert.equal(semClid.present, true)
+  assert.equal(semClid.accepted, false)
+  assert.equal(summarizeReferralForAudit({ referral: [] }).present, false)
+})
