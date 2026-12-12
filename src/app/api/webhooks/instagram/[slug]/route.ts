@@ -20,7 +20,7 @@ import { isInboundMessageAlreadyProcessed, isUniqueViolation } from "@/lib/webho
 import { captureInstagramInboundInteraction, isInstagramEntryForCompany, isInstagramStoryReaction, isInstagramStoryReply, persistInstagramInboundWithTags, InstagramInboundPersistenceError } from "@/lib/instagram-inbound-tags"
 import { handleInstagramStoryReplyItem } from '@/lib/instagram-story-trigger'
 import { isFollowCheckGatePause } from '@/lib/message-job-class'
-import { isPassiveInstagramInbound, summarizeInstagramAttachments } from '@/lib/instagram-attachments'
+import { isPassiveInstagramInbound, isTemplateOnlyAttachmentMessage, summarizeInstagramAttachments } from '@/lib/instagram-attachments'
 
 
 function instagramDebugPayload(opts: {
@@ -307,6 +307,15 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
         if (message?.is_echo || (sender?.id && ownAccountIds.includes(sender.id))) {
           await markInstagramItemLog({ processed: false, skipReason: 'eco da própria conta', decision: 'skip_echo', reason: 'message.is_echo ou sender igual à conta' })
           console.log(`[Instagram Webhook] eco da própria conta ignorado, sender=${sender?.id}`)
+          continue
+        }
+
+        // 12/12/2026 (achado 2 do qa): DM só com `template` e sem texto é de OUTRA voz (automação de terceiro),
+        // não do lead: volta a ser ignorada, sem lead e sem mensagem (como antes do e190b00).
+        if (isTemplateOnlyAttachmentMessage(message, { isAd: earlyIsAd })) {
+          const types = attachmentTypes.join(', ')
+          await markInstagramItemLog({ processed: false, skipReason: `anexo/partilha ignorado para IA (types=${types})`, decision: 'skip_attachment_share' })
+          console.log(`[Instagram Webhook] template sem texto ignorado (types=${types}), slug=${slug}, mid=${message?.mid}`)
           continue
         }
 

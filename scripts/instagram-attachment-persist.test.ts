@@ -5,6 +5,9 @@
 // (decision 'skip_attachment_share'): nem mensagem nem lead. Agora é GRAVADA, mas continua sem IA,
 // sem palavra-chave, sem gate de seguidor e sem automação de story.
 //
+// Exceção (achado 2 do qa, 12/12/2026): DM só com anexo `template` e sem texto é de OUTRA voz (automação
+// de terceiro), não do lead. Volta a ser ignorada ('skip_attachment_share'), sem lead e sem mensagem.
+//
 // Parte 1: função pura de classificação (host allowlist, payload hostil).
 // Parte 2: as DUAS rotas de verdade sobre PGlite (sem Docker, sem rede), com IA, Direct por
 //          palavra-chave, follow-check e story trigger como espiões.
@@ -129,6 +132,43 @@ test('classificação: payload hostil nunca vira mediaUrl nem quebra', async () 
   assert.equal(isPassiveInstagramInbound({ is_unsupported: true }), true)
   assert.equal(isPassiveInstagramInbound({ is_unsupported: true, text: 'oi' }), false)
   assert.equal(isPassiveInstagramInbound(undefined), false)
+})
+
+test('isTemplateOnlyAttachmentMessage: só template sem texto (e nada além disso) é ignorado', async () => {
+  const { isTemplateOnlyAttachmentMessage, isPassiveInstagramInbound } = await import('../src/lib/instagram-attachments')
+  const yes = (m: unknown, o?: { isAd?: boolean }) => isTemplateOnlyAttachmentMessage(m as never, o)
+
+  // só template, sem texto: ignora
+  assert.equal(yes({ attachments: [{ type: 'template' }] }), true)
+  assert.equal(yes({ attachments: [{ type: 'template', payload: { url: CDN, title: 'EU QUERO' } }] }), true)
+  assert.equal(yes({ attachments: [{ type: 'template' }, { type: 'template', payload: {} }] }), true, 'vários templates')
+  assert.equal(yes({ attachments: [{ type: ' Template ' }] }), true, 'mesma normalização do classificador (trim + minúsculas)')
+  assert.equal(yes({ text: '   ', attachments: [{ type: 'template' }] }), true, 'texto só com espaços não conta')
+  assert.equal(yes({ text: null, attachments: [{ type: 'template' }] }), true)
+  assert.equal(yes({ text: 42, attachments: [{ type: 'template' }] }), true, 'texto que não é string não conta')
+  assert.equal(yes({ attachments: [{ type: 'template', payload: 'texto' }] }), true, 'payload hostil não muda a decisão')
+  assert.equal(yes({ attachments: [{ type: 'template', payload: { url: 'javascript:alert(1)', generic: { elements: null } } }] }), true)
+
+  // texto digitado junto: continua gravando
+  assert.equal(yes({ text: 'Fala Gastão!', attachments: [{ type: 'template' }] }), false)
+  // qualquer outro tipo junto, ou outro anexo no lugar: continua gravando
+  for (const type of ['image', 'video', 'share', 'story_mention', 'reel', 'ig_reel', 'ig_post', 'fallback', 'file', 'sticker', 'like_heart', 'audio', 'tipo_novo_da_meta']) {
+    assert.equal(yes({ attachments: [{ type }] }), false, `${type} sozinho`)
+    assert.equal(yes({ attachments: [{ type: 'template' }, { type }] }), false, `template + ${type}`)
+    assert.equal(yes({ attachments: [{ type }, { type: 'template' }] }), false, `${type} + template`)
+  }
+  // anexo malformado junto do template NÃO é "anexo útil": a regra é estrita (todos têm que ser template)
+  for (const junk of [null, 42, 'template', {}, { type: 7 }, { type: null }, []]) {
+    assert.equal(yes({ attachments: [{ type: 'template' }, junk] }), false, `template + ${JSON.stringify(junk)}`)
+  }
+  // sem anexo, anexos inválidos, mensagem ausente, anúncio
+  for (const m of [undefined, null, {}, { attachments: [] }, { attachments: 'template' }, { attachments: { type: 'template' } }, { text: 'oi' }, { is_unsupported: true }]) {
+    assert.equal(yes(m), false, JSON.stringify(m) ?? 'undefined')
+  }
+  assert.equal(yes({ attachments: [{ type: 'template' }] }, { isAd: true }), false, 'anúncio segue o caminho antigo')
+
+  // continua "passiva" para a classificação (a decisão de ignorar é das rotas, antes de gravar)
+  assert.equal(isPassiveInstagramInbound({ attachments: [{ type: 'template' }] }), true)
 })
 
 // ---------------------------------------------------------------- Parte 2: rotas
@@ -353,6 +393,70 @@ test('rotas de DM do Instagram: anexo é gravado, sem IA/automação, sem lead d
       assert.equal(calls.ai.length, 2, 'anúncio continua acionando a IA')
       const adLead = (await leads()).find(l => l.phone === 'ig_U161')
       assert.equal(adLead?.trackingSource, 'instagram_ad')
+    })
+
+    await t.test(`[${via}] só template sem texto (automação de terceiro): não grava mensagem, não cria lead, loga skip_attachment_share`, async () => {
+      await reset()
+      const templates: Msg[] = [
+        { mid: 'mid_tpl_1', attachments: [{ type: 'template', payload: { url: 'https://my.manychat.com/x', title: 'EU QUERO' } }] },
+        { mid: 'mid_tpl_2', attachments: [{ type: 'template' }] },
+        { mid: 'mid_tpl_3', attachments: [{ type: 'template', payload: {} }, { type: 'template', payload: { url: CDN } }] },
+        { mid: 'mid_tpl_4', text: '   ', attachments: [{ type: 'template', payload: { generic: { elements: [{ title: 'vi tu comentario!' }] } } }] },
+        // payload hostil: URL de terceiro, javascript:, payload que não é objeto, tipo com caixa/espaço diferentes
+        { mid: 'mid_tpl_5', attachments: [{ type: 'template', payload: { url: 'javascript:alert(1)' } }] },
+        { mid: 'mid_tpl_6', attachments: [{ type: 'template', payload: 'texto solto' }] },
+        { mid: 'mid_tpl_7', attachments: [{ type: ' TEMPLATE ', payload: { url: 'http://evil.example.com/x.jpg' } }] },
+      ]
+      for (const message of templates) {
+        const res = await deliver(via, 'U400', message)
+        assert.equal(res.status, 200, String(message.mid))
+      }
+      assert.equal((await messages()).length, 0, 'nenhuma mensagem gravada')
+      assert.equal((await leads()).length, 0, 'nenhum lead criado')
+      assert.equal((await db.select().from(schema.leadTags)).length, 0)
+      assert.deepEqual((await decisions()).filter(d => d !== 'received'), templates.map(() => 'skip_attachment_share'))
+      nothingAutomatic('só template')
+    })
+
+    await t.test(`[${via}] só template de quem já é lead: a mensagem do template não entra, o lead e o histórico ficam como estavam`, async () => {
+      await reset()
+      await deliver(via, 'U410', { mid: 'm_before', text: 'quero saber o preço' })
+      const before = await leads()
+      assert.equal(before.length, 1)
+      calls.ai.length = 0; calls.keyword.length = 0; calls.story.length = 0; calls.follow.length = 0
+      await deliver(via, 'U410', { mid: 'm_tpl_existing', attachments: [{ type: 'template', payload: { url: 'https://my.manychat.com/x' } }] })
+      assert.deepEqual((await messages()).map(row => row.externalId), ['m_before'])
+      const after = await leads()
+      assert.equal(after.length, 1)
+      assert.deepEqual(after, before, 'o template não mexe em nenhuma coluna do lead')
+      nothingAutomatic('template de quem já é lead')
+    })
+
+    await t.test(`[${via}] template junto de outro anexo grava o outro anexo; texto + template grava o texto; anúncio segue o caminho antigo`, async () => {
+      await reset()
+      await deliver(via, 'U420', { mid: 'm_tpl_img', attachments: [{ type: 'template', payload: {} }, { type: 'image', payload: { url: CDN } }] })
+      await deliver(via, 'U420', { mid: 'm_img_tpl', attachments: [{ type: 'image', payload: { url: CDN } }, { type: 'template' }] })
+      await deliver(via, 'U420', { mid: 'm_tpl_share', attachments: [{ type: 'template' }, { type: 'share', payload: { url: 'https://www.instagram.com/p/AAA/' } }] })
+      await deliver(via, 'U420', { mid: 'm_tpl_fallback', attachments: [{ type: 'template' }, { type: 'fallback' }] })
+      await deliver(via, 'U421', { mid: 'm_tpl_text', text: 'Fala Gastão!', attachments: [{ type: 'template', payload: { url: 'https://my.manychat.com/x' } }] })
+      const byMid = new Map((await messages()).map(row => [row.externalId, row]))
+      assert.deepEqual([...byMid.keys()].sort(), ['m_img_tpl', 'm_tpl_fallback', 'm_tpl_img', 'm_tpl_share', 'm_tpl_text'])
+      const shape = (mid: string) => { const row = byMid.get(mid)!; return [row.direction, row.channel, row.messageType, row.content, row.mediaUrl] }
+      assert.deepEqual(shape('m_tpl_img'), ['inbound', 'instagram', 'image', 'Enviou 2 anexos', CDN], 'a imagem é o anexo principal')
+      assert.deepEqual(shape('m_img_tpl'), ['inbound', 'instagram', 'image', 'Enviou 2 anexos', CDN])
+      assert.deepEqual(shape('m_tpl_share'), ['inbound', 'instagram', 'share', 'Enviou 2 anexos', null])
+      assert.deepEqual(shape('m_tpl_fallback'), ['inbound', 'instagram', 'unsupported', 'Enviou 2 anexos', null])
+      assert.deepEqual(shape('m_tpl_text'), ['inbound', 'instagram', 'unsupported', 'Fala Gastão!', null], 'o texto digitado é o conteúdo; o template não vira mídia')
+      assert.equal((await leads()).length, 2)
+      assert.deepEqual((await decisions()).filter(d => d !== 'received'), Array(5).fill('recorded_attachment_no_ai'))
+      nothingAutomatic('template com outro conteúdo')
+
+      // anúncio (referral) com template e sem texto: caminho antigo, a IA é acionada com o texto padrão do anúncio
+      await reset()
+      const ad = { referral: { source: 'ADS', ad_id: 'AD1', ads_context_data: { ad_id: 'AD1', ad_title: 'Anúncio X' } } }
+      await deliver(via, 'U430', { mid: 'm_ad_tpl', attachments: [{ type: 'template' }] }, ad)
+      assert.deepEqual((await messages()).map(row => [row.content, row.direction]), [['Vim do anúncio do Instagram e quero saber mais.', 'inbound']])
+      assert.equal(calls.ai.length, 1, 'anúncio continua acionando a IA')
     })
 
     await t.test(`[${via}] regras de tag por palavra-chave/"qualquer mensagem" não rodam para anexo, mas rodam para texto`, async () => {

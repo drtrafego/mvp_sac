@@ -210,6 +210,25 @@ export function isPassiveInstagramInbound(
 }
 
 /**
+ * DM cujo ÚNICO conteúdo é `template` (sem texto digitado): é mensagem de OUTRA voz (fluxo automático
+ * tipo ManyChat/Zernio respondendo à conta), não mensagem do lead. Nos 98 eventos reais o remetente
+ * nunca é a conta própria e o destinatário sempre é ela, mas o conteúdo é de terceiro. As rotas voltam
+ * a ignorar (decision 'skip_attachment_share'), sem criar lead nem gravar mensagem, como antes de
+ * 12/12/2026. Texto digitado junto do template, qualquer outro tipo de anexo (mesmo misturado ao
+ * template) e anúncio (isAd) NÃO entram aqui e seguem o caminho de sempre.
+ */
+export function isTemplateOnlyAttachmentMessage(
+  message: { text?: unknown; attachments?: unknown } | null | undefined,
+  options: { isAd?: boolean } = {},
+): boolean {
+  if (!message || options.isAd) return false
+  if (typeof message.text === 'string' && message.text.trim() !== '') return false
+  const attachments = Array.isArray(message.attachments) ? message.attachments : []
+  if (attachments.length === 0) return false
+  return attachments.every(item => isRecord(item) && typeof item.type === 'string' && item.type.trim().toLowerCase() === 'template')
+}
+
+/**
  * messageType gravado em whatsapp_messages para DM do Instagram que é só registro (o webhook não chama a IA
  * para elas). A IA nunca pode tratar uma dessas como a "mensagem atual" do lead (ai-reply-flow.ts).
  */
