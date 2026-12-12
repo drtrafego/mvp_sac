@@ -58,7 +58,7 @@ async function main() {
     assert.equal(selectCalls, 0)
   })
 
-  test('consulta restringe empresa, direção recebida, id e os quatro tipos de arquivo', async () => {
+  test('consulta restringe empresa, direção recebida, id e os tipos de arquivo (áudio só para o marcador do UazAPI)', async () => {
     configure([])
     const response = await call()
     assert.equal(response.status, 404)
@@ -68,7 +68,8 @@ async function main() {
     for (const param of [42, 7, 'inbound', 'image', 'video', 'document', 'sticker']) {
       assert.ok(query.params.includes(param), `consulta deveria filtrar por ${String(param)}: ${JSON.stringify(query.params)}`)
     }
-    assert.equal(query.params.includes('audio'), false)
+    // 'audio' entra na consulta só por causa do marcador wa-file:uaz: (UazAPI); áudio da Meta (wa-media:) segue na rota /audio e aqui dá 404.
+    assert.ok(query.params.includes('audio'))
   })
 
   test('não busca a Meta sem marcador wa-file válido (nem com marcador de áudio, nem com URL)', async () => {
@@ -80,6 +81,27 @@ async function main() {
       })
       assert.equal(calls, 0)
     }
+  })
+
+  test('áudio com marcador da Meta (wa-media: ou wa-file:) não passa por esta rota: 404 sem chamar a Meta', async () => {
+    for (const mediaUrl of ['wa-media:1234567890', 'wa-file:1234567890']) {
+      configure([{ mediaUrl, messageType: 'audio' }])
+      let calls = 0
+      await withFetch((async () => { calls++; throw new Error('não deveria chamar a Meta') }) as typeof fetch, async () => {
+        assert.equal((await call()).status, 404, mediaUrl)
+      })
+      assert.equal(calls, 0)
+    }
+  })
+
+  test('marcador do UazAPI nunca é resolvido como id da Meta (nenhuma chamada ao Graph com o token da Meta)', async () => {
+    configure([{ mediaUrl: 'wa-file:uaz:3EB0AAA111', messageType: 'image' }], [{ metaAccessToken: 'segredo-de-teste' }])
+    const urls: string[] = []
+    await withFetch((async (input: RequestInfo | URL) => { urls.push(String(input)); throw new Error('sem rede') }) as typeof fetch, async () => {
+      // empresa sem UazAPI configurado: 409, e o token da Meta não sai
+      assert.equal((await call()).status, 409)
+    })
+    assert.deepEqual(urls, [])
   })
 
   test('sem token da empresa: 409 e nenhuma chamada à Meta', async () => {

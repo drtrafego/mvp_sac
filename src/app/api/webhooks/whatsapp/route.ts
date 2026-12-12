@@ -447,8 +447,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ ok: true, optedOut: true })
     }
 
+    // UazAPI: documento com legenda era 'text' na base (e ia para esta revisão); agora é 'document', então entra aqui também.
+    // Imagem, vídeo e figurinha com legenda já eram 'image'/'video' na base e nunca passaram por esta revisão: seguem iguais.
+    const reviewableText = messageType === 'text' || (parsed.provider === 'uazapi' && messageType === 'document')
     if (companyForOptOut?.slug !== 'isabela-fanini'
-      && messageType === 'text'
+      && reviewableText
       && isWhatsAppPossibleOptOutText(content)) {
       // Preserva o consentimento. Pausa todos os registros do contato nesta
       // empresa para revisão humana e interrompe a fila ainda pendente.

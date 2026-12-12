@@ -5,7 +5,7 @@ import { User, Bot, UserCog, FileText, Volume2, Brain, Mail, Mic, Copy, Check, S
 import { cn } from '@/lib/utils'
 import { cleanMessage } from '@/lib/clean-content'
 import { audioPlayerUrl } from '@/lib/whatsapp/audio-media'
-import { fileKindLabel, fileMediaName, inboundFileUrl, isFileMediaMarker } from '@/lib/whatsapp/inbound-media'
+import { fileKindLabel, fileMediaName, inboundFileUrl, isFileMediaMarker, isUazapiFileMarker } from '@/lib/whatsapp/inbound-media'
 import { ChannelIcon } from './ChannelBadge'
 import { brevoHistoryStateLabel } from '@/lib/email/brevo-history'
 
@@ -130,9 +130,13 @@ export function MessageBubble({
   const [audioUnavailable, setAudioUnavailable] = useState(false)
   const [fileUnavailable, setFileUnavailable] = useState(false)
   const isAudio = message.messageType === 'audio' || media.some(m => m.kind === 'audio')
-  const proxyAudioUrl = isInbound ? audioPlayerUrl(message.id, message.mediaUrl) : null
+  // Mídia do UazAPI (wa-file:uaz:...): sai pela mesma rota autenticada dos arquivos da Meta.
+  const isUazapiFile = isInbound && isUazapiFileMarker(message.mediaUrl)
+  const proxyAudioUrl = isInbound
+    ? audioPlayerUrl(message.id, message.mediaUrl) ?? (isUazapiFile && message.messageType === 'audio' ? inboundFileUrl(message.id, message.mediaUrl) : null)
+    : null
   const audioUrl = proxyAudioUrl
-    ?? (message.mediaUrl?.startsWith('wa-media:') ? undefined : message.mediaUrl || media.find(m => m.kind === 'audio')?.file)
+    ?? (message.mediaUrl?.startsWith('wa-media:') || isFileMediaMarker(message.mediaUrl) ? undefined : message.mediaUrl || media.find(m => m.kind === 'audio')?.file)
 
   // Imagem, vídeo, documento e figurinha recebidos: o arquivo vem da rota autenticada do SAC.
   // O marcador interno (wa-file:/wa-media:) nunca vira src nem href.
@@ -243,7 +247,7 @@ export function MessageBubble({
             )}
 
             {audioUnavailable && (
-              <p className="text-[11px] text-fg-faint italic px-1">{proxyAudioUrl ? 'Áudio indisponível (a Meta guarda a mídia por 30 dias).' : 'Não foi possível carregar o áudio.'}</p>
+              <p className="text-[11px] text-fg-faint italic px-1">{isUazapiFile ? 'Áudio indisponível (o arquivo expirou no servidor do WhatsApp).' : proxyAudioUrl ? 'Áudio indisponível (a Meta guarda a mídia por 30 dias).' : 'Não foi possível carregar o áudio.'}</p>
             )}
 
             {text ? (
@@ -284,7 +288,7 @@ export function MessageBubble({
         {/* Arquivo que não abriu (expirou na Meta ou falhou): rótulo no lugar da mídia, nunca bolha vazia */}
         {fileUnavailable && mediaLabel && (
           <p className="my-1.5 text-[11px] text-fg-faint italic px-1">
-            {mediaLabel}: mídia indisponível ({proxyFileUrl ? 'a Meta guarda a mídia por 30 dias' : 'o link da mídia expirou ou foi recusado'}).
+            {mediaLabel}: mídia indisponível ({isUazapiFile ? 'o arquivo expirou no servidor do WhatsApp' : proxyFileUrl ? 'a Meta guarda a mídia por 30 dias' : 'o link da mídia expirou ou foi recusado'}).
           </p>
         )}
 

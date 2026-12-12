@@ -60,6 +60,9 @@ test('webhook atual: tipos de mídia', () => {
   assert.equal(type('ImageMessage'), 'image')
   assert.equal(type('AudioMessage'), 'audio')
   assert.equal(type('VideoMessage'), 'video')
+  assert.equal(type('StickerMessage'), 'sticker')
+  assert.equal(type('DocumentMessage'), 'document')
+  assert.equal(type('DocumentWithCaptionMessage'), 'document')
   assert.equal(type('Conversation'), undefined) // texto sem texto: ignorado
   assert.equal(extractUazapi(v2Text)?.messageType, 'text')
 })
@@ -212,7 +215,8 @@ test('webhook atual: reação, protocolo e mensagem vazia são ignorados', () =>
   assert.equal(kind('ReactionMessage'), null)
   assert.equal(kind('ProtocolMessage'), null)
   assert.equal(kind('LocationMessage'), null)
-  assert.equal(kind('StickerMessage')?.messageType, 'image')
+  // Figurinha agora grava como 'sticker' (antes virava 'image'): a bolha mostra figurinha pequena e a lista, o rótulo certo.
+  assert.equal(kind('StickerMessage')?.messageType, 'sticker')
   assert.equal(kind('ExtendedTextMessage', 'oi')?.messageType, 'text')
 })
 

@@ -184,3 +184,51 @@ test('WhatsApp (wa-file) não ganha referrerPolicy nem texto do Instagram', () =
   assert.doesNotMatch(html, /referrerpolicy/i)
   assert.doesNotMatch(html, /Abrir mídia compartilhada|Instagram/)
 })
+
+// ---- UazAPI: marcador wa-file:uaz: usa a mesma rota autenticada e nunca aparece como src/href/texto ----
+
+test('UazAPI: imagem, figurinha e vídeo usam /api/inbox/messages/<id>/media e o marcador não aparece', () => {
+  const image = render({ messageType: 'image', mediaUrl: 'wa-file:uaz:5511999999999%3A3EB0AAA111', content: 'Olha essa foto' })
+  assert.match(image, /<img[^>]+src="\/api\/inbox\/messages\/42\/media"/)
+  assert.match(image, /Olha essa foto/)
+  const sticker = render({ messageType: 'sticker', mediaUrl: 'wa-file:uaz:3EB0AAA111' })
+  assert.match(sticker, /<img[^>]+src="\/api\/inbox\/messages\/42\/media"[^>]+alt="Figurinha"|alt="Figurinha"[^>]+src="\/api\/inbox\/messages\/42\/media"/)
+  const video = render({ messageType: 'video', mediaUrl: 'wa-file:uaz:3EB0AAA111', content: 'treino' })
+  assert.match(video, /<video[^>]+src="\/api\/inbox\/messages\/42\/media"/)
+  for (const html of [image, sticker, video]) {
+    assert.doesNotMatch(html, /wa-file|uaz:|3EB0AAA111/)
+    assert.doesNotMatch(html, /referrerPolicy|referrerpolicy/i)
+  }
+})
+
+test('UazAPI: documento mostra o nome guardado, link na rota e nunca o marcador', () => {
+  const named = render({ messageType: 'document', mediaUrl: 'wa-file:uaz:3EB0AAA111:Contrato%20final.pdf' })
+  assert.match(named, /<a[^>]+href="\/api\/inbox\/messages\/42\/media"/)
+  assert.match(named, /Contrato final\.pdf/)
+  assert.doesNotMatch(named, /wa-file|uaz:/)
+  const unnamed = render({ messageType: 'document', mediaUrl: 'wa-file:uaz:3EB0AAA111' })
+  assert.match(unnamed, /Documento Anexo/)
+  assert.doesNotMatch(unnamed, /wa-file|uaz:/)
+})
+
+test('UazAPI: áudio toca pela rota autenticada, nunca com o marcador como src', () => {
+  const audio = render({ messageType: 'audio', mediaUrl: 'wa-file:uaz:3EB0AAA111' })
+  assert.match(audio, /<audio[^>]+src="\/api\/inbox\/messages\/42\/media"/)
+  assert.doesNotMatch(audio, /wa-file|uaz:/)
+  // marcador inválido em áudio: sem player e sem vazar o valor
+  const broken = render({ messageType: 'audio', mediaUrl: 'wa-file:uaz:../x' })
+  assert.doesNotMatch(broken, /<audio/)
+  assert.doesNotMatch(broken, /wa-file|uaz:/)
+  // áudio da Meta continua igual
+  assert.match(render({ messageType: 'audio', mediaUrl: 'wa-media:1234567890' }), /<audio[^>]+src="\/api\/inbox\/messages\/42\/audio"/)
+})
+
+test('UazAPI: marcador inválido ou de mensagem enviada não vira src/href/texto (cai no rótulo)', () => {
+  for (const mediaUrl of ['wa-file:uaz:', 'wa-file:uaz:../../x', 'wa-file:uaz:%E0%A4%A']) {
+    const html = render({ messageType: 'image', mediaUrl })
+    assert.doesNotMatch(html, /<img|<a |wa-file|uaz:/, mediaUrl)
+    assert.match(html, /Imagem recebida/)
+  }
+  const outbound = render({ direction: 'outbound', sentBy: 'human', messageType: 'image', mediaUrl: 'wa-file:uaz:3EB0AAA111' })
+  assert.doesNotMatch(outbound, /wa-file|uaz:|<img/)
+})

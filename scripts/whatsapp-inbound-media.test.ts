@@ -471,3 +471,120 @@ test('webhook UazAPI: legenda "pare" em imagem, vídeo e figurinha continua desc
   const plain = await (await POST(uazapiRequest('ImageMessage', 'olha isso'))).json() as Record<string, unknown>
   assert.equal(plain.optedOut, undefined)
 })
+
+// ─── UazAPI: mídia recebida vai para o banco com marcador (sem baixar nada no webhook) ───
+
+function uazapiMediaRequest(message: Record<string, unknown>) {
+  const body = JSON.stringify({
+    EventType: 'messages', token: 'instancia-local',
+    message: { chatid: `${phone}@s.whatsapp.net`, messageid: 'UAZ3EB0AAA111', senderName: 'Cliente UazAPI', fromMe: false, isGroup: false, ...message },
+  })
+  return new NextRequest('http://localhost/api/webhooks/whatsapp', { method: 'POST', body })
+}
+
+async function storedUazapi(message: Record<string, unknown>) {
+  inserts.length = 0
+  updates.length = 0
+  scheduledReplies = 0
+  slug = 'site-pronto'
+  const { POST } = await import('../src/app/api/webhooks/whatsapp/route')
+  const response = await POST(uazapiMediaRequest(message))
+  assert.equal(response.status, 200)
+  const body = await response.json() as Record<string, unknown>
+  return { rows: inserts.filter(row => row.table === whatsappMessages).map(row => row.values), body }
+}
+
+test('webhook UazAPI: imagem sem legenda (caso real da Carol) grava tipo image, marcador wa-file:uaz e content nulo', async () => {
+  const { rows } = await storedUazapi({ messageType: 'ImageMessage', mediaType: 'image', text: '', content: { URL: 'https://mmg.whatsapp.net/x.enc', mimetype: 'image/jpeg' } })
+  assert.equal(rows.length, 1, 'toda mensagem recebida vai para o banco')
+  const row = rows[0]
+  assert.equal(row.messageType, 'image')
+  assert.equal(row.mediaUrl, 'wa-file:uaz:UAZ3EB0AAA111')
+  assert.equal(row.content, null)
+  assert.equal(row.direction, 'inbound')
+  assert.equal(row.companyId, companyId)
+  assert.equal(row.externalId, 'UAZ3EB0AAA111')
+  assert.equal(row.sentBy, 'user')
+  assert.doesNotMatch(JSON.stringify(row), /mmg\.whatsapp\.net|\.enc/, 'a URL criptografada do payload nunca é gravada')
+  assert.equal(scheduledReplies, 1, 'a IA continua sendo acionada como antes')
+})
+
+test('webhook UazAPI: figurinha, vídeo, documento (com nome) e áudio gravam tipo certo e marcador', async () => {
+  const sticker = (await storedUazapi({ messageType: 'StickerMessage' })).rows[0]
+  assert.deepEqual([sticker.messageType, sticker.mediaUrl], ['sticker', 'wa-file:uaz:UAZ3EB0AAA111'])
+  const video = (await storedUazapi({ messageType: 'VideoMessage', text: 'treino de hoje' })).rows[0]
+  assert.deepEqual([video.messageType, video.content, video.mediaUrl], ['video', 'treino de hoje', 'wa-file:uaz:UAZ3EB0AAA111'])
+  const doc = (await storedUazapi({ messageType: 'DocumentMessage', content: { fileName: 'Contrato final.pdf' } })).rows[0]
+  assert.deepEqual([doc.messageType, doc.content, doc.mediaUrl], ['document', null, 'wa-file:uaz:UAZ3EB0AAA111:Contrato%20final.pdf'])
+  assert.equal(fileMediaName(String(doc.mediaUrl)), 'Contrato final.pdf')
+  const audio = (await storedUazapi({ messageType: 'AudioMessage' })).rows[0]
+  assert.deepEqual([audio.messageType, audio.content, audio.mediaUrl], ['audio', null, 'wa-file:uaz:UAZ3EB0AAA111'])
+})
+
+test('webhook UazAPI: id hostil e filename com CRLF/surrogate solto não derrubam o webhook (200 e linha gravada)', async () => {
+  const lone = String.fromCharCode(0xd800)
+  const hostile = (await storedUazapi({ messageType: 'ImageMessage', messageid: '../../x\r\nSet-Cookie: a', text: 'oi' })).rows
+  assert.equal(hostile.length, 1)
+  assert.deepEqual([hostile[0].messageType, hostile[0].content, hostile[0].mediaUrl], ['image', 'oi', null])
+  const doc = (await storedUazapi({ messageType: 'DocumentMessage', content: { fileName: `rel\r\n${lone}atorio.pdf` }, text: `segue${lone}` })).rows[0]
+  assert.equal(doc.messageType, 'document')
+  assert.match(String(doc.mediaUrl), /^wa-file:uaz:UAZ3EB0AAA111:[A-Za-z0-9%._~!*'()-]+$/)
+})
+
+test('webhook UazAPI: o que já era ignorado continua ignorado e texto continua igual', async () => {
+  for (const patch of [{ fromMe: true }, { wasSentByApi: true }, { isGroup: true, chatid: '120363@g.us' }, { messageType: 'ReactionMessage', text: '👍' }]) {
+    const { rows, body } = await storedUazapi({ messageType: 'ImageMessage', ...patch })
+    assert.equal(rows.length, 0, JSON.stringify(patch))
+    assert.equal(body.skipped, true)
+  }
+  const text = (await storedUazapi({ messageType: 'Conversation', text: 'bom dia' })).rows[0]
+  assert.deepEqual([text.messageType, text.content, text.mediaUrl], ['text', 'bom dia', null])
+})
+
+test('webhook UazAPI: mídia com legenda comum não descadastra e legenda "pare" continua descadastrando', async () => {
+  const plain = await storedUazapi({ messageType: 'DocumentMessage', text: 'segue o contrato', content: { fileName: 'a.pdf' } })
+  assert.equal(plain.body.optedOut, undefined)
+  const stop = await storedUazapi({ messageType: 'ImageMessage', text: 'pare' })
+  assert.equal(stop.body.optedOut, true, 'opt-out por legenda no UazAPI segue como na base')
+})
+
+// ─── UazAPI: possível opt-out na legenda (revisão humana) não pode se perder ao trocar 'text' por 'document' ───
+
+const POSSIBLE_OPT_OUT = ['não quero mais receber mensagens', 'remover meu número', 'me tire da lista']
+
+test('webhook UazAPI: documento com legenda de possível descadastro vai para revisão humana (como na base, quando era text)', async () => {
+  for (const caption of POSSIBLE_OPT_OUT) {
+    const doc = await storedUazapi({ messageType: 'DocumentMessage', text: caption, content: { fileName: 'a.pdf' } })
+    assert.equal(doc.body.optOutReview, true, `documento: ${caption}`)
+    assert.equal(doc.rows[0].messageType, 'document', 'a linha segue gravada com o arquivo')
+    assert.ok(String(doc.rows[0].mediaUrl).startsWith('wa-file:uaz:'))
+    assert.ok(updates.some(u => u.patch.botPausedBy === 'revisao_possivel_optout'), 'lead pausado para revisão')
+    assert.equal(scheduledReplies, 0, 'a IA NÃO responde a quem pediu para sair')
+    // controle: texto puro (o que a base fazia com o documento) dá a mesma resposta
+    const text = await storedUazapi({ messageType: 'Conversation', text: caption })
+    assert.deepEqual(text.body, doc.body, `mesma resposta de texto: ${caption}`)
+    assert.equal(scheduledReplies, 0)
+  }
+  const wrapped = await storedUazapi({ messageType: 'DocumentWithCaptionMessage', text: 'remover meu número' })
+  assert.equal(wrapped.body.optOutReview, true)
+})
+
+test('webhook UazAPI: imagem, vídeo e figurinha com a mesma legenda seguem como na base (não eram revisados) e documento comum não é pausado', async () => {
+  for (const messageType of ['ImageMessage', 'VideoMessage', 'StickerMessage']) {
+    const media = await storedUazapi({ messageType, text: 'não quero mais receber mensagens' })
+    assert.equal(media.body.optOutReview, undefined, `${messageType}: base já não revisava`)
+    assert.equal(scheduledReplies, 1)
+  }
+  const plain = await storedUazapi({ messageType: 'DocumentMessage', text: 'segue o contrato' })
+  assert.deepEqual(plain.body, { ok: true })
+  assert.equal(scheduledReplies, 1)
+})
+
+test('webhook UazAPI: texto com mediaType de mídia continua texto e continua indo para a revisão de opt-out', async () => {
+  const link = await storedUazapi({ messageType: 'ExtendedTextMessage', mediaType: 'image', text: 'não quero mais receber mensagens' })
+  assert.equal(link.rows[0].messageType, 'text')
+  assert.equal(link.rows[0].mediaUrl, null)
+  assert.equal(link.body.optOutReview, true)
+  const doc = await storedUazapi({ messageType: 'Conversation', mediaType: 'document', text: 'oi' })
+  assert.deepEqual([doc.rows[0].messageType, doc.rows[0].mediaUrl], ['text', null])
+})

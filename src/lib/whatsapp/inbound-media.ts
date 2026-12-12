@@ -130,6 +130,74 @@ export function isFileMediaMarker(mediaUrl: string | null | undefined): boolean 
   return typeof mediaUrl === 'string' && mediaUrl.startsWith(FILE_MEDIA_PREFIX)
 }
 
+// ─── UazAPI (WhatsApp não oficial) ────────────────────────────────────────────
+// O marcador do UazAPI é `wa-file:uaz:<id codificado>[:<nome codificado>]`. O
+// segundo segmento fixo `uaz` nunca é um id da Meta (só dígitos), então
+// fileMediaId() devolve null para ele e a rota nunca manda o token da Meta para
+// o UazAPI, nem o contrário. O id do UazAPI é o `messageid` do webhook e pode
+// ter `:` (owner:id), por isso vai com encodeURIComponent. O webhook só grava o
+// marcador: o arquivo é pedido ao UazAPI (POST /message/download) sob demanda,
+// pela rota autenticada do Inbox, porque a URL do payload é um .enc criptografado.
+
+export const UAZAPI_FILE_PREFIX = `${FILE_MEDIA_PREFIX}uaz:`
+const UAZAPI_MESSAGE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/
+
+/** Tipos que o UazAPI pode gravar com marcador: os de arquivo da Meta mais áudio (o áudio da Meta usa `wa-media:`). */
+export const UAZAPI_FILE_TYPES = [...INBOUND_FILE_TYPES, 'audio'] as const
+export type UazapiFileType = typeof UAZAPI_FILE_TYPES[number]
+
+export function isUazapiFileType(value: unknown): value is UazapiFileType {
+  return typeof value === 'string' && (UAZAPI_FILE_TYPES as readonly string[]).includes(value)
+}
+
+export function isValidUazapiMessageId(value: unknown): value is string {
+  return typeof value === 'string' && UAZAPI_MESSAGE_ID.test(value)
+}
+
+/** Valor para media_url de mídia do UazAPI. Sem id seguro não há marcador. */
+export function uazapiFileMarker(id: string | null | undefined, filename?: string | null): string | null {
+  if (!isValidUazapiMessageId(id)) return null
+  const name = sanitizeFilename(filename)
+  try {
+    return name
+      ? `${UAZAPI_FILE_PREFIX}${encodeURIComponent(id)}:${encodeURIComponent(name)}`
+      : `${UAZAPI_FILE_PREFIX}${encodeURIComponent(id)}`
+  } catch {
+    return `${UAZAPI_FILE_PREFIX}${encodeURIComponent(id)}`
+  }
+}
+
+/** True para marcador do UazAPI (mesmo inválido). */
+export function isUazapiFileMarker(mediaUrl: string | null | undefined): boolean {
+  return typeof mediaUrl === 'string' && mediaUrl.startsWith(UAZAPI_FILE_PREFIX)
+}
+
+function decodeSegment(value: string): string | null {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return null
+  }
+}
+
+/** Id do UazAPI validado a partir do marcador, ou null. */
+export function uazapiFileId(mediaUrl: string | null | undefined): string | null {
+  if (!isUazapiFileMarker(mediaUrl)) return null
+  const first = (mediaUrl as string).slice(UAZAPI_FILE_PREFIX.length).split(':', 1)[0] ?? ''
+  const id = decodeSegment(first)
+  return isValidUazapiMessageId(id) ? id : null
+}
+
+/** Nome do arquivo guardado no marcador do UazAPI, já saneado, ou null. */
+export function uazapiFileName(mediaUrl: string | null | undefined): string | null {
+  if (!uazapiFileId(mediaUrl)) return null
+  const rest = (mediaUrl as string).slice(UAZAPI_FILE_PREFIX.length)
+  const sep = rest.indexOf(':')
+  if (sep < 0) return null
+  const decoded = decodeSegment(rest.slice(sep + 1))
+  return decoded === null ? null : sanitizeFilename(decoded)
+}
+
 /** Id validado a partir do marcador, ou null. */
 export function fileMediaId(mediaUrl: string | null | undefined): string | null {
   if (!isFileMediaMarker(mediaUrl)) return null
@@ -140,6 +208,7 @@ export function fileMediaId(mediaUrl: string | null | undefined): string | null 
 
 /** Nome do arquivo guardado no marcador (documento), já saneado, ou null. */
 export function fileMediaName(mediaUrl: string | null | undefined): string | null {
+  if (isUazapiFileMarker(mediaUrl)) return uazapiFileName(mediaUrl)
   if (!fileMediaId(mediaUrl)) return null
   const rest = (mediaUrl as string).slice(FILE_MEDIA_PREFIX.length)
   const sep = rest.indexOf(':')
@@ -153,7 +222,7 @@ export function fileMediaName(mediaUrl: string | null | undefined): string | nul
 
 /** Endpoint autenticado do SAC. O marcador nunca é exposto como src/href. */
 export function inboundFileUrl(messageId: number | null | undefined, mediaUrl: string | null | undefined): string | null {
-  if (typeof messageId !== 'number' || !Number.isSafeInteger(messageId) || messageId <= 0 || !fileMediaId(mediaUrl)) return null
+  if (typeof messageId !== 'number' || !Number.isSafeInteger(messageId) || messageId <= 0 || (!fileMediaId(mediaUrl) && !uazapiFileId(mediaUrl))) return null
   return `/api/inbox/messages/${messageId}/media`
 }
 
@@ -292,7 +361,7 @@ const FALLBACK_TYPE = 'application/octet-stream'
  * do grupo certo para o tipo da mensagem. SVG fica de fora porque, aberto direto
  * na nossa origem, executaria script.
  */
-export function contentTypeFor(messageType: InboundFileType, value: unknown): string {
+export function contentTypeFor(messageType: UazapiFileType, value: unknown): string {
   if (typeof value !== 'string') return FALLBACK_TYPE
   const mime = value.split(';')[0]?.trim().toLowerCase() ?? ''
   if (messageType === 'image' || messageType === 'sticker') {
@@ -300,6 +369,9 @@ export function contentTypeFor(messageType: InboundFileType, value: unknown): st
   }
   if (messageType === 'video') {
     return /^video\/[a-z0-9.+-]+$/.test(mime) ? mime : FALLBACK_TYPE
+  }
+  if (messageType === 'audio') {
+    return /^audio\/[a-z0-9.+-]+$/.test(mime) ? mime : FALLBACK_TYPE
   }
   return /^(?:application|text)\/[a-z0-9.+-]+$/.test(mime) ? mime : FALLBACK_TYPE
 }
