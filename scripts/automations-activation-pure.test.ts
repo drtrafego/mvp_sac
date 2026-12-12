@@ -1275,7 +1275,7 @@ describe('SIM: simulateActivation (função pura de 7 dias)', () => {
     const res = simulateActivation(makeSimulationInput())
     assert.deepEqual(res.notas, [
       'Simulação com uma venda de exemplo. Nenhuma mensagem real é criada nem enviada.',
-      'Cada envio pode atrasar até 5 minutos, porque o envio roda a cada 5 minutos.',
+      'Cada envio pode atrasar até 10 minutos, porque o envio roda a cada 10 minutos.',
       'Os horários seguem o horário de Brasília.',
     ])
   })

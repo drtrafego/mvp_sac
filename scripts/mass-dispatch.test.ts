@@ -250,7 +250,7 @@ test('429 cria cooldown por número e bloqueia demais jobs do mesmo meta_phone_n
 
 test('limite do executor permanece conservador', () => {
   assert.equal(MAX_JOBS_PER_RUN, 50)
-  assert.equal(estimateMaxMessagesPerHour(), 600)
+  assert.equal(estimateMaxMessagesPerHour(), 300)
 })
 
 test('upload de CSV sozinho nunca envia nem cria message_jobs', () => {

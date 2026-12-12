@@ -11,14 +11,14 @@ export const ERR_TEMPLATE_NAME_REQUIRED = 'mensagem marcada como template sem no
 
 // Quantos messageJobs 'pending' o executor processa por chamada do cron.
 // Mantido em 50 (valor já em produção antes desta mudança) porque, combinado
-// com o intervalo do cron em vercel.json (/api/cron a cada 5 min), dá um teto
-// de 600 mensagens/hora — ver estimateMaxMessagesPerHour() abaixo.
+// com o intervalo do cron em vercel.json (/api/cron a cada 10 min), dá um teto
+// de 300 mensagens/hora — ver estimateMaxMessagesPerHour() abaixo.
 export const MAX_JOBS_PER_RUN = 50
 
 // Frequência do cron /api/cron em vercel.json. Mantida aqui como
 // documentação viva: se um dos dois números mudar, atualize o outro e
 // reconfira estimateMaxMessagesPerHour().
-export const CRON_INTERVAL_MINUTES = 5
+export const CRON_INTERVAL_MINUTES = 10
 
 // Estimativa conservadora do teto de mensagens/hora do executor, assumindo
 // pior caso (todo run bate o limite de MAX_JOBS_PER_RUN). Serve de checagem

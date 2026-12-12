@@ -335,7 +335,7 @@ export function simulateActivation(input: SimulationInput): SimulationResult {
 
   const notas: string[] = [
     'Simulação com uma venda de exemplo. Nenhuma mensagem real é criada nem enviada.',
-    'Cada envio pode atrasar até 5 minutos, porque o envio roda a cada 5 minutos.',
+    'Cada envio pode atrasar até 10 minutos, porque o envio roda a cada 10 minutos.',
     'Os horários seguem o horário de Brasília.',
   ]
 

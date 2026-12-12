@@ -51,10 +51,10 @@ test('template sem nome não passa como template fora da janela', () => {
 
 test('(c) o batch por execução respeita o limite escolhido (MAX_JOBS_PER_RUN)', () => {
   assert.equal(MAX_JOBS_PER_RUN, 50)
-  assert.equal(CRON_INTERVAL_MINUTES, 5)
+  assert.equal(CRON_INTERVAL_MINUTES, 10)
   const maxPorHora = estimateMaxMessagesPerHour(MAX_JOBS_PER_RUN, CRON_INTERVAL_MINUTES)
-  assert.equal(maxPorHora, 600)
-  // Teto conservador: em pior caso (24h seguidas no limite), dá 14.400
+  assert.equal(maxPorHora, 300)
+  // Teto conservador: em pior caso (24h seguidas no limite), dá 7.200
   // mensagens/dia — abaixo do tier mais baixo de mensageria da Meta
   // (Tier 1 = 1.000 CONVERSAS únicas/24h; aqui o teto é por MENSAGEM, mais
   // restritivo ainda, de propósito, pra sobrar margem).

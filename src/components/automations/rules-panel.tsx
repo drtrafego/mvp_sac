@@ -361,7 +361,7 @@ export function RulesPanel({
       {/* Aviso fixo */}
       <div className="flex items-center gap-2 rounded-xl border border-line-subtle bg-surface-inset/70 px-3 py-2.5 text-micro text-fg-muted">
         <Clock size={14} className="shrink-0 text-fg-subtle" aria-hidden="true" />
-        <span>O envio pode atrasar até 5 minutos.</span>
+        <span>O envio pode atrasar até 10 minutos.</span>
       </div>
     </div>
   )
