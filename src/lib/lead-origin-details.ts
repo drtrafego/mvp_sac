@@ -1,0 +1,673 @@
+// Origem do lead e linha do tempo para a aba Detalhes do Atendimento SAC.
+//
+// Pedido do Gastão em 12/12/2026: "Não tá aparecendo ainda os dados dessa
+// pessoa, qual o vídeo que ela veio, qual o criativo que ela veio, enfim,
+// cadê o rastreamento disso?". O CRM antigo mostrava um bloco de origem e um
+// histórico do lead; este módulo traz o mesmo para o SAC.
+//
+// Regras deste arquivo:
+// - É puro (sem banco, sem fetch): o carregador do servidor monta a entrada e
+//   o componente só desenha o resultado. Assim dá para testar sem rede.
+// - Só mostra o que está GRAVADO. Nunca chama a Graph API do Meta.
+// - Mostrar origem errada é pior que não mostrar. Por isso:
+//   * "anúncio confirmado" exige evidência ligada ao lead: clique aceito pelo
+//     webhook (referral accepted=true) OU anúncio gravado (ID, nome ou referral
+//     do sync) + pelo menos uma mensagem RECEBIDA do contato. Tentativa que
+//     falhou ou referral recusado não confirma. O selo do chat usa a mesma regra;
+//   * a assinatura dos leads copiados com anúncio alheio (event_type
+//     nina_anuncio, nenhuma mensagem, nenhum referral) ganha aviso forte; outros
+//     leads sem conversa no SAC recebem texto neutro;
+//   * UTM é texto de link que qualquer um edita: fonte+meio pagos (lista exata)
+//     viram "UTM indica anúncio (declarado)", sem selo Pago;
+//   * origem explícita gravada (mineração, Instagram, LP, checkout...) fica no
+//     título, e o anúncio confirmado aparece em linhas próprias;
+//   * contato que só recebeu mensagem do bot é "iniciado pela empresa", não
+//     "entrou direto".
+// - Link só sai para formato conhecido do Meta (post, reel ou vídeo do
+//   Instagram/Facebook, montado de novo a partir do id) e para o Gerenciador
+//   com ids numéricos. URL de atribuição (landing, referrer) mostra só o host.
+//   Texto livre perde caracteres de controle, bidi e largura zero.
+// - O texto das mensagens do lead nunca sai daqui: só o tipo e o horário.
+
+export type LeadOriginKind =
+  | 'ctwa'
+  | 'lead_form'
+  | 'meta_ads'
+  | 'instagram_ad'
+  | 'instagram'
+  | 'landing_page'
+  | 'google_ads'
+  | 'mineracao'
+  | 'checkout'
+  | 'import'
+  | 'outreach'
+  | 'unconfirmed_ad'
+  | 'ad_mark'
+  | 'declared_ad'
+  | 'company_initiated'
+  | 'other'
+  | 'direct'
+
+export interface LeadOriginReferralEvent {
+  present: boolean | null
+  accepted: boolean | null
+  sourceType: string | null
+  hasClid: boolean | null
+  leadIsNew: boolean | null
+  occurredAt: string | null
+}
+
+export interface LeadOriginStoredReferral {
+  campaignName: string | null
+  adsetName: string | null
+  adName: string | null
+  headline: string | null
+  body: string | null
+  sourceUrl: string | null
+  sourceId: string | null
+}
+
+export interface LeadOriginInput {
+  platform: string | null
+  channel: string | null
+  eventType: string | null
+  trackingSource: string | null
+  utmMedium: string | null
+  utmCampaign: string | null
+  utmContent: string | null
+  utmTerm: string | null
+  utmPlacement: string | null
+  adsetName: string | null
+  adName: string | null
+  metaCampaignId: string | null
+  metaAdsetId: string | null
+  metaAdId: string | null
+  metaFormId: string | null
+  metaLeadgenId: string | null
+  hasGoogleClickId: boolean
+  landingPage: string | null
+  referrer: string | null
+  createdAt: string | null
+  firstContactAt: string | null
+  firstHumanMessageAt: string | null
+  firstHumanMessageChannel: string | null
+  adAccountId: string | null
+  storedReferral: LeadOriginStoredReferral | null
+  /** Primeiro registro de referral do webhook (o do primeiro contato). */
+  referralEvent: LeadOriginReferralEvent | null
+  /** Primeiro referral ACEITO (clique em anúncio comprovado), se houver. */
+  acceptedReferralAt: string | null
+  /** Existe alguma mensagem (qualquer direção) ligada ao lead ou ao telefone dele nesta empresa. */
+  hasAnyMessage: boolean
+  /** Mensagem recebida do contato, pelo mesmo vínculo do Inbox (lead_id ou telefone). */
+  hasInbound: boolean
+  /** Mensagem enviada com prova de envio (mesmo critério do Inbox). */
+  hasOutbound: boolean
+  /** O evento do clique aceito está entre as linhas carregadas no histórico. */
+  acceptedReferralInTimeline?: boolean
+}
+
+export interface LeadOriginRow {
+  key: string
+  label: string
+  value: string
+  href?: string
+  hint?: string
+}
+
+export interface LeadOriginSummary {
+  kind: LeadOriginKind
+  title: string
+  paid: boolean
+  rows: LeadOriginRow[]
+  notes: string[]
+}
+
+export type LeadTimelineKind =
+  | 'entrada'
+  | 'anuncio'
+  | 'formulario'
+  | 'mensagem'
+  | 'etapa'
+  | 'tag'
+  | 'bot'
+  | 'atendimento'
+  | 'conversao'
+  | 'integracao'
+  | 'outro'
+
+export interface LeadTimelineItem {
+  key: string
+  at: string
+  kind: LeadTimelineKind
+  title: string
+  detail?: string
+}
+
+export interface LeadOriginDetails {
+  leadId: number
+  origin: LeadOriginSummary
+  timeline: LeadTimelineItem[]
+  timelineTruncated: boolean
+}
+
+export const NO_ORIGIN_TITLE = 'Sem marca de origem (entrou direto)'
+export const UNCONFIRMED_AD_TITLE = 'Marca de anúncio sem conversa: origem não confirmada'
+export const AD_MARK_NO_CONVERSATION_TITLE = 'Marca de anúncio no cadastro (conversa fora do SAC)'
+export const AD_MARK_TITLE = 'Marca de anúncio do Meta, anúncio não identificado'
+export const COMPANY_INITIATED_TITLE = 'Contato iniciado pela empresa/bot'
+
+const MAX_TEXT = 300
+// Controles, bidi (U+202A-202E, U+2066-2069, U+200E/200F), largura zero e BOM.
+const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/g
+
+export function cleanText(value: unknown, max = MAX_TEXT): string | null {
+  if (value === null || value === undefined) return null
+  if (typeof value !== 'string' && typeof value !== 'number') return null
+  const text = String(value).replace(UNSAFE_CHARS, ' ').replace(/\s+/g, ' ').trim()
+  if (!text) return null
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
+
+export function numericId(value: unknown): string | null {
+  const text = cleanText(value, 40)
+  return text && /^\d{1,40}$/.test(text) ? text : null
+}
+
+/** Converte qualquer data vinda do banco (Date, ISO, formato do Postgres) em ISO UTC. */
+export function toIso(value: unknown): string | null {
+  if (value === null || value === undefined || value === '') return null
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString()
+  if (typeof value !== 'string') return null
+  let text = value.trim()
+  if (!text) return null
+  text = text.replace(' ', 'T')
+  // "+00" do Postgres vira "+00:00"; timestamp sem fuso é gravado em UTC.
+  text = text.replace(/([+-]\d\d)$/, '$1:00')
+  if (!/[zZ]|[+-]\d\d:?\d\d$/.test(text)) text = `${text}Z`
+  const date = new Date(text)
+  return Number.isNaN(date.getTime()) ? null : date.toISOString()
+}
+
+function parseHttpUrl(value: unknown): URL | null {
+  const text = cleanText(value, 500)
+  if (!text) return null
+  try {
+    const url = new URL(text)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    if (url.username || url.password) return null
+    return url
+  } catch {
+    return null
+  }
+}
+
+function hostIs(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`)
+}
+
+/**
+ * Link clicável só para formato conhecido do Meta, montado de novo a partir
+ * do código/ID (nada do caminho original além disso passa): post, reel ou
+ * IGTV do Instagram; post, vídeo ou reel do Facebook. Encurtadores (fb.me,
+ * fb.watch) e qualquer outro caminho não viram link.
+ */
+export function safeMetaUrl(value: unknown): string | null {
+  const url = parseHttpUrl(value)
+  if (!url || url.protocol !== 'https:') return null
+  const host = url.hostname.toLowerCase()
+  const path = url.pathname
+  if (hostIs(host, 'instagram.com')) {
+    const m = /^\/(p|reel|reels|tv)\/([A-Za-z0-9_-]{5,40})\/?$/.exec(path)
+    return m ? `https://www.instagram.com/${m[1] === 'reels' ? 'reel' : m[1]}/${m[2]}/` : null
+  }
+  if (hostIs(host, 'facebook.com')) {
+    const post = /^\/([A-Za-z0-9.]{1,80})\/(posts|videos)\/(\d{5,30}|pfbid[A-Za-z0-9]{10,80})\/?$/.exec(path)
+    if (post) return `https://www.facebook.com/${post[1]}/${post[2]}/${post[3]}/`
+    const reel = /^\/reel\/(\d{5,30})\/?$/.exec(path)
+    if (reel) return `https://www.facebook.com/reel/${reel[1]}/`
+  }
+  return null
+}
+
+/**
+ * URL de atribuição (landing page, referrer, post fora do formato conhecido)
+ * vira só o HOST, em texto: caminho, query e fragmento podem levar tokens e
+ * quem preenche o formulário controla esse valor. Caminho relativo é do
+ * próprio site.
+ */
+export function attributionUrlText(value: unknown): string | null {
+  const text = cleanText(value, 500)
+  if (!text) return null
+  if (text.startsWith('/') && !text.startsWith('//')) return 'próprio site (caminho relativo)'
+  const url = parseHttpUrl(text)
+  return url ? cleanText(url.hostname.toLowerCase(), 120) : null
+}
+
+/** Link do anúncio no Gerenciador, derivado só de ids numéricos já gravados (sem token). */
+export function adsManagerUrl(adAccountId: unknown, adId: unknown): string | null {
+  const ad = numericId(adId)
+  const rawAccount = cleanText(adAccountId, 60)
+  const account = rawAccount ? numericId(rawAccount.replace(/^act_/i, '')) : null
+  if (!ad || !account) return null
+  return `https://adsmanager.facebook.com/adsmanager/manage/ads?act=${account}&selected_ad_ids=${ad}`
+}
+
+function norm(value: string | null | undefined): string {
+  return (value || '').trim().toLowerCase()
+}
+
+// Marcas genéricas: o próprio webhook do WhatsApp as trata como "sem origem" e
+// as troca por meta_ads quando chega referral. Só elas podem virar anúncio por
+// causa de um clique registrado depois.
+const GENERIC_SOURCES = new Set(['', 'whatsapp_direto', 'whatsapp', 'whatsapp_sac', 'direto', 'direct', 'agente_ia', 'meta_messaging_unattributed'])
+const INSTAGRAM_SOURCES = new Set(['instagram', 'instagram_direct', 'ig_direct', 'ig', 'instagram_comment'])
+// Fontes cujo próprio nome é de anúncio (gravadas por integração ou seletor).
+const META_AD_SOURCES = new Set(['meta_ads', 'nina_anuncio', 'facebook_ad', 'facebook_ads'])
+const INSTAGRAM_AD_SOURCES = new Set(['instagram_ad', 'ig_ad'])
+// UTM: lista EXATA de fontes e meios pagos (nunca prefixo: "igrejaperfil" não é ig).
+const META_UTM_SOURCES = new Set(['facebook', 'fb', 'instagram', 'ig', 'meta', 'facebook_ads', 'fb_ads', 'instagram_ads', 'ig_ads', 'meta_ads', 'facebook_ad', 'instagram_ad', 'ig_ad'])
+const GOOGLE_UTM_SOURCES = new Set(['google', 'google_ads', 'googleads', 'adwords'])
+const GOOGLE_AD_SOURCES = new Set(['google_ads', 'googleads', 'adwords'])
+const PAID_MEDIUMS = new Set(['cpc', 'ppc', 'cpm', 'paid', 'paid_social', 'paidsocial', 'paid-social', 'paid_search', 'paidsearch'])
+const CHECKOUT_PLATFORMS = new Set(['hotmart', 'kiwify', 'greenn', 'zouti'])
+
+export function isAdTrackingSource(value: string | null | undefined): boolean {
+  const source = norm(value)
+  return META_AD_SOURCES.has(source) || INSTAGRAM_AD_SOURCES.has(source)
+}
+
+function idLabel(name: string | null, id: string | null): string | null {
+  if (name && id) return `${name} · ID ${id}`
+  return name || (id ? `ID ${id}` : null)
+}
+
+function platformLabel(platform: string | null): string | null {
+  const p = norm(platform)
+  if (!p) return null
+  const labels: Record<string, string> = {
+    sac: 'SAC (WhatsApp)', instagram: 'Instagram', hermes: 'Bot Hermes', import_planilha: 'Importação de planilha',
+    quiz: 'Quiz / site', hotmart: 'Hotmart', kiwify: 'Kiwify', greenn: 'Greenn', zouti: 'Zouti', meta_lead_ads: 'Meta Lead Ads',
+  }
+  return labels[p] ?? cleanText(platform, 60)
+}
+
+function hasStoredReferral(input: LeadOriginInput): boolean {
+  const r = input.storedReferral
+  return Boolean(r && (r.sourceId || r.headline || r.adName || r.campaignName))
+}
+
+type Classification = { kind: LeadOriginKind; title: string; paid: boolean }
+
+/**
+ * Regra única de "anúncio confirmado", usada pelo painel e pelo selo do chat:
+ * clique aceito pelo webhook, ou anúncio gravado no lead + mensagem recebida
+ * do contato. Mensagem só enviada (ou que falhou) não confirma.
+ */
+export function hasConfirmedAdEvidence(e: { acceptedReferral: boolean; adIdentity: boolean; hasInbound: boolean }): boolean {
+  return e.acceptedReferral || (e.adIdentity && e.hasInbound)
+}
+
+export function adEvidence(input: LeadOriginInput) {
+  const acceptedReferral = Boolean(input.acceptedReferralAt)
+  const adIdentity = Boolean(numericId(input.metaAdId) || cleanText(input.adName) || hasStoredReferral(input))
+  return { acceptedReferral, adIdentity, confirmed: hasConfirmedAdEvidence({ acceptedReferral, adIdentity, hasInbound: input.hasInbound }) }
+}
+
+/** Rede de anúncio que a UTM/marca DECLARA (sem provar). */
+function declaredAdNetwork(input: LeadOriginInput): 'Meta' | 'Google' | null {
+  const source = norm(input.trackingSource)
+  const medium = norm(input.utmMedium)
+  if (META_AD_SOURCES.has(source) || INSTAGRAM_AD_SOURCES.has(source)) return 'Meta'
+  if (META_UTM_SOURCES.has(source) && PAID_MEDIUMS.has(medium)) return 'Meta'
+  if (GOOGLE_AD_SOURCES.has(source)) return 'Google'
+  if (GOOGLE_UTM_SOURCES.has(source) && PAID_MEDIUMS.has(medium)) return 'Google'
+  return null
+}
+
+/** Complemento do título de checkout/LP quando há anúncio declarado ou confirmado. */
+function entrySuffix(input: LeadOriginInput): { suffix: string; paid: boolean } {
+  if (input.hasGoogleClickId) return { suffix: ' · clique do Google Ads (gclid)', paid: true }
+  const confirmed = adEvidence(input).confirmed
+  if (confirmed) return { suffix: ' · anúncio do Meta confirmado', paid: true }
+  const network = declaredAdNetwork(input)
+  if (network) return { suffix: ` · UTM indica anúncio do ${network} (declarado)`, paid: false }
+  return { suffix: '', paid: false }
+}
+
+function classifyExplicit(input: LeadOriginInput): Classification | null {
+  const source = norm(input.trackingSource)
+  const platform = norm(input.platform)
+  const channel = norm(input.channel)
+  const onInstagram = channel === 'instagram' || platform === 'instagram'
+  // Origem gravada à mão ou por integração própria vem antes de LP e checkout.
+  if (source.startsWith('mineracao') || source === 'nina_outreach' || source.startsWith('google_places')) return { kind: 'mineracao', title: 'Mineração / prospecção ativa', paid: false }
+  if (INSTAGRAM_SOURCES.has(source) && onInstagram) return { kind: 'instagram', title: 'Instagram (Direct ou comentário)', paid: false }
+  if (source === 'meta_messaging_unattributed' && onInstagram) return { kind: 'instagram', title: 'Instagram sem marca de anúncio', paid: false }
+  if (cleanText(input.landingPage) || platform === 'quiz') {
+    const { suffix, paid } = entrySuffix(input)
+    return { kind: 'landing_page', title: `Landing page / site${suffix}`, paid }
+  }
+  if (CHECKOUT_PLATFORMS.has(platform)) {
+    const { suffix, paid } = entrySuffix(input)
+    return { kind: 'checkout', title: `Checkout ${platformLabel(input.platform)}${suffix}`, paid }
+  }
+  if (platform === 'import_planilha') return { kind: 'import', title: 'Importação de planilha', paid: false }
+  if (source === 'brevo_external_history' || source === 'email_inbound') return { kind: 'outreach', title: 'E-mail', paid: false }
+  if (onInstagram && !source) return { kind: 'instagram', title: 'Instagram (Direct ou comentário)', paid: false }
+  return null
+}
+
+export function classifyLeadOrigin(input: LeadOriginInput): Classification {
+  const source = norm(input.trackingSource)
+  const platform = norm(input.platform)
+  const hasFormIds = Boolean(cleanText(input.metaFormId) || cleanText(input.metaLeadgenId)) || platform === 'meta_lead_ads'
+  const hasMetaIds = Boolean(numericId(input.metaAdId) || numericId(input.metaAdsetId) || numericId(input.metaCampaignId))
+  const evidence = adEvidence(input)
+
+  if (hasFormIds) return { kind: 'lead_form', title: 'Formulário de anúncio do Meta (Lead Ads)', paid: true }
+
+  const explicit = classifyExplicit(input)
+  if (explicit) return explicit
+
+  if (input.hasGoogleClickId) return { kind: 'google_ads', title: 'Google Ads (clique com gclid)', paid: true }
+
+  const network = declaredAdNetwork(input)
+  const adNamedSource = META_AD_SOURCES.has(source) || INSTAGRAM_AD_SOURCES.has(source)
+  const metaLike = adNamedSource || hasMetaIds || hasStoredReferral(input) || network === 'Meta'
+    || (GENERIC_SOURCES.has(source) && evidence.acceptedReferral)
+  if (metaLike) {
+    if (evidence.confirmed) {
+      if (evidence.acceptedReferral || hasStoredReferral(input)) return { kind: 'ctwa', title: 'Anúncio Click-to-WhatsApp (Meta)', paid: true }
+      if (INSTAGRAM_AD_SOURCES.has(source)) return { kind: 'instagram_ad', title: 'Anúncio no Instagram', paid: true }
+      return { kind: 'meta_ads', title: 'Anúncio do Meta', paid: true }
+    }
+    if (!input.hasAnyMessage && !input.referralEvent) {
+      // Assinatura dos leads copiados com anúncio alheio (empresas 292 e 3).
+      if (norm(input.eventType) === 'nina_anuncio') return { kind: 'unconfirmed_ad', title: UNCONFIRMED_AD_TITLE, paid: false }
+      return { kind: 'ad_mark', title: AD_MARK_NO_CONVERSATION_TITLE, paid: false }
+    }
+    if (!adNamedSource && !hasMetaIds && !hasStoredReferral(input) && network === 'Meta') {
+      return { kind: 'declared_ad', title: 'UTM indica anúncio do Meta (declarado)', paid: false }
+    }
+    return { kind: 'ad_mark', title: AD_MARK_TITLE, paid: false }
+  }
+  if (network === 'Google') return { kind: 'declared_ad', title: 'UTM indica anúncio do Google (declarado, sem gclid)', paid: false }
+
+  if (GENERIC_SOURCES.has(source)) {
+    if (!input.hasInbound && input.hasOutbound) return { kind: 'company_initiated', title: COMPANY_INITIATED_TITLE, paid: false }
+    return { kind: 'direct', title: NO_ORIGIN_TITLE, paid: false }
+  }
+  const sourceLabel = cleanText(input.trackingSource, 60)
+  const channelLabel = cleanText(input.channel, 20)
+  return { kind: 'other', title: `Origem registrada: ${sourceLabel}${channelLabel ? ` (conversa no ${channelLabel === 'whatsapp' ? 'WhatsApp' : channelLabel})` : ''}`, paid: false }
+}
+
+function formatDate(iso: string | null): string | null {
+  if (!iso) return null
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return null
+  return date.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })
+}
+
+export function buildLeadOriginSummary(input: LeadOriginInput): LeadOriginSummary {
+  const { kind, title, paid } = classifyLeadOrigin(input)
+  const stored = input.storedReferral
+  const rows: LeadOriginRow[] = []
+  const notes: string[] = []
+  const push = (key: string, label: string, value: string | null, extra?: Pick<LeadOriginRow, 'href' | 'hint'>) => {
+    if (value) rows.push({ key, label, value, ...(extra?.href ? { href: extra.href } : {}), ...(extra?.hint ? { hint: extra.hint } : {}) })
+  }
+  const evidence = adEvidence(input)
+  // Anúncio confirmado aparece em linhas próprias mesmo quando o título é a
+  // origem explícita (mineração, LP, checkout...).
+  const showAd = kind === 'ctwa' || kind === 'meta_ads' || kind === 'instagram_ad' || kind === 'lead_form' || evidence.confirmed
+
+  const campaign = cleanText(input.utmCampaign) || cleanText(stored?.campaignName)
+  const adset = cleanText(input.adsetName) || cleanText(stored?.adsetName)
+  const adName = cleanText(input.adName) || cleanText(stored?.adName)
+  const adId = numericId(input.metaAdId) || numericId(stored?.sourceId)
+  const headline = cleanText(stored?.headline)
+  const body = cleanText(stored?.body, 200)
+  const sourceUrl = safeMetaUrl(stored?.sourceUrl)
+  const sourceHost = sourceUrl ? null : attributionUrlText(stored?.sourceUrl)
+
+  if (showAd) {
+    push('campaign', 'Campanha', idLabel(campaign, numericId(input.metaCampaignId)))
+    push('adset', 'Conjunto', idLabel(adset, numericId(input.metaAdsetId)))
+    // No Click-to-WhatsApp direto do webhook, ad_name recebe o TÍTULO do
+    // anúncio (referral.headline): o nome interno só vem pelo sync do Hermes.
+    const adHint = evidence.acceptedReferral && !stored && input.adName ? 'Título do anúncio enviado pela Meta no clique' : undefined
+    push('ad', 'Anúncio / criativo', idLabel(adName, adId), { href: adsManagerUrl(input.adAccountId, adId) ?? undefined, hint: adHint })
+    if (headline && headline !== adName) push('headline', 'Título do anúncio', headline)
+    push('ad_body', 'Texto do anúncio', body)
+    if (sourceUrl) push('source_url', 'Post do anúncio', sourceUrl, { href: sourceUrl })
+    else push('source_url', 'Post do anúncio (link encurtado, só o domínio)', sourceHost)
+    push('form', 'Formulário (ID)', cleanText(input.metaFormId, 60))
+    push('leadgen', 'Leadgen (ID)', cleanText(input.metaLeadgenId, 60))
+  }
+
+  const utms: Array<[string, string | null]> = [
+    ['utm_source', cleanText(input.trackingSource, 80)],
+    ['utm_medium', cleanText(input.utmMedium, 80)],
+    ['utm_campaign', cleanText(input.utmCampaign, 120)],
+    ['utm_content', cleanText(input.utmContent, 120)],
+    ['utm_term', cleanText(input.utmTerm, 120)],
+  ]
+  const utmText = utms.filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(' · ')
+  push('utms', 'UTMs', utmText || null)
+  push('placement', 'Posicionamento', cleanText(input.utmPlacement, 80))
+  push('platform', 'Plataforma de entrada', platformLabel(input.platform))
+  push('channel', 'Canal da conversa', cleanText(input.channel, 40))
+  push('landing', 'Landing page', attributionUrlText(input.landingPage))
+  push('referrer', 'Veio de (referrer)', attributionUrlText(input.referrer))
+  if (input.hasGoogleClickId) push('gclid', 'Clique do Google', 'gclid recebido')
+  push('created', 'Primeira entrada no SAC', formatDate(input.createdAt))
+  const firstHuman = formatDate(input.firstHumanMessageAt)
+  push('first_human', 'Primeira mensagem do contato', firstHuman ? `${firstHuman}${input.firstHumanMessageChannel ? ` · ${cleanText(input.firstHumanMessageChannel, 30)}` : ''}` : null)
+
+  const ref = input.referralEvent
+  const utmSource = cleanText(input.trackingSource, 60)
+  if (kind === 'unconfirmed_ad') {
+    notes.push('Este lead tem marca de anúncio gravada, mas nenhuma mensagem e nenhum clique registrado. A marca pode ter vindo de sincronização antiga e não ser desta conta. Não use como origem.')
+  } else if (kind === 'ad_mark' && !input.hasAnyMessage) {
+    notes.push(`A conversa deste lead não está no SAC; a origem vem do cadastro${utmSource ? ` (utm_source=${utmSource})` : ''}, sem anúncio identificado.`)
+  } else if (kind === 'ad_mark') {
+    notes.push('A marca de origem é de anúncio do Meta, mas não há clique registrado nem anúncio gravado com mensagem do contato que confirme qual anúncio foi.')
+  }
+  if (kind === 'declared_ad' || / \(declarado/.test(title)) {
+    notes.push('A UTM é texto do link e pode ser editada por quem o compartilha. Sem ID de anúncio, clique registrado ou gclid, o anúncio não está confirmado.')
+  }
+  if (showAd || kind === 'direct' || kind === 'company_initiated' || kind === 'ad_mark') {
+    if (input.acceptedReferralAt) {
+      notes.push(`A Meta enviou a marca do anúncio no clique (referral${ref?.sourceType ? ` tipo "${cleanText(ref.sourceType, 20)}"` : ''}${ref?.hasClid ? ', com identificador de clique' : ''}).`)
+    } else if (ref && ref.present === false && ref.leadIsNew) {
+      notes.push('A Meta não enviou marca de anúncio na primeira mensagem deste contato.')
+    } else if (ref?.present && !ref.accepted) {
+      notes.push('A Meta enviou um referral, mas sem identificador de anúncio válido.')
+    }
+  }
+  const explicitKind = !['ctwa', 'meta_ads', 'instagram_ad', 'lead_form', 'direct', 'company_initiated', 'unconfirmed_ad', 'ad_mark', 'declared_ad'].includes(kind)
+  if (explicitKind && evidence.confirmed) {
+    if (input.acceptedReferralAt) {
+      notes.push(`Origem gravada mantida no título. O contato também clicou num anúncio (${formatDate(input.acceptedReferralAt)}), mostrado nas linhas acima${input.acceptedReferralInTimeline ? ' e no histórico' : '; o registro do clique é mais antigo que os eventos carregados no histórico'}.`)
+    } else {
+      notes.push('Origem gravada mantida no título. Este lead também tem anúncio gravado e mensagem do contato, mostrado nas linhas acima.')
+    }
+  }
+  if ((kind === 'ctwa' || kind === 'meta_ads') && !campaign && !adset) {
+    const onlyTitle = !sourceUrl && !sourceHost && !body
+    notes.push(onlyTitle
+      ? 'Por enquanto só temos o título e o ID do anúncio. Campanha, conjunto, vídeo e criativo completo dependem da próxima etapa (gravar os dados do anúncio no clique). Use o link do Gerenciador para ver o criativo.'
+      : 'Campanha e conjunto não vieram no clique. O SAC não consulta a Meta ao abrir a tela; eles aparecem quando a sincronização do anúncio gravar esses nomes.')
+  }
+  if (kind === 'direct') notes.push('Nenhum anúncio, formulário, landing page ou Instagram registrado para este contato.')
+  if (kind === 'company_initiated') notes.push('A conversa começou com mensagem da empresa ou do bot, e o contato ainda não respondeu. Não há marca de entrada.')
+  const src = norm(input.trackingSource)
+  if (INSTAGRAM_SOURCES.has(src) && kind !== 'instagram') notes.push('A marca de origem cita o Instagram, mas a conversa não é no Instagram.')
+
+  return { kind, title, paid, rows, notes }
+}
+
+// ─── Linha do tempo ──────────────────────────────────────────────────────────
+
+export interface LeadTimelineSources {
+  lead: { createdAt: string | null; firstContactAt: string | null; firstHumanMessageAt: string | null; firstHumanMessageChannel: string | null; originTitle: string }
+  auditEvents: Array<{ id: number; type: string; actorType: string | null; actorName: string | null; payload: unknown; occurredAt: string | null }>
+  activity: Array<{ id: number; action: string; agentName: string | null; details: unknown; createdAt: string | null }>
+  tags: Array<{ id: number; tag: string; createdBy: string | null; createdAt: string | null }>
+  messages: { firstInbound: { at: string | null; type: string | null } | null; firstOutbound: { at: string | null; sentBy: string | null } | null }
+  conversions: Array<{ id: number; target: 'meta' | 'ga4'; eventName: string; status: string; at: string | null }>
+  /** Alguma fonte veio com mais linhas que o limite (o carregador pede uma a mais). */
+  sourceTruncated?: boolean
+}
+
+const STAGE_LABELS: Record<string, string> = {
+  novo_contato: 'Novo Contato', em_atendimento: 'Em Atendimento', qualificado: 'Qualificado', agendado: 'Agendado / Reserva',
+  compareceu: 'Compareceu', fechado: 'Fechado / Ganho', perdido: 'Perdido',
+}
+
+const MESSAGE_TYPE_LABELS: Record<string, string> = {
+  text: 'texto', audio: 'áudio', ptt: 'áudio', image: 'imagem', video: 'vídeo', document: 'documento', sticker: 'figurinha',
+  location: 'localização', contacts: 'contato', reaction: 'reação', template: 'modelo', interactive: 'botão', button: 'botão',
+}
+
+function obj(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+}
+
+const AUDIT_TITLES: Record<string, [LeadTimelineKind, string]> = {
+  context_updated: ['atendimento', 'Card de contexto atualizado'],
+  assume_case: ['atendimento', 'Atendimento assumido'],
+  transfer_case: ['atendimento', 'Atendimento transferido'],
+  pause_bot: ['bot', 'Bot pausado'],
+  resume_bot: ['bot', 'Bot retomado'],
+  internal_note_added: ['atendimento', 'Nota interna adicionada'],
+  pending_rule_triggered: ['atendimento', 'Pendência aberta'],
+  pending_rule_resolved: ['atendimento', 'Pendência resolvida'],
+  opt_out_registrado: ['bot', 'Contato pediu para não receber mensagens (opt-out)'],
+  whatsapp_opted_out: ['bot', 'Contato pediu para não receber mensagens (opt-out)'],
+  lead_tags_created_with_lead: ['tag', 'Tags marcadas na criação do lead'],
+  lead_tags_bulk_updated: ['tag', 'Tags atualizadas em lote'],
+  email_received: ['mensagem', 'E-mail recebido'],
+  ai_reply_send_failed: ['bot', 'Falha ao enviar resposta do bot'],
+  whatsapp_api_blocked: ['bot', 'Envio bloqueado pela API do WhatsApp'],
+  mass_dispatch_exception_authorized: ['atendimento', 'Disparo em massa autorizado por exceção'],
+  instagram_comment_dm_pause_bypass: ['bot', 'DM de comentário enviada com bot pausado'],
+  instagram_comment_dm_blocked: ['bot', 'DM de comentário bloqueada'],
+  instagram_comment_follow_check: ['bot', 'Conferência de seguidor no Instagram'],
+  instagram_direct_keyword_pause_bypass: ['bot', 'Palavra-chave do Direct respondida com bot pausado'],
+  pix_followup_scheduled: ['conversao', 'Lembrete de Pix agendado'],
+  pix_followup_cancelled_paid: ['conversao', 'Lembrete de Pix cancelado (pago)'],
+}
+
+function auditToItem(event: LeadTimelineSources['auditEvents'][number]): LeadTimelineItem | null {
+  if (!event.occurredAt) return null
+  const payload = obj(event.payload)
+  const actor = cleanText(event.actorName, 60)
+  const by = actor && event.actorType !== 'system' ? ` (por ${actor})` : ''
+  const base = { key: `audit-${event.id}`, at: event.occurredAt }
+  if (event.type === 'whatsapp_inbound_referral_check') {
+    if (payload.accepted) return { ...base, kind: 'anuncio', title: 'Clique em anúncio Click-to-WhatsApp registrado', detail: 'A Meta mandou o referral do anúncio junto da mensagem.' }
+    if (payload.present) return { ...base, kind: 'anuncio', title: 'Referral recebido sem anúncio válido' }
+    return { ...base, kind: 'entrada', title: 'Primeira mensagem chegou sem marca de anúncio' }
+  }
+  const known = AUDIT_TITLES[event.type]
+  if (known) return { ...base, kind: known[0], title: `${known[1]}${by}` }
+  return { ...base, kind: 'outro', title: `Evento do sistema (${cleanText(event.type, 60) ?? 'sem tipo'})` }
+}
+
+const ACTIVITY_TITLES: Record<string, [LeadTimelineKind, string]> = {
+  update_lead: ['etapa', 'Dados do lead atualizados'],
+  create_lead: ['entrada', 'Lead criado'],
+  pause_bot: ['bot', 'Bot pausado'],
+  resume_bot: ['bot', 'Bot retomado'],
+  send_message: ['mensagem', 'Mensagem enviada'],
+  delete_lead: ['outro', 'Pedido de exclusão do lead'],
+  schedule_followup: ['atendimento', 'Follow-up agendado'],
+}
+
+function activityToItem(row: LeadTimelineSources['activity'][number]): LeadTimelineItem | null {
+  if (!row.createdAt) return null
+  const details = obj(row.details)
+  const by = cleanText(row.agentName, 60)
+  const suffix = by ? ` (por ${by})` : ''
+  const base = { key: `activity-${row.id}`, at: row.createdAt }
+  if (row.action === 'update_stage') {
+    const stage = cleanText(details.newStage, 40)
+    return { ...base, kind: 'etapa', title: stage ? `Etapa alterada para ${STAGE_LABELS[stage] ?? stage}${suffix}` : `Dados comerciais atualizados${suffix}` }
+  }
+  const known = ACTIVITY_TITLES[row.action]
+  if (known) return { ...base, kind: known[0], title: `${known[1]}${suffix}` }
+  return { ...base, kind: 'outro', title: `Ação registrada (${cleanText(row.action, 60) ?? 'sem tipo'})${suffix}` }
+}
+
+export const TIMELINE_LIMIT = 80
+const DEDUP_WINDOW_MS = 5_000
+
+export function buildLeadTimeline(sources: LeadTimelineSources): { items: LeadTimelineItem[]; truncated: boolean } {
+  const items: LeadTimelineItem[] = []
+  const { lead } = sources
+  if (lead.createdAt) items.push({ key: 'lead-created', at: lead.createdAt, kind: 'entrada', title: 'Entrada no SAC', detail: lead.originTitle })
+  const inboundType = cleanText(sources.messages.firstInbound?.type, 30)
+  const inboundDetail = inboundType ? `Tipo: ${MESSAGE_TYPE_LABELS[inboundType.toLowerCase()] ?? inboundType}` : undefined
+  if (lead.firstHumanMessageAt) items.push({ key: 'first-human', at: lead.firstHumanMessageAt, kind: 'mensagem', title: `Primeira mensagem do contato${lead.firstHumanMessageChannel ? ` (${cleanText(lead.firstHumanMessageChannel, 30)})` : ''}`, detail: inboundDetail })
+  else if (sources.messages.firstInbound?.at) items.push({ key: 'first-inbound', at: sources.messages.firstInbound.at, kind: 'mensagem', title: 'Primeira mensagem do contato', detail: inboundDetail })
+  if (sources.messages.firstOutbound?.at) {
+    const who = norm(sources.messages.firstOutbound.sentBy)
+    // Só é "resposta" se o contato escreveu antes; senão foi a empresa que puxou a conversa.
+    const inboundAt = sources.messages.firstInbound?.at ?? lead.firstHumanMessageAt
+    const isReply = Boolean(inboundAt) && new Date(inboundAt as string).getTime() <= new Date(sources.messages.firstOutbound.at).getTime()
+    const actor = who === 'bot' ? 'do bot' : who === 'human' ? 'de um atendente' : null
+    const title = isReply
+      ? (actor ? `Primeira resposta ${actor}` : 'Primeira resposta enviada')
+      : (actor ? `Primeira mensagem enviada (iniciada pela empresa, ${who === 'bot' ? 'bot' : 'atendente'})` : 'Primeira mensagem enviada (iniciada pela empresa)')
+    items.push({ key: 'first-outbound', at: sources.messages.firstOutbound.at, kind: 'mensagem', title })
+  }
+  const auditItems: Array<{ type: string; at: number }> = []
+  for (const event of sources.auditEvents) {
+    const item = auditToItem(event)
+    if (!item) continue
+    items.push(item)
+    auditItems.push({ type: event.type, at: new Date(item.at).getTime() })
+  }
+  for (const row of sources.activity) {
+    const item = activityToItem(row)
+    if (!item) continue
+    // A rota de pausa grava auditoria E activity log: mostra uma vez só.
+    if (row.action === 'pause_bot' || row.action === 'resume_bot') {
+      const at = new Date(item.at).getTime()
+      if (auditItems.some(a => a.type === row.action && Math.abs(a.at - at) <= DEDUP_WINDOW_MS)) continue
+    }
+    items.push(item)
+  }
+  for (const tag of sources.tags) {
+    if (!tag.createdAt) continue
+    const by = cleanText(tag.createdBy, 60)
+    items.push({ key: `tag-${tag.id}`, at: tag.createdAt, kind: 'tag', title: `Tag "${cleanText(tag.tag, 60)}" adicionada${by ? ` (por ${by})` : ''}` })
+  }
+  for (const conversion of sources.conversions) {
+    if (!conversion.at) continue
+    items.push({ key: `conv-${conversion.target}-${conversion.id}`, at: conversion.at, kind: 'conversao', title: `Conversão ${cleanText(conversion.eventName, 40)} para ${conversion.target === 'meta' ? 'a Meta' : 'o GA4'}: ${cleanText(conversion.status, 20)}` })
+  }
+  const valid = items.filter(item => !Number.isNaN(new Date(item.at).getTime()))
+  valid.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime() || a.key.localeCompare(b.key))
+  return { items: valid.slice(0, TIMELINE_LIMIT), truncated: valid.length > TIMELINE_LIMIT || Boolean(sources.sourceTruncated) }
+}
+
+export function formatTimelineDate(iso: string): string {
+  return formatDate(iso) ?? iso
+}
+
+// ─── Edição da origem no chat ────────────────────────────────────────────────
+// O bloco Detalhes só rebusca depois que o PATCH gravou: o contador
+// refreshKey sobe no 'saved', nunca no 'start'.
+
+export interface OriginEditState { value: string | null; previous: string | null; saving: boolean; refreshKey: number }
+export type OriginEditEvent = { type: 'start'; next: string } | { type: 'saved' } | { type: 'failed' }
+
+export function originEditReducer(state: OriginEditState, event: OriginEditEvent): OriginEditState {
+  if (event.type === 'start') return { ...state, previous: state.value, value: event.next, saving: true }
+  if (event.type === 'saved') return { ...state, previous: null, saving: false, refreshKey: state.refreshKey + 1 }
+  return { ...state, value: state.previous, previous: null, saving: false }
+}

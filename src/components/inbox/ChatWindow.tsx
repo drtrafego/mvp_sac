@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useReducer } from 'react'
 import {
   ArrowLeft,
   RefreshCw,
@@ -26,11 +26,14 @@ import {
   MessageSquare,
   ChevronDown,
   UserCheck,
+  Megaphone,
 } from 'lucide-react'
 import Link from 'next/link'
 import { MessageList, type InboxMessage } from './MessageBubble'
 import { ConversationAiPanel } from './ConversationAiPanel'
 import { LeadTags } from './LeadTags'
+import { LeadOrigin } from './LeadOrigin'
+import { hasConfirmedAdEvidence, isAdTrackingSource, originEditReducer } from '@/lib/lead-origin-details'
 import { TemplateVariableMapping } from '@/components/leads/TemplateVariableMapping'
 import { ChannelIcon, ChannelBadge, PlatformBadge, BotStatusPill, EmailEngagementBadge } from './ChannelBadge'
 import { SOURCE_OPTIONS } from '@/components/leads/AddLeadModal'
@@ -168,7 +171,10 @@ export function ChatWindow({
   const [editingName, setEditingName] = useState(lead.name ?? '')
   const [savingName, setSavingName] = useState(false)
   const [nameError, setNameError] = useState<string | null>(null)
-  const [originValue, setOriginValue] = useState<string | null>(lead.trackingSource)
+  // Origem editável: o bloco Detalhes só rebusca depois do PATCH gravar
+  // (refreshKey sobe no 'saved'); em erro o valor anterior volta.
+  const [originEdit, dispatchOrigin] = useReducer(originEditReducer, { value: lead.trackingSource, previous: null, saving: false, refreshKey: 0 })
+  const originValue = originEdit.value
   const [savingOrigin, setSavingOrigin] = useState(false)
   const [originError, setOriginError] = useState<string | null>(null)
 
@@ -498,8 +504,7 @@ export function ChatWindow({
 
   async function saveLeadOrigin(next: string) {
     if (savingOrigin || next === (originValue ?? '')) return
-    const previous = originValue
-    setOriginValue(next)
+    dispatchOrigin({ type: 'start', next })
     setOriginError(null)
     setSavingOrigin(true)
     try {
@@ -509,8 +514,9 @@ export function ChatWindow({
         body: JSON.stringify({ trackingSource: next }),
       })
       if (!res.ok) throw new Error('Falha ao salvar a origem')
+      dispatchOrigin({ type: 'saved' })
     } catch {
-      setOriginValue(previous)
+      dispatchOrigin({ type: 'failed' })
       setOriginError('Não foi possível salvar a origem.')
     } finally {
       setSavingOrigin(false)
@@ -926,6 +932,16 @@ export function ChatWindow({
   }
 
   const displayName = leadName || lead.phone
+  // Selo "Anúncio:" no topo: origem ATUAL (inclusive depois de editada) de
+  // anúncio E a mesma regra de anúncio confirmado do painel Detalhes: anúncio
+  // gravado no lead + mensagem recebida do contato. Mensagem só enviada não
+  // confirma (leads copiados com anúncio alheio não ganham selo).
+  const adConfirmed = hasConfirmedAdEvidence({
+    acceptedReferral: false,
+    adIdentity: Boolean(lead.adName),
+    hasInbound: Boolean(lead.lastInboundAt) || messages.some(m => m.direction === 'inbound'),
+  })
+  const adSummary = isAdTrackingSource(originValue) && adConfirmed ? lead.adName : null
   const initials = displayName.split(' ').slice(0, 2).map(n => n[0]).join('').toUpperCase()
   // Fallback genérico preservado quando a empresa ainda não tem nome de
   // agente resolvido (companies.agentDisplayName nulo), pra nunca quebrar a
@@ -1106,6 +1122,12 @@ export function ChatWindow({
           <summary className="focus-ring flex min-h-11 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 text-micro text-fg-muted">
             <ChevronDown size={15} className="studio-details-chevron shrink-0" />
             <span className="mr-auto font-semibold">Dados da conversa</span>
+            {adSummary && (
+              <span data-testid="lead-ad-summary" title={[lead.utmCampaign, lead.adsetName, lead.adName].filter(Boolean).join(' · ')} className="hidden max-w-[240px] items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-700 dark:text-amber-300 sm:inline-flex">
+                <Megaphone size={12} className="shrink-0" />
+                <span className="truncate">Anúncio: {adSummary}</span>
+              </span>
+            )}
             <span className={cn('hidden items-center gap-1.5 rounded-full border px-2 py-0.5 font-semibold sm:inline-flex', summary.state === 'resolvido' ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-line-subtle bg-surface-inset text-fg')}>
               {summary.state === 'resolvido' ? <CheckCircle2 size={12} /> : <MessageSquare size={12} />}
               {summary.stateLabel}
@@ -1831,6 +1853,9 @@ export function ChatWindow({
           {/* ── ABA 3: INFO & AUDITORIA ─────────────────────────────────────── */}
           {sidePanelTab === 'info' && (
             <div className="space-y-4">
+              {/* Origem do lead (anúncio, formulário, LP, Instagram ou direto) e histórico */}
+              <LeadOrigin leadId={lead.id} refreshKey={originEdit.refreshKey} />
+
               {/* Tags do lead */}
               <LeadTags leadId={lead.id} botPaused={botPaused} onBotPausedChange={setBotPaused} />
 
