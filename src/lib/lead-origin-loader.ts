@@ -16,6 +16,8 @@ import {
   buildLeadOriginSummary,
   buildLeadTimeline,
   cleanText,
+  parseFormData,
+  parseFormEventAnswers,
   toIso,
   type LeadOriginDetails,
   type LeadOriginInput,
@@ -31,6 +33,17 @@ type Row = Record<string, unknown>
 
 function str(value: unknown): string | null {
   return cleanText(value, 500)
+}
+
+function rawMediaUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed && trimmed.length <= 2000 ? trimmed : null
+}
+
+function mediaType(value: unknown): 'image' | 'video' | null {
+  const normalized = str(value)?.toLowerCase()
+  return normalized === 'image' || normalized === 'video' ? normalized : null
 }
 
 function num(value: unknown): number {
@@ -159,7 +172,28 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
       order by at desc nulls last, id desc
       limit ${CONVERSION_LIMIT + 1}`),
   ])
-  const sourceTruncated = auditRows.length > AUDIT_LIMIT || activityRows.length > ACTIVITY_LIMIT || tagRows.length > TAG_LIMIT || conversionRows.length > CONVERSION_LIMIT
+  const auditTruncated = auditRows.length > AUDIT_LIMIT
+  const sourceTruncated = auditTruncated || activityRows.length > ACTIVITY_LIMIT || tagRows.length > TAG_LIMIT || conversionRows.length > CONVERSION_LIMIT
+
+  const parsedForm = parseFormData(obj(lead.form_data))
+  const auditEvents = auditRows.slice(0, AUDIT_LIMIT).map(row => {
+    const type = String(row.type ?? '')
+    const payload = obj(row.payload)
+    return {
+      id: num(row.id),
+      type,
+      actorType: str(row.actor_type),
+      actorName: str(row.actor_name),
+      payload,
+      occurredAt: toIso(row.occurred_at),
+      formAnswers: type === 'lead_form_submitted' ? parseFormEventAnswers(payload) : undefined,
+    }
+  })
+  const metaLeadgenId = str(lead.meta_leadgen_id)
+  const organicFlag = metaLeadgenId ? auditEvents.find(({ type, payload }) =>
+    type === 'lead_form_submitted' && payload?.source === 'meta_leadgen'
+    && str(payload.leadgenId) === metaLeadgenId && typeof payload.isOrganic === 'boolean',
+  )?.payload?.isOrganic : null
 
   const input: LeadOriginInput = {
     platform: str(lead.platform),
@@ -177,7 +211,9 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
     metaAdsetId: str(lead.meta_adset_id) ?? str(referral?.adset_id),
     metaAdId: str(lead.meta_ad_id),
     metaFormId: str(lead.meta_form_id),
-    metaLeadgenId: str(lead.meta_leadgen_id),
+    metaLeadgenId,
+    metaFormName: str(lead.meta_form_name),
+    formIsOrganic: parsedForm.isOrganic ?? (typeof organicFlag === 'boolean' ? organicFlag : null),
     // Colunas do lead e a atribuição do quiz (raw_payload.attribution): só a presença.
     googleClickIdTypes: [
       ...(str(lead.google_click_id) || str(site?.gclid) ? ['gclid'] : []),
@@ -200,6 +236,9 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
       body: str(referral.body) ?? str(referral.texto),
       sourceUrl: str(referral.source_url) ?? str(referral.url),
       sourceId: str(referral.source_id) ?? str(referral.anuncio_id),
+      mediaType: mediaType(referral.media_type),
+      imageUrl: rawMediaUrl(referral.image_url),
+      thumbnailUrl: rawMediaUrl(referral.thumbnail_url),
     } : null,
     referralEvent: firstReferralPayload ? {
       present: typeof firstReferralPayload.present === 'boolean' ? firstReferralPayload.present : null,
@@ -227,8 +266,13 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
       firstHumanMessageAt: input.firstHumanMessageAt,
       firstHumanMessageChannel: input.firstHumanMessageChannel,
       originTitle: firstPass.title,
+      metaFormName: input.metaFormName,
+      metaFormId: input.metaFormId,
+      metaLeadgenId: input.metaLeadgenId,
+      formAnswers: parsedForm.answers,
+      formSheetName: parsedForm.sheetName,
     },
-    auditEvents: auditRows.slice(0, AUDIT_LIMIT).map(row => ({ id: num(row.id), type: String(row.type ?? ''), actorType: str(row.actor_type), actorName: str(row.actor_name), payload: obj(row.payload), occurredAt: toIso(row.occurred_at) })),
+    auditEvents,
     activity: activityRows.slice(0, ACTIVITY_LIMIT).map(row => ({ id: num(row.id), action: String(row.action ?? ''), agentName: str(row.agent_name), details: obj(row.details), createdAt: toIso(row.created_at) })),
     tags: tagRows.slice(0, TAG_LIMIT).map(row => ({ id: num(row.id), tag: String(row.tag ?? ''), createdBy: str(row.created_by), createdAt: toIso(row.created_at) })),
     messages: {
@@ -237,6 +281,7 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
     },
     conversions: conversionRows.slice(0, CONVERSION_LIMIT).map(row => ({ id: num(row.id), target: row.target === 'ga4' ? 'ga4' as const : 'meta' as const, eventName: String(row.event_name ?? ''), status: String(row.status ?? ''), at: toIso(row.at) })),
     sourceTruncated,
+    auditTruncated,
   }
   const timeline = buildLeadTimeline(sources)
   // A nota "o clique aparece no histórico" só vale se o clique sobreviveu a

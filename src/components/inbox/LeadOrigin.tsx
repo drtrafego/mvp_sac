@@ -3,7 +3,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown, ExternalLink, History, Loader2, Megaphone, RefreshCw } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { formatTimelineDate, type LeadOriginDetails, type LeadTimelineKind } from '@/lib/lead-origin-details'
+import {
+  formatTimelineDate,
+  safeMetaMediaUrl,
+  type LeadOriginCreativeMedia,
+  type LeadOriginDetails,
+  type LeadTimelineKind,
+} from '@/lib/lead-origin-details'
 
 const LOAD_ERROR = 'Não foi possível carregar a origem do lead.'
 
@@ -16,8 +22,26 @@ export function isLeadOriginDetails(value: unknown): value is LeadOriginDetails 
   if (typeof origin.kind !== 'string' || typeof origin.title !== 'string' || typeof origin.paid !== 'boolean') return false
   if (!Array.isArray(origin.rows) || !Array.isArray(origin.notes) || !Array.isArray(d.timeline)) return false
   if (origin.confirmedAdName !== null && origin.confirmedAdName !== undefined && typeof origin.confirmedAdName !== 'string') return false
+  if (origin.creativeMedia !== null && origin.creativeMedia !== undefined) {
+    if (typeof origin.creativeMedia !== 'object') return false
+    const cm = origin.creativeMedia as Record<string, unknown>
+    if (cm.mediaType !== null && cm.mediaType !== 'image' && cm.mediaType !== 'video') return false
+    if (typeof cm.thumbnailUrl !== 'string' || !safeMetaMediaUrl(cm.thumbnailUrl)) return false
+  }
   const rowsOk = origin.rows.every(r => r && typeof r === 'object' && typeof (r as Record<string, unknown>).label === 'string' && typeof (r as Record<string, unknown>).value === 'string')
-  const timelineOk = d.timeline.every(t => t && typeof t === 'object' && typeof (t as Record<string, unknown>).title === 'string' && typeof (t as Record<string, unknown>).at === 'string')
+  const timelineOk = d.timeline.every(t => {
+    if (!t || typeof t !== 'object') return false
+    const item = t as Record<string, unknown>
+    if (typeof item.title !== 'string' || typeof item.at !== 'string') return false
+    if (item.answers !== undefined) {
+      if (!Array.isArray(item.answers)) return false
+      const answersOk = item.answers.every(
+        a => a && typeof a === 'object' && typeof (a as Record<string, unknown>).label === 'string' && typeof (a as Record<string, unknown>).value === 'string',
+      )
+      if (!answersOk) return false
+    }
+    return true
+  })
   return rowsOk && timelineOk && origin.notes.every(n => typeof n === 'string')
 }
 
@@ -88,6 +112,39 @@ const KIND_DOT: Record<LeadTimelineKind, string> = {
   outro: 'bg-fg-faint',
 }
 
+export function CreativeMediaPreview({ media }: { media: LeadOriginCreativeMedia }) {
+  const safeUrl = safeMetaMediaUrl(media.thumbnailUrl)
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  if (!safeUrl) return null
+  if (failedUrl === safeUrl) {
+    return (
+      <p data-testid="lead-creative-media-fallback" className="rounded-lg border border-line-subtle bg-surface-panel px-2.5 py-2 text-[10px] text-fg-muted">
+        Miniatura expirada na Meta; use o link do Gerenciador ou do post.
+      </p>
+    )
+  }
+  return (
+    <div data-testid="lead-creative-media" className="space-y-1">
+      <div className="relative overflow-hidden rounded-lg border border-line-subtle bg-surface-panel">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={safeUrl}
+          alt={media.mediaType === 'video' ? 'Miniatura do vídeo do anúncio' : 'Imagem do criativo do anúncio'}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          onError={() => setFailedUrl(safeUrl)}
+          className="max-h-44 w-full object-cover"
+        />
+        {media.mediaType === 'video' && (
+          <span className="absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-white">
+            Vídeo
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function LeadOriginView({
   details,
   loading = false,
@@ -133,6 +190,7 @@ export function LeadOriginView({
                 <span className="shrink-0 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400">Pago</span>
               )}
             </div>
+            {details.origin.creativeMedia && <CreativeMediaPreview media={details.origin.creativeMedia} />}
             {details.origin.rows.map(row => (
               <div key={row.key} data-row={row.key}>
                 <span className="text-fg-faint block uppercase text-[9px]">{row.label}:</span>
@@ -172,6 +230,16 @@ export function LeadOriginView({
                   <div className="min-w-0">
                     <p className="text-fg font-semibold break-words">{item.title}</p>
                     {item.detail && <p className="text-fg-muted break-words">{item.detail}</p>}
+                    {item.answers && item.answers.length > 0 && (
+                      <dl className="mt-1.5 space-y-1 rounded-lg border border-line-subtle bg-surface-panel px-2.5 py-2" data-testid="lead-form-answers">
+                        {item.answers.map((answer, idx) => (
+                          <div key={`${answer.label}-${idx}`} className="text-[11px] leading-snug">
+                            <dt className="text-[10px] font-semibold uppercase tracking-wide text-fg-faint break-words">{answer.label}</dt>
+                            <dd className="text-fg break-words">{answer.value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
                     <p className="text-[10px] text-fg-faint">{formatTimelineDate(item.at)}</p>
                   </div>
                 </li>

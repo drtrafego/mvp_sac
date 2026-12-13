@@ -10,7 +10,7 @@ import Link from 'next/link'
 import { Loader2, Megaphone, MessageSquareText } from 'lucide-react'
 import { cn } from '@/lib/utils'
 export { CopyButton, copyToClipboard, phoneForCopy } from '@/components/shared/copy-button'
-import { fetchLeadOrigin, useLeadOrigin, LeadOriginView } from '@/components/inbox/LeadOrigin'
+import { CreativeMediaPreview, fetchLeadOrigin, useLeadOrigin, LeadOriginView } from '@/components/inbox/LeadOrigin'
 import type { LeadOriginDetails, LeadOriginRow } from '@/lib/lead-origin-details'
 
 export function OpenConversationLink({ leadId, compact = false }: { leadId: number; compact?: boolean }) {
@@ -35,7 +35,7 @@ export function OpenConversationLink({ leadId, compact = false }: { leadId: numb
 /** Linhas do anúncio que o selo do card resume (na ordem). */
 const AD_SUMMARY_KEYS = ['ad', 'campaign', 'adset', 'headline', 'ad_body', 'source_url']
 /** Linhas do Rastreio (só leitura, vindas da integração). */
-export const TRACKING_KEYS = ['campaign', 'adset', 'ad', 'headline', 'ad_body', 'source_url', 'placement', 'form', 'landing', 'referrer', 'utms', 'gclid', 'platform', 'channel']
+export const TRACKING_KEYS = ['campaign', 'adset', 'ad', 'headline', 'ad_body', 'source_url', 'placement', 'form_name', 'form', 'leadgen', 'landing', 'referrer', 'utms', 'gclid', 'platform', 'channel']
 
 export function pickRows(details: LeadOriginDetails | null | undefined, keys: string[]): LeadOriginRow[] {
   const rows = Array.isArray(details?.origin?.rows) ? details.origin.rows : []
@@ -180,6 +180,11 @@ export function LeadDialogOrigin({ leadId, tab }: { leadId: number; tab: 'rastre
       ) : (
         <>
           {origin.details?.origin?.title && <p className="text-body font-semibold text-fg">{origin.details.origin.title}</p>}
+          {origin.details?.origin?.creativeMedia && (
+            <div className="max-w-xs">
+              <CreativeMediaPreview media={origin.details.origin.creativeMedia} />
+            </div>
+          )}
           {rows.length ? (
             <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {rows.map(row => (

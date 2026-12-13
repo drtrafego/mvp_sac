@@ -76,6 +76,9 @@ export interface LeadOriginStoredReferral {
   body: string | null
   sourceUrl: string | null
   sourceId: string | null
+  mediaType?: 'image' | 'video' | null
+  imageUrl?: string | null
+  thumbnailUrl?: string | null
 }
 
 export interface LeadOriginInput {
@@ -95,6 +98,8 @@ export interface LeadOriginInput {
   metaAdId: string | null
   metaFormId: string | null
   metaLeadgenId: string | null
+  metaFormName?: string | null
+  formIsOrganic?: boolean | null
   hasGoogleClickId: boolean
   /** Quais identificadores do Google vieram (gclid, gbraid, wbraid): só a presença, nunca o valor. */
   googleClickIdTypes?: string[]
@@ -134,12 +139,19 @@ export interface LeadOriginRow {
   hint?: string
 }
 
+export interface LeadOriginCreativeMedia {
+  mediaType: 'image' | 'video' | null
+  thumbnailUrl: string
+}
+
 export interface LeadOriginSummary {
   kind: LeadOriginKind
   title: string
   paid: boolean
   /** Nome do anúncio confirmado (clique desta empresa que criou o lead); null se não houver. O selo do chat usa este campo. */
   confirmedAdName: string | null
+  /** Miniatura/imagem segura do criativo quando confirmado (null para leads sem evidência). */
+  creativeMedia?: LeadOriginCreativeMedia | null
   rows: LeadOriginRow[]
   notes: string[]
 }
@@ -157,12 +169,18 @@ export type LeadTimelineKind =
   | 'integracao'
   | 'outro'
 
+export interface LeadFormAnswer {
+  label: string
+  value: string
+}
+
 export interface LeadTimelineItem {
   key: string
   at: string
   kind: LeadTimelineKind
   title: string
   detail?: string
+  answers?: LeadFormAnswer[]
 }
 
 export interface LeadOriginDetails {
@@ -251,6 +269,146 @@ export function safeMetaUrl(value: unknown): string | null {
     if (reel) return `https://www.facebook.com/reel/${reel[1]}/${url.search}`
   }
   return null
+}
+
+const META_MEDIA_HOSTS = ['fbcdn.net', 'fbsbx.com', 'cdninstagram.com', 'facebook.com', 'instagram.com'] as const
+const SENSITIVE_MEDIA_PARAMS = new Set(['access_token', 'ctwa_clid', 'fbclid'])
+const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+const MAX_MEDIA_URL = 2000
+
+/**
+ * URL de imagem/miniatura de criativo: aceita apenas HTTPS sem credenciais e
+ * sem porta customizada nos CDNs da Meta. Bloqueia HTTP, javascript:, data:,
+ * hosts arbitrários (SSRF/pixel tracker externo) e remove parâmetros sensíveis.
+ */
+export function safeMetaMediaUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const raw = value.trim()
+  if (!raw || raw.length > MAX_MEDIA_URL) return null
+  if (UNSAFE_CHARS.test(raw) || LONE_SURROGATE_RE.test(raw)) return null
+  if (!/^https:\/\//i.test(raw)) return null
+  const authority = raw.slice('https://'.length).split(/[/?#]/, 1)[0] ?? ''
+  if (authority.includes('@')) return null
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return null
+  const host = url.hostname.toLowerCase()
+  if (!META_MEDIA_HOSTS.some(domain => hostIs(host, domain))) return null
+  url.hash = ''
+  for (const key of Array.from(url.searchParams.keys())) {
+    if (SENSITIVE_MEDIA_PARAMS.has(key.toLowerCase())) url.searchParams.delete(key)
+  }
+  return url.href.length <= MAX_MEDIA_URL ? url.href : null
+}
+
+const MAX_FORM_ANSWERS = 30
+
+export interface ParsedFormData {
+  answers: LeadFormAnswer[]
+  isOrganic: boolean | null
+  sheetName: string | null
+}
+
+function parseOrganicFlag(value: unknown): boolean | null {
+  if (typeof value === 'boolean') return value
+  if (typeof value !== 'string') return null
+  const v = value.trim().toLowerCase()
+  if (v === 'true' || v === '1' || v === 'yes' || v === 'sim') return true
+  if (v === 'false' || v === '0' || v === 'no' || v === 'nao' || v === 'não') return false
+  return null
+}
+
+const PRIVATE_FORM_KEY_PARTS = [
+  'tel', 'fone', 'phone', 'cel', 'whats', 'zap', 'cpf', 'cnpj', 'rg', 'doc', 'token', 'secret',
+  'senha', 'pass', 'key', 'chave', 'auth', 'cred', 'clid', 'email', 'mail', 'cartao', 'card',
+  'conta', 'pix', 'cep', 'endereco', 'address',
+]
+const PRIVATE_FORM_KEY_ALIASES = new Set(['mobile', 'landline', 'gbraid', 'wbraid', 'googleclickid'])
+// O fragmento "rg" também ocorre nesses dois rótulos de cargo.
+const FORM_ROLE_KEYS = new Set(['cargo', 'qualseucargo'])
+const FORM_EMAIL_PATTERN = /[^\s@<>(),;:"]@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/u
+const FORM_TOKEN_PATTERN = /[\p{L}\p{N}_-]{20,}/u
+
+function hasPrivateFormText(value: string): boolean {
+  const text = value.normalize('NFKC').replace(UNSAFE_CHARS, '')
+  const digitCount = text.match(/\p{Nd}/gu)?.length ?? 0
+  return digitCount >= 7 || FORM_EMAIL_PATTERN.test(text) || FORM_TOKEN_PATTERN.test(text)
+}
+
+function isDisplayableFormKey(key: string): boolean {
+  const text = key.normalize('NFKD').replace(UNSAFE_CHARS, '').trim()
+  const normalized = text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  if (!normalized || text.startsWith('_') || hasPrivateFormText(key)) return false
+  if (FORM_ROLE_KEYS.has(normalized)) return true
+  return !PRIVATE_FORM_KEY_ALIASES.has(normalized) && !PRIVATE_FORM_KEY_PARTS.some(part => normalized.includes(part))
+}
+
+function formatFormAnswerValue(value: unknown): string | null {
+  const parts = (Array.isArray(value) ? value : [value]).map(part => {
+    if (typeof part === 'boolean') return part ? 'Sim' : 'Não'
+    if (typeof part === 'string' || (typeof part === 'number' && Number.isFinite(part))) return String(part)
+    return null
+  })
+  if (!parts.every(part => part !== null)) return null
+  // Valida o valor inteiro antes de limpar. Sete dígitos espalhados pela lista também bloqueiam a resposta.
+  const raw = parts.join(', ')
+  if (raw.length > MAX_TEXT || hasPrivateFormText(raw)) return null
+  return cleanText(parts.filter(part => part.trim()).join(', '))
+}
+
+export function sanitizeFormAnswers(raw: unknown): LeadFormAnswer[] {
+  const result: LeadFormAnswer[] = []
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (result.length >= MAX_FORM_ANSWERS) break
+      const item = obj(entry)
+      const rawLabel = typeof item.label === 'string'
+        ? item.label
+        : typeof item.question === 'string'
+          ? item.question
+          : typeof item.name === 'string'
+            ? item.name
+            : null
+      if (!rawLabel || !isDisplayableFormKey(rawLabel)) continue
+      const label = cleanText(rawLabel, 120)
+      const value = formatFormAnswerValue(item.value ?? item.values)
+      if (label && value) result.push({ label, value })
+    }
+    return result
+  }
+  const map = obj(raw)
+  for (const [rawKey, rawVal] of Object.entries(map)) {
+    if (result.length >= MAX_FORM_ANSWERS) break
+    if (!isDisplayableFormKey(rawKey)) continue
+    const label = cleanText(rawKey, 120)
+    const value = formatFormAnswerValue(rawVal)
+    if (label && value) result.push({ label, value })
+  }
+  return result
+}
+
+/**
+ * Extrai respostas exibíveis e metadados controlados (`_is_organic`, `_sheet_name`)
+ * de `form_data`. Só retorna respostas que passam nas verificações de chave e valor.
+ */
+export function parseFormData(raw: unknown): ParsedFormData {
+  const data = obj(raw)
+  return {
+    answers: sanitizeFormAnswers(data),
+    isOrganic: parseOrganicFlag(data._is_organic),
+    sheetName: cleanText(data._sheet_name, 120),
+  }
+}
+
+/** Se o evento gravou respostas, uma lista vazia também é um resultado definitivo. */
+export function parseFormEventAnswers(raw: unknown): LeadFormAnswer[] | undefined {
+  const payload = obj(raw)
+  const key = ['answers', 'formData', 'form_data', 'fields'].find(key => Object.hasOwn(payload, key))
+  return key === undefined ? undefined : sanitizeFormAnswers(payload[key])
 }
 
 /**
@@ -427,11 +585,15 @@ function classifyExplicit(input: LeadOriginInput): Classification | null {
 export function classifyLeadOrigin(input: LeadOriginInput): Classification {
   const source = norm(input.trackingSource)
   const platform = norm(input.platform)
-  const hasFormIds = Boolean(cleanText(input.metaFormId) || cleanText(input.metaLeadgenId)) || platform === 'meta_lead_ads'
+  const hasFormIds = Boolean(cleanText(input.metaFormId) || cleanText(input.metaLeadgenId) || cleanText(input.metaFormName)) || platform === 'meta_lead_ads'
   const hasMetaIds = Boolean(numericId(input.metaAdId) || numericId(input.metaAdsetId) || numericId(input.metaCampaignId))
   const evidence = adEvidence(input)
 
-  if (hasFormIds) return { kind: 'lead_form', title: 'Formulário de anúncio do Meta (Lead Ads)', paid: true }
+  if (hasFormIds) {
+    return input.formIsOrganic === true
+      ? { kind: 'lead_form', title: 'Formulário do Meta (orgânico)', paid: false }
+      : { kind: 'lead_form', title: 'Formulário de anúncio do Meta (Lead Ads)', paid: true }
+  }
 
   const explicit = classifyExplicit(input)
   if (explicit) return explicit
@@ -532,9 +694,19 @@ export function buildLeadOriginSummary(input: LeadOriginInput): LeadOriginSummar
     push('ad_body', 'Texto do anúncio', body)
     if (sourceUrl) push('source_url', 'Post do anúncio', sourceUrl, { href: sourceUrl })
     else if (sourceHost) push('source_url', SHORTENER_HOSTS.has(sourceHost) ? 'Post do anúncio (link encurtado, só o domínio)' : 'Post do anúncio (só o domínio)', sourceHost)
+    push('form_name', 'Formulário', cleanText(input.metaFormName, 120))
     push('form', 'Formulário (ID)', cleanText(input.metaFormId, 60))
     push('leadgen', 'Leadgen (ID)', cleanText(input.metaLeadgenId, 60))
   }
+
+  const rawMediaType = norm(fromStored?.mediaType)
+  const mediaType: 'image' | 'video' | null = rawMediaType === 'image' || rawMediaType === 'video' ? rawMediaType : null
+  const mediaUrl = showAd && fromStored
+    ? (mediaType === 'image'
+      ? safeMetaMediaUrl(fromStored.imageUrl) ?? safeMetaMediaUrl(fromStored.thumbnailUrl)
+      : safeMetaMediaUrl(fromStored.thumbnailUrl) ?? safeMetaMediaUrl(fromStored.imageUrl))
+    : null
+  const creativeMedia: LeadOriginCreativeMedia | null = mediaUrl ? { mediaType, thumbnailUrl: mediaUrl } : null
 
   const utms: Array<[string, string | null]> = [
     ['utm_source', cleanText(input.trackingSource, 80)],
@@ -608,21 +780,41 @@ export function buildLeadOriginSummary(input: LeadOriginInput): LeadOriginSummar
 
   // O selo do chat só vale quando o TÍTULO é de anúncio (não para origem
   // explícita, Google, Instagram orgânico ou valor manual editado).
-  const adKind = kind === 'ctwa' || kind === 'meta_ads' || kind === 'instagram_ad' || kind === 'lead_form'
-  return { kind, title, paid, confirmedAdName: evidence.creative && adKind ? (adName || (adId ? `ID ${adId}` : null)) : null, rows, notes }
+  const adKind = kind === 'ctwa' || kind === 'meta_ads' || kind === 'instagram_ad' || (kind === 'lead_form' && paid)
+  return { kind, title, paid, confirmedAdName: evidence.creative && adKind ? (adName || (adId ? `ID ${adId}` : null)) : null, creativeMedia, rows, notes }
 }
 
 // ─── Linha do tempo ──────────────────────────────────────────────────────────
 
 export interface LeadTimelineSources {
-  lead: { createdAt: string | null; firstContactAt: string | null; firstHumanMessageAt: string | null; firstHumanMessageChannel: string | null; originTitle: string }
-  auditEvents: Array<{ id: number; type: string; actorType: string | null; actorName: string | null; payload: unknown; occurredAt: string | null }>
+  lead: {
+    createdAt: string | null
+    firstContactAt: string | null
+    firstHumanMessageAt: string | null
+    firstHumanMessageChannel: string | null
+    originTitle: string
+    metaFormName?: string | null
+    metaFormId?: string | null
+    metaLeadgenId?: string | null
+    formAnswers?: LeadFormAnswer[]
+    formSheetName?: string | null
+  }
+  auditEvents: Array<{
+    id: number
+    type: string
+    actorType: string | null
+    actorName: string | null
+    payload: unknown
+    occurredAt: string | null
+    formAnswers?: LeadFormAnswer[]
+  }>
   activity: Array<{ id: number; action: string; agentName: string | null; details: unknown; createdAt: string | null }>
   tags: Array<{ id: number; tag: string; createdBy: string | null; createdAt: string | null }>
   messages: { firstInbound: { at: string | null; type: string | null } | null; firstOutbound: { at: string | null; sentBy: string | null } | null }
   conversions: Array<{ id: number; target: 'meta' | 'ga4'; eventName: string; status: string; at: string | null }>
   /** Alguma fonte veio com mais linhas que o limite (o carregador pede uma a mais). */
   sourceTruncated?: boolean
+  auditTruncated?: boolean
 }
 
 const STAGE_LABELS: Record<string, string> = {
@@ -664,7 +856,32 @@ const AUDIT_TITLES: Record<string, [LeadTimelineKind, string]> = {
   pix_followup_cancelled_paid: ['conversao', 'Lembrete de Pix cancelado (pago)'],
 }
 
-function auditToItem(event: LeadTimelineSources['auditEvents'][number]): LeadTimelineItem | null {
+function formEventName(payload: Record<string, unknown>): string | null {
+  return cleanText(payload.formName, 120) ?? cleanText(payload.form_name, 120) ?? cleanText(payload.metaFormName, 120)
+}
+
+function formEventSheetName(payload: Record<string, unknown>): string | null {
+  return cleanText(payload.sheetName, 120) ?? cleanText(payload.sheet_name, 120)
+}
+
+function matchesLegacyForm(event: LeadTimelineSources['auditEvents'][number], lead: LeadTimelineSources['lead']): boolean {
+  const payload = obj(event.payload)
+  const identifiers = [
+    [cleanText(payload.leadgenId ?? payload.metaLeadgenId, 80), cleanText(lead.metaLeadgenId, 80)],
+    [cleanText(payload.formId ?? payload.metaFormId, 80), cleanText(lead.metaFormId, 80)],
+    [formEventName(payload), cleanText(lead.metaFormName, 120)],
+    [formEventSheetName(payload), cleanText(lead.formSheetName, 120)],
+  ]
+  if (identifiers.some(([submitted, stored]) => submitted && stored && submitted !== stored)) return false
+  const occurredAt = toIso(event.occurredAt)
+  return identifiers.some(([submitted, stored]) => submitted && submitted === stored)
+    || (occurredAt !== null && occurredAt === toIso(lead.createdAt))
+}
+
+function auditToItem(
+  event: LeadTimelineSources['auditEvents'][number],
+  legacyForm?: { name?: string | null; answers: LeadFormAnswer[] },
+): LeadTimelineItem | null {
   if (!event.occurredAt) return null
   const payload = obj(event.payload)
   const rawActor = cleanText(event.actorName, 60)
@@ -676,6 +893,27 @@ function auditToItem(event: LeadTimelineSources['auditEvents'][number]): LeadTim
     if (payload.accepted) return { ...base, kind: 'anuncio', title: 'Clique em anúncio Click-to-WhatsApp registrado', detail: 'A Meta mandou o referral do anúncio junto da mensagem.' }
     if (payload.present) return { ...base, kind: 'anuncio', title: 'Referral recebido sem anúncio válido' }
     return { ...base, kind: 'entrada', title: 'Primeira mensagem chegou sem marca de anúncio' }
+  }
+  if (event.type === 'lead_form_submitted') {
+    const source = norm(cleanText(payload.source, 40) ?? cleanText(payload.via, 40))
+    const sheetName = formEventSheetName(payload)
+    const isSheets = source === 'google_sheets' || source === 'sheets' || source === 'planilha' || Boolean(sheetName)
+    const formName = formEventName(payload) ?? cleanText(legacyForm?.name, 120)
+    const title = isSheets
+      ? 'Formulário enviado via Planilha Google'
+      : (formName ? `Formulário Meta enviado: ${formName}` : 'Formulário Meta enviado')
+    const detailParts = [
+      isSheets && formName ? `Formulário: ${formName}` : null,
+      sheetName ? `Planilha: ${sheetName}` : null,
+    ].filter((part): part is string => Boolean(part))
+    const answers = event.formAnswers ?? parseFormEventAnswers(payload) ?? legacyForm?.answers ?? []
+    return {
+      ...base,
+      kind: 'formulario',
+      title,
+      ...(detailParts.length ? { detail: detailParts.join(' · ') } : {}),
+      ...(answers.length ? { answers } : {}),
+    }
   }
   if (event.type === 'pipeline_stage_changed') {
     // Fatia 3: de/para gravado pelo Kanban ou pela conversa (pipeline-stage-audit.ts).
@@ -746,12 +984,34 @@ export function buildLeadTimeline(sources: LeadTimelineSources): { items: LeadTi
   // com a MESMA versão gravada (contextVersion): mostra o de/para uma vez. Sem
   // janela de tempo, que podia esconder o evento de outra gravação.
   const stageVersions = new Set(sources.auditEvents.filter(e => e.type === 'pipeline_stage_changed').map(e => obj(e.payload).contextVersion).filter(v => Number.isInteger(v)))
+  const formEvents = sources.auditEvents.filter(event => event.type === 'lead_form_submitted')
+  const fallbackAnswers = sanitizeFormAnswers(lead.formAnswers)
+  // form_data é do cadastro e pode reunir vários envios. Só vincula ao
+  // evento legado sem respostas quando há uma única submissão compatível.
+  const legacyFormEvent = !sources.auditTruncated && formEvents.length === 1 && matchesLegacyForm(formEvents[0], lead)
+    ? formEvents[0]
+    : null
   for (const event of sources.auditEvents) {
     if (event.type === 'context_updated' && isOnlyStageUpdate(event.payload) && stageVersions.has(obj(event.payload).contextVersion)) continue
-    const item = auditToItem(event)
+    const item = auditToItem(event, event === legacyFormEvent ? { name: lead.metaFormName, answers: fallbackAnswers } : undefined)
     if (!item) continue
     items.push(item)
     auditItems.push({ type: event.type, at: new Date(item.at).getTime() })
+  }
+  if (fallbackAnswers.length > 0 && formEvents.length === 0 && !sources.auditTruncated && lead.createdAt) {
+    const sheetName = cleanText(lead.formSheetName, 120)
+    const formName = cleanText(lead.metaFormName, 120)
+    const title = formName
+      ? `Formulário Meta enviado: ${formName}`
+      : (sheetName ? 'Formulário enviado via Planilha Google' : 'Formulário Meta enviado')
+    items.push({
+      key: 'lead-form-fallback',
+      at: lead.createdAt,
+      kind: 'formulario',
+      title,
+      ...(sheetName ? { detail: `Planilha: ${sheetName}` } : {}),
+      answers: fallbackAnswers,
+    })
   }
   for (const row of sources.activity) {
     const item = activityToItem(row)
