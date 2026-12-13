@@ -55,9 +55,16 @@ const CONVERSION_LIMIT = 40
 const SENT_EVIDENCE = sql.join(OUTBOUND_EVIDENCE_STATES.map(state => sql`${state}`), sql`, `)
 const OUTBOUND_SENT = sql`m.direction = 'outbound' and (m.send_state is null or m.send_state in (${SENT_EVIDENCE}))`
 
-// Mesmo vínculo do Inbox (lib/inbox-messages.ts): mensagem do lead pelo
-// lead_id, pelo telefone gravado ou pelo telefone só com dígitos (entrada
-// legada sem lead_id). Cada ramo usa o próprio índice e devolve 1 linha.
+// Vínculo do Inbox (lib/inbox-messages.ts), mais estreito no ramo do
+// telefone: mensagem do lead pelo lead_id OU entrada legada SEM lead_id, com
+// telefone válido (10 a 15 dígitos) e mesmo canal do lead. Mensagem já ligada
+// a outro lead (ex.: o lead do SAC com o mesmo telefone de um checkout) não
+// entra. Cada ramo usa o próprio índice e devolve 1 linha.
+const PHONE_OK = sql`length(regexp_replace(coalesce(r.phone, ''), '\\D', '', 'g')) between 10 and 15`
+const LEGACY = sql`m.lead_id is null and ${PHONE_OK} and coalesce(m.channel, 'whatsapp') = coalesce(r.channel, 'whatsapp')`
+const BY_PHONE = sql`m.phone = r.phone and ${LEGACY}`
+const BY_DIGITS = sql`m.phone = regexp_replace(r.phone, '\\D', '', 'g') and ${LEGACY}`
+
 function firstMessage(link: SQL, direction: SQL, extra: SQL): SQL {
   return sql`(select m.id, m.created_at, ${extra} from whatsapp_messages m
                where m.company_id = r.company_id and ${link} and ${direction}
@@ -87,19 +94,23 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
               from sac_audit_events e
              where e.company_id = r.company_id and e.lead_id = r.id and e.type = 'whatsapp_inbound_referral_check'
                and e.payload ->> 'accepted' = 'true') as accepted_referral_at,
+           (select bool_or(e.payload ->> 'leadIsNew' = 'true')
+              from sac_audit_events e
+             where e.company_id = r.company_id and e.lead_id = r.id and e.type = 'whatsapp_inbound_referral_check'
+               and e.payload ->> 'accepted' = 'true') as accepted_referral_created_lead,
            (select json_build_object('at', x.created_at, 'type', x.message_type) from (
               ${firstMessage(sql`m.lead_id = r.id`, sql`m.direction = 'inbound'`, sql`m.message_type`)}
-              union all ${firstMessage(sql`m.phone = r.phone`, sql`m.direction = 'inbound'`, sql`m.message_type`)}
-              union all ${firstMessage(sql`m.phone = regexp_replace(r.phone, '\\D', '', 'g')`, sql`m.direction = 'inbound'`, sql`m.message_type`)}
+              union all ${firstMessage(BY_PHONE, sql`m.direction = 'inbound'`, sql`m.message_type`)}
+              union all ${firstMessage(BY_DIGITS, sql`m.direction = 'inbound'`, sql`m.message_type`)}
             ) x order by x.created_at asc nulls last, x.id asc limit 1) as first_inbound,
            (select json_build_object('at', x.created_at, 'sentBy', x.sent_by) from (
               ${firstMessage(sql`m.lead_id = r.id`, OUTBOUND_SENT, sql`m.sent_by`)}
-              union all ${firstMessage(sql`m.phone = r.phone`, OUTBOUND_SENT, sql`m.sent_by`)}
-              union all ${firstMessage(sql`m.phone = regexp_replace(r.phone, '\\D', '', 'g')`, OUTBOUND_SENT, sql`m.sent_by`)}
+              union all ${firstMessage(BY_PHONE, OUTBOUND_SENT, sql`m.sent_by`)}
+              union all ${firstMessage(BY_DIGITS, OUTBOUND_SENT, sql`m.sent_by`)}
             ) x order by x.created_at asc nulls last, x.id asc limit 1) as first_outbound,
            (exists (select 1 from whatsapp_messages m where m.company_id = r.company_id and m.lead_id = r.id)
-             or exists (select 1 from whatsapp_messages m where m.company_id = r.company_id and m.phone = r.phone)
-             or exists (select 1 from whatsapp_messages m where m.company_id = r.company_id and m.phone = regexp_replace(r.phone, '\\D', '', 'g'))) as has_any_message
+             or exists (select 1 from whatsapp_messages m where m.company_id = r.company_id and ${BY_PHONE})
+             or exists (select 1 from whatsapp_messages m where m.company_id = r.company_id and ${BY_DIGITS})) as has_any_message
       from recovery_leads r
      where r.id = ${leadId} and r.company_id = ${companyId}
      limit 1`)
@@ -163,7 +174,13 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
     metaAdId: str(lead.meta_ad_id),
     metaFormId: str(lead.meta_form_id),
     metaLeadgenId: str(lead.meta_leadgen_id),
-    hasGoogleClickId: Boolean(str(lead.google_click_id) || str(lead.google_gbraid) || str(lead.google_wbraid)),
+    // Colunas do lead e a atribuição do quiz (raw_payload.attribution): só a presença.
+    googleClickIdTypes: [
+      ...(str(lead.google_click_id) || str(site?.gclid) ? ['gclid'] : []),
+      ...(str(lead.google_gbraid) || str(site?.gbraid) ? ['gbraid'] : []),
+      ...(str(lead.google_wbraid) || str(site?.wbraid) ? ['wbraid'] : []),
+    ],
+    hasGoogleClickId: false,
     landingPage: str(lead.attribution_landing_page) ?? str(site?.landing_page),
     referrer: str(lead.attribution_referrer) ?? str(site?.referrer),
     createdAt: toIso(lead.created_at),
@@ -189,12 +206,14 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
       occurredAt: toIso(firstReferral?.at),
     } : null,
     acceptedReferralAt: toIso(leadRow.accepted_referral_at),
+    firstInboundAt: firstInbound ? toIso(firstInbound.at) : null,
+    acceptedReferralCreatedLead: leadRow.accepted_referral_created_lead === true || leadRow.accepted_referral_created_lead === 't',
     hasAnyMessage: leadRow.has_any_message === true || leadRow.has_any_message === 't',
     hasInbound: Boolean(firstInbound),
     hasOutbound: Boolean(firstOutbound),
   }
-  input.acceptedReferralInTimeline = auditRows.slice(0, AUDIT_LIMIT).some(row => row.type === 'whatsapp_inbound_referral_check' && obj(row.payload)?.accepted === true)
-  const origin = buildLeadOriginSummary(input)
+  input.hasGoogleClickId = (input.googleClickIdTypes ?? []).length > 0
+  const firstPass = buildLeadOriginSummary(input)
 
   const sources: LeadTimelineSources = {
     lead: {
@@ -202,7 +221,7 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
       firstContactAt: input.firstContactAt,
       firstHumanMessageAt: input.firstHumanMessageAt,
       firstHumanMessageChannel: input.firstHumanMessageChannel,
-      originTitle: origin.title,
+      originTitle: firstPass.title,
     },
     auditEvents: auditRows.slice(0, AUDIT_LIMIT).map(row => ({ id: num(row.id), type: String(row.type ?? ''), actorType: str(row.actor_type), actorName: str(row.actor_name), payload: obj(row.payload), occurredAt: toIso(row.occurred_at) })),
     activity: activityRows.slice(0, ACTIVITY_LIMIT).map(row => ({ id: num(row.id), action: String(row.action ?? ''), agentName: str(row.agent_name), details: obj(row.details), createdAt: toIso(row.created_at) })),
@@ -215,6 +234,11 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
     sourceTruncated,
   }
   const timeline = buildLeadTimeline(sources)
+  // A nota "o clique aparece no histórico" só vale se o clique sobreviveu a
+  // TODOS os cortes (60 auditorias e 80 itens finais). O título não muda.
+  const acceptedIds = new Set(sources.auditEvents.filter(e => e.type === 'whatsapp_inbound_referral_check' && obj(e.payload)?.accepted === true).map(e => `audit-${e.id}`))
+  input.acceptedReferralInTimeline = timeline.items.some(item => acceptedIds.has(item.key))
+  const origin = buildLeadOriginSummary(input)
   return { leadId, origin, timeline: timeline.items, timelineTruncated: timeline.truncated }
 }
 

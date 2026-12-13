@@ -32,8 +32,8 @@ import Link from 'next/link'
 import { MessageList, type InboxMessage } from './MessageBubble'
 import { ConversationAiPanel } from './ConversationAiPanel'
 import { LeadTags } from './LeadTags'
-import { LeadOrigin } from './LeadOrigin'
-import { hasConfirmedAdEvidence, isAdTrackingSource, originEditReducer } from '@/lib/lead-origin-details'
+import { LeadOriginView, useLeadOrigin } from './LeadOrigin'
+import { originEditReducer } from '@/lib/lead-origin-details'
 import { TemplateVariableMapping } from '@/components/leads/TemplateVariableMapping'
 import { ChannelIcon, ChannelBadge, PlatformBadge, BotStatusPill, EmailEngagementBadge } from './ChannelBadge'
 import { SOURCE_OPTIONS } from '@/components/leads/AddLeadModal'
@@ -175,6 +175,10 @@ export function ChatWindow({
   // (refreshKey sobe no 'saved'); em erro o valor anterior volta.
   const [originEdit, dispatchOrigin] = useReducer(originEditReducer, { value: lead.trackingSource, previous: null, saving: false, refreshKey: 0 })
   const originValue = originEdit.value
+  // Origem do lead buscada AO ABRIR a conversa (uma requisição por conversa,
+  // nunca na lista) e compartilhada pelo selo do topo e pela aba Detalhes.
+  // Falha é silenciosa para o chat: sem selo, e o erro só aparece em Detalhes.
+  const leadOrigin = useLeadOrigin(lead.id, originEdit.refreshKey)
   const [savingOrigin, setSavingOrigin] = useState(false)
   const [originError, setOriginError] = useState<string | null>(null)
 
@@ -932,16 +936,11 @@ export function ChatWindow({
   }
 
   const displayName = leadName || lead.phone
-  // Selo "Anúncio:" no topo: origem ATUAL (inclusive depois de editada) de
-  // anúncio E a mesma regra de anúncio confirmado do painel Detalhes: anúncio
-  // gravado no lead + mensagem recebida do contato. Mensagem só enviada não
-  // confirma (leads copiados com anúncio alheio não ganham selo).
-  const adConfirmed = hasConfirmedAdEvidence({
-    acceptedReferral: false,
-    adIdentity: Boolean(lead.adName),
-    hasInbound: Boolean(lead.lastInboundAt) || messages.some(m => m.direction === 'inbound'),
-  })
-  const adSummary = isAdTrackingSource(originValue) && adConfirmed ? lead.adName : null
+  // Selo "Anúncio:" no topo: mesmo resultado da aba Detalhes
+  // (origin.confirmedAdName: anúncio com evidência ligada a esta empresa).
+  // Na rebusca após editar a origem o valor anterior fica até chegar o novo,
+  // sem piscar; em erro, sem selo.
+  const adSummary = leadOrigin.details?.origin.confirmedAdName ?? null
   const initials = displayName.split(' ').slice(0, 2).map(n => n[0]).join('').toUpperCase()
   // Fallback genérico preservado quando a empresa ainda não tem nome de
   // agente resolvido (companies.agentDisplayName nulo), pra nunca quebrar a
@@ -1123,7 +1122,7 @@ export function ChatWindow({
             <ChevronDown size={15} className="studio-details-chevron shrink-0" />
             <span className="mr-auto font-semibold">Dados da conversa</span>
             {adSummary && (
-              <span data-testid="lead-ad-summary" title={[lead.utmCampaign, lead.adsetName, lead.adName].filter(Boolean).join(' · ')} className="hidden max-w-[240px] items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-700 dark:text-amber-300 sm:inline-flex">
+              <span data-testid="lead-ad-summary" title={adSummary} className="hidden max-w-[240px] items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-700 dark:text-amber-300 sm:inline-flex">
                 <Megaphone size={12} className="shrink-0" />
                 <span className="truncate">Anúncio: {adSummary}</span>
               </span>
@@ -1854,7 +1853,7 @@ export function ChatWindow({
           {sidePanelTab === 'info' && (
             <div className="space-y-4">
               {/* Origem do lead (anúncio, formulário, LP, Instagram ou direto) e histórico */}
-              <LeadOrigin leadId={lead.id} refreshKey={originEdit.refreshKey} />
+              <LeadOriginView details={leadOrigin.details} loading={leadOrigin.loading} error={leadOrigin.error} onRetry={leadOrigin.retry} />
 
               {/* Tags do lead */}
               <LeadTags leadId={lead.id} botPaused={botPaused} onBotPausedChange={setBotPaused} />

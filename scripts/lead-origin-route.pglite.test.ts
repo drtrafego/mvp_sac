@@ -95,6 +95,25 @@ before(async () => {
   await db.insert(recoveryLeads).values({ id: 110, companyId: 1, phone: '5500000000110', platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'meta_ads', adName: 'Anúncio alheio', metaAdId: '120250239095140691', createdAt: new Date('2026-12-01T10:00:00Z'), rawPayload: { referral: { headline: 'Anúncio alheio', source_id: '120250239095140691' } } })
   await db.insert(whatsappMessages).values({ companyId: 1, leadId: 110, phone: '5500000000110', direction: 'outbound', content: 'x', sentBy: 'bot', sendState: 'failed', createdAt: new Date('2026-12-01T10:00:05Z') })
   await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 110, type: 'whatsapp_inbound_referral_check', actorType: 'system', payload: { present: true, accepted: false }, occurredAt: new Date('2026-12-01T10:00:01Z') })
+  // [F1.1 item 1] Criativo copiado de outra empresa + clique VÁLIDO posterior (leadIsNew=false) + mensagem recebida.
+  await db.insert(recoveryLeads).values({ id: 111, companyId: 1, phone: '5500000000111', platform: 'sac', channel: 'whatsapp', eventType: 'nina_anuncio', trackingSource: 'meta_ads', adName: 'CRIATIVO-COPIADO', metaAdId: '120250239095140691', createdAt: new Date('2026-11-01T10:00:00Z'), rawPayload: { referral: { headline: 'CRIATIVO-COPIADO', body: 'TEXTO-COPIADO', source_id: '120250239095140691' } } })
+  await db.insert(whatsappMessages).values({ companyId: 1, leadId: 111, phone: '5500000000111', direction: 'inbound', content: 'oi', sentBy: 'user', createdAt: new Date('2026-12-05T10:00:00Z') })
+  await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 111, type: 'whatsapp_inbound_referral_check', actorType: 'system', payload: { present: true, accepted: true, leadIsNew: false }, occurredAt: new Date('2026-12-05T10:00:00Z') })
+  // [F1.1 item 2] Checkout com o mesmo telefone de um lead do SAC que já conversou: não herda a conversa.
+  await db.insert(recoveryLeads).values({ id: 113, companyId: 1, phone: '5500000000113', platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'whatsapp_direto', createdAt: new Date('2026-12-01T10:00:00Z') })
+  await db.insert(whatsappMessages).values({ companyId: 1, leadId: 113, phone: '5500000000113', direction: 'inbound', content: 'oi', sentBy: 'user', createdAt: new Date('2026-12-01T10:00:00Z') })
+  await db.insert(recoveryLeads).values({ id: 112, companyId: 1, phone: '5500000000113', platform: 'kiwify', channel: 'whatsapp', eventType: 'compra_aprovada', trackingSource: 'whatsapp_direto', createdAt: new Date('2026-12-02T10:00:00Z') })
+  // Entrada legada sem lead_id, mas de outro canal: também não conta.
+  await db.insert(whatsappMessages).values({ companyId: 1, leadId: null, phone: '5500000000113', channel: 'instagram', direction: 'inbound', content: 'oi', sentBy: 'user', createdAt: new Date('2026-11-30T10:00:00Z') })
+  // [F1.1 item 3] Quiz com gclid só na atribuição do raw_payload.
+  await db.insert(recoveryLeads).values({ id: 114, companyId: 1, phone: '5500000000114', platform: 'quiz', channel: 'whatsapp', eventType: 'quiz', trackingSource: 'google_ads', createdAt: new Date('2026-12-02T10:00:00Z'), rawPayload: { attribution: { gclid: 'GCLID-SECRETO-123', landing_page: 'https://quiz.example/x' } } })
+  // [F1.1 item 4] facebook/cpc sem conversa.
+  await db.insert(recoveryLeads).values({ id: 115, companyId: 1, phone: '5500000000115', platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'facebook', utmMedium: 'cpc', createdAt: new Date('2026-12-02T10:00:00Z') })
+  // [F1.1 item 4] Mineração com clique antigo que cai no corte final de 80 itens.
+  await db.insert(recoveryLeads).values({ id: 116, companyId: 1, phone: '5500000000116', platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'mineracao_prospeccao', createdAt: new Date('2026-09-01T10:00:00Z') })
+  await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 116, type: 'whatsapp_inbound_referral_check', actorType: 'system', payload: { present: true, accepted: true, leadIsNew: false }, occurredAt: new Date('2026-09-02T10:00:00Z') })
+  for (let i = 0; i < 45; i++) await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 116, type: 'pending_rule_triggered', actorType: 'system', payload: {}, occurredAt: new Date(Date.UTC(2026, 9, 3, 0, i)) })
+  for (let i = 0; i < 40; i++) await db.insert(agentActivityLogs).values({ companyId: 1, entityType: 'lead', entityId: '116', action: 'update_lead', agentName: 'Ana', details: {}, createdAt: new Date(Date.UTC(2026, 9, 4, 0, i)) })
   // Mineração que depois clicou num anúncio: origem gravada fica.
   await db.insert(recoveryLeads).values({ id: 106, companyId: 1, phone: '5500000000106', platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'mineracao_prospeccao', createdAt: new Date('2026-11-01T10:00:00Z') })
   await db.insert(whatsappMessages).values({ companyId: 1, leadId: 106, phone: '5500000000106', direction: 'inbound', content: 'oi', sentBy: 'user', createdAt: new Date('2026-12-02T10:00:00Z') })
@@ -104,6 +123,7 @@ before(async () => {
   for (let i = 0; i < 61; i++) await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 107, type: 'pending_rule_triggered', actorType: 'system', payload: {}, occurredAt: new Date(Date.UTC(2026, 9, 2, 0, i)) })
   // Empresa 2: lead com o mesmo telefone e eventos próprios.
   await db.insert(recoveryLeads).values({ id: 201, companyId: 2, phone: '5500000000101', name: 'Outra empresa', platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'meta_ads', adName: 'Anúncio da empresa 2', metaAdId: '555555555', createdAt: new Date('2026-12-11T10:00:00Z') })
+  await db.insert(sacAuditEvents).values({ companyId: 2, leadId: 201, type: 'whatsapp_inbound_referral_check', actorType: 'system', payload: { present: true, accepted: true, leadIsNew: true }, occurredAt: new Date('2026-12-12T20:00:00Z') })
 
   await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 101, type: 'whatsapp_inbound_referral_check', actorType: 'system', actorName: 'Webhook WhatsApp', payload: { present: true, accepted: true, keys: ['source_id'], sourceType: 'ad', hasSourceId: true, hasClid: true, leadIsNew: true }, occurredAt: new Date('2026-12-12T22:16:36.589Z') })
   await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 101, type: 'ai_reply_sent', actorType: 'bot', payload: {}, occurredAt: new Date('2026-12-12T22:17:00Z') })
@@ -227,8 +247,42 @@ describe('GET /api/inbox/:leadId/origin', () => {
     const { details } = await (await get('106')).json()
     assert.equal(details.origin.kind, 'mineracao')
     assert.ok(details.origin.rows.some((r: { key: string }) => r.key === 'ad' || r.key === 'utms'))
-    assert.ok(details.origin.notes.some((n: string) => /e no histórico/.test(n)), 'clique está nas linhas carregadas')
+    assert.ok(details.origin.notes.some((n: string) => /o clique aparece no histórico/.test(n)), 'clique está na lista final')
     assert.ok(details.timeline.some((i: { title: string }) => i.title === 'Clique em anúncio Click-to-WhatsApp registrado'))
+  })
+
+  test('[F1.1 item 1] criativo copiado + clique posterior: mostra só o clique, sem criativo', async () => {
+    const { details } = await (await get('111')).json()
+    assert.equal(details.origin.kind, 'ctwa')
+    assert.equal(details.origin.title, 'Clique em anúncio Click-to-WhatsApp (criativo não confirmado)')
+    assert.equal(details.origin.confirmedAdName, null)
+    assert.ok(!/CRIATIVO-COPIADO|TEXTO-COPIADO|120250239095140691|adsmanager/.test(JSON.stringify(details.origin)))
+  })
+
+  test('[F1.1 item 2] checkout com telefone repetido não herda a conversa do lead do SAC', async () => {
+    const { details } = await (await get('112')).json()
+    assert.equal(details.origin.kind, 'checkout')
+    assert.ok(!details.timeline.some((i: { key: string }) => i.key === 'first-inbound' || i.key === 'first-human'))
+  })
+
+  test('[F1.1 item 3] gclid do quiz: presença sem valor e sem Pago', async () => {
+    const { details } = await (await get('114')).json()
+    assert.equal(details.origin.kind, 'landing_page')
+    assert.equal(details.origin.paid, false)
+    assert.equal(details.origin.rows.find((r: { key: string }) => r.key === 'gclid').value, 'gclid recebido (valor não exibido)')
+    assert.ok(!JSON.stringify(details).includes('GCLID-SECRETO'))
+  })
+
+  test('[F1.1 item 4] facebook/cpc sem conversa: UTM declarada', async () => {
+    const { details } = await (await get('115')).json()
+    assert.equal(details.origin.kind, 'declared_ad')
+  })
+
+  test('[F1.1 item 4] clique fora da lista final de 80: a nota não diz que está no histórico', async () => {
+    const { details } = await (await get('116')).json()
+    assert.equal(details.origin.kind, 'mineracao')
+    assert.ok(!details.timeline.some((i: { title: string }) => i.title === 'Clique em anúncio Click-to-WhatsApp registrado'))
+    assert.ok(details.origin.notes.some((n: string) => /ficou fora dos eventos mostrados/.test(n)))
   })
 
   test('[Codex] mais eventos que o limite: corte avisado', async () => {

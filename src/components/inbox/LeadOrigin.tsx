@@ -1,49 +1,60 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown, ExternalLink, History, Loader2, Megaphone, RefreshCw } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { formatTimelineDate, type LeadOriginDetails, type LeadTimelineKind } from '@/lib/lead-origin-details'
 
+const LOAD_ERROR = 'Não foi possível carregar a origem do lead.'
+
 /**
- * Bloco "ORIGEM DO LEAD" e "Histórico" da aba Detalhes (12/12/2026). Mesmo
- * padrão do LeadTags: busca os próprios dados em /api/inbox/[leadId]/origin
- * quando a aba abre, para não pesar o carregamento da conversa.
+ * Busca /api/inbox/[leadId]/origin. Nunca lança: erro de rede ou HTTP vira
+ * `error` (falha silenciosa para o selo do chat, mensagem só no painel).
  */
-export function LeadOrigin({ leadId, refreshKey = '' }: { leadId: number; refreshKey?: string | number }) {
+export async function fetchLeadOrigin(leadId: number, fetchImpl: typeof fetch = fetch): Promise<{ details: LeadOriginDetails | null; error: string | null }> {
+  try {
+    const response = await fetchImpl(`/api/inbox/${leadId}/origin`, { cache: 'no-store' })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) return { details: null, error: typeof data?.error === 'string' ? data.error : LOAD_ERROR }
+    return { details: data?.details ?? null, error: null }
+  } catch {
+    return { details: null, error: LOAD_ERROR }
+  }
+}
+
+/**
+ * Origem do lead, buscada UMA vez por conversa aberta (ChatWindow chama ao
+ * abrir) e de novo só quando refreshKey muda (origem editada e gravada) ou no
+ * "Tentar de novo". O mesmo resultado alimenta o selo "Anúncio:" do topo e o
+ * bloco da aba Detalhes: um fetch só. Durante a rebusca mantém o resultado
+ * anterior do mesmo lead (o selo não pisca e o Histórico aberto não fecha).
+ */
+export function useLeadOrigin(leadId: number, refreshKey: string | number = '') {
   const [attempt, setAttempt] = useState(0)
   const requestKey = `${leadId}:${refreshKey}:${attempt}`
   const [result, setResult] = useState<{ key: string; details: LeadOriginDetails | null; error: string | null } | null>(null)
 
   // setState só roda depois do await (nunca no corpo do effect) e a resposta
-  // de uma aba/lead anterior é descartada pela flag de cancelamento.
+  // de um lead anterior é descartada pela flag de cancelamento.
   useEffect(() => {
     let cancelled = false
     const key = `${leadId}:${refreshKey}:${attempt}`
-    fetch(`/api/inbox/${leadId}/origin`, { cache: 'no-store' })
-      .then(async response => {
-        const data = await response.json().catch(() => ({}))
-        if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Não foi possível carregar a origem do lead.')
-        if (!cancelled) setResult({ key, details: data.details ?? null, error: null })
-      })
-      .catch(err => {
-        if (!cancelled) setResult({ key, details: null, error: err instanceof Error ? err.message : 'Não foi possível carregar a origem do lead.' })
-      })
+    void fetchLeadOrigin(leadId).then(res => {
+      if (!cancelled) setResult({ key, ...res })
+    })
     return () => { cancelled = true }
   }, [leadId, refreshKey, attempt])
 
+  const retry = useCallback(() => setAttempt(n => n + 1), [])
   const current = result?.key === requestKey ? result : null
-  // Durante a rebusca (origem editada) mantém o que já estava na tela, do
-  // mesmo lead, em vez de desmontar o bloco e fechar o Histórico aberto.
   const stale = !current && result?.key.startsWith(`${leadId}:`) ? result.details : null
-  return (
-    <LeadOriginView
-      details={current?.details ?? stale}
-      loading={!current}
-      error={current?.error ?? null}
-      onRetry={() => setAttempt(n => n + 1)}
-    />
-  )
+  return { details: current?.details ?? stale, loading: !current, error: current?.error ?? null, retry }
+}
+
+/** Versão autônoma (busca sozinha). O ChatWindow usa useLeadOrigin + LeadOriginView para não buscar duas vezes. */
+export function LeadOrigin({ leadId, refreshKey = '' }: { leadId: number; refreshKey?: string | number }) {
+  const origin = useLeadOrigin(leadId, refreshKey)
+  return <LeadOriginView details={origin.details} loading={origin.loading} error={origin.error} onRetry={origin.retry} />
 }
 
 const KIND_DOT: Record<LeadTimelineKind, string> = {
@@ -76,6 +87,11 @@ export function LeadOriginView({
       <div className="space-y-2">
         <h4 className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-fg-subtle">
           <Megaphone size={13} /> Origem do lead
+          {loading && details && (
+            <span data-testid="lead-origin-refreshing" className="ml-1 inline-flex items-center gap-1 font-normal normal-case tracking-normal text-fg-faint">
+              <Loader2 size={11} className="animate-spin" /> atualizando...
+            </span>
+          )}
         </h4>
         {loading && !details && (
           <div className="flex items-center gap-2 rounded-xl border border-line-subtle bg-surface-inset p-3 text-micro text-fg-muted">

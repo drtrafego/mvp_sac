@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { LeadOriginView } from '../src/components/inbox/LeadOrigin'
+import { readFileSync } from 'node:fs'
+import { fetchLeadOrigin, LeadOriginView } from '../src/components/inbox/LeadOrigin'
 import {
   AD_MARK_NO_CONVERSATION_TITLE,
   COMPANY_INITIATED_TITLE,
@@ -61,7 +62,7 @@ const ACCEPTED = { present: true, accepted: true, sourceType: 'ad', hasClid: tru
 const KATIA = input({
   trackingSource: 'meta_ads', utmMedium: 'whatsapp', adName: 'Marketing sem contratar mais gente', metaAdId: '120249560963960686',
   firstHumanMessageAt: '2026-12-12T22:16:36.594Z', firstHumanMessageChannel: 'whatsapp', adAccountId: 'act_123456789',
-  referralEvent: ACCEPTED, acceptedReferralAt: ACCEPTED.occurredAt,
+  referralEvent: ACCEPTED, acceptedReferralAt: ACCEPTED.occurredAt, acceptedReferralCreatedLead: true,
 })
 
 // Assinatura dos 1.040 leads copiados (empresas 292 e 3) com o anúncio do Gramado.
@@ -102,14 +103,21 @@ test('[QA 1] lead fantasma (anúncio sem nenhuma mensagem nem clique): aviso neu
   assert.match(html, /Marca de anúncio sem conversa: origem não confirmada/)
   assert.doesNotMatch(html, />Pago</)
   assert.doesNotMatch(html, /Reserve sua mesa|Gramado|adsmanager|fb\.me|Click-to-WhatsApp/)
-  // Com clique aceito, ou com mensagem RECEBIDA do contato, o anúncio volta a ser afirmado.
-  assert.equal(buildLeadOriginSummary({ ...FANTASMA, hasAnyMessage: true, hasInbound: true }).kind, 'ctwa')
-  assert.equal(buildLeadOriginSummary({ ...FANTASMA, referralEvent: ACCEPTED, acceptedReferralAt: ACCEPTED.occurredAt }).kind, 'ctwa')
+  // Mensagem recebida não libera o criativo copiado; clique posterior mostra só o clique.
+  const talked = buildLeadOriginSummary({ ...FANTASMA, hasAnyMessage: true, hasInbound: true })
+  assert.equal(talked.kind, 'ad_mark')
+  assert.ok(!JSON.stringify(talked).includes('Reserve sua mesa'))
+  const clicked = buildLeadOriginSummary({ ...FANTASMA, hasAnyMessage: true, referralEvent: { ...ACCEPTED, leadIsNew: false }, acceptedReferralAt: ACCEPTED.occurredAt, acceptedReferralCreatedLead: false })
+  assert.equal(clicked.kind, 'ctwa')
+  assert.equal(clicked.title, 'Clique em anúncio Click-to-WhatsApp (criativo não confirmado)')
+  assert.equal(clicked.confirmedAdName, null)
+  assert.ok(!/Reserve sua mesa|Gramado|120250239095140691|adsmanager/.test(JSON.stringify(clicked)))
 })
 
-test('anúncio sincronizado pelo Hermes mostra campanha, conjunto, título, texto e post sem query', () => {
+test('anúncio do clique que criou o lead + referral do sync do MESMO anúncio: campanha, conjunto, título, texto e post', () => {
   const i = input({
-    trackingSource: 'meta_ads', utmCampaign: '[ENG] Empresários', adsetName: 'Remarketing 30d', adName: 'Criativo depoimento',
+    trackingSource: 'meta_ads', utmCampaign: '[ENG] Empresários', adsetName: 'Remarketing 30d', adName: 'Criativo depoimento', metaAdId: '120000000000000001',
+    referralEvent: ACCEPTED, acceptedReferralAt: ACCEPTED.occurredAt, acceptedReferralCreatedLead: true,
     storedReferral: { campaignName: '[ENG] Empresários', adsetName: 'Remarketing 30d', adName: 'Criativo depoimento', headline: 'Fale com a gente', body: 'Texto do anúncio', sourceUrl: 'https://www.instagram.com/reel/AbC123xyz/?igsh=SEGREDO#frag', sourceId: '120000000000000001' },
   })
   const s = buildLeadOriginSummary(i)
@@ -122,6 +130,11 @@ test('anúncio sincronizado pelo Hermes mostra campanha, conjunto, título, text
   assert.equal(byKey.headline.value, 'Fale com a gente')
   assert.equal(byKey.source_url.href, 'https://www.instagram.com/reel/AbC123xyz/')
   assert.ok(!JSON.stringify(s).includes('SEGREDO'))
+  assert.equal(s.confirmedAdName, 'Criativo depoimento')
+  // Sem clique desta empresa, o sync sozinho não mostra criativo.
+  const noClick = buildLeadOriginSummary({ ...i, referralEvent: null, acceptedReferralAt: null, acceptedReferralCreatedLead: false })
+  assert.equal(noClick.kind, 'ad_mark')
+  assert.ok(!noClick.rows.some(r => ['campaign', 'ad', 'headline', 'source_url'].includes(r.key)))
 })
 
 test('formulário do Meta (Lead Ads) tem prioridade e mostra formulário e leadgen', () => {
@@ -164,8 +177,8 @@ test('[QA 3] Instagram só quando a conversa é no Instagram; utm ig em quiz/Kiw
   assert.equal(unattributed.title, 'Instagram sem marca de anúncio')
   const ad = buildLeadOriginSummary(input({ platform: 'instagram', channel: 'instagram', trackingSource: 'instagram_ad', adName: 'Reel depoimento', metaAdId: '120000000000000009' }))
   assert.equal(buildLeadOriginSummary(input({ platform: 'instagram', channel: 'instagram', trackingSource: 'instagram_ad' })).paid, false, 'sem anúncio gravado não confirma')
-  assert.equal(ad.kind, 'instagram_ad')
-  assert.equal(ad.paid, true)
+  assert.equal(ad.kind, 'ad_mark', 'anúncio do Instagram sem clique registrado pelo webhook não confirma criativo')
+  assert.equal(ad.paid, false)
 })
 
 test('[QA 3 menor] meta_ads + utm_medium=whatsapp sem anúncio gravado nem clique não afirma anúncio', () => {
@@ -197,11 +210,11 @@ test('[R3 item 6] landing page e referrer mostram só o host, em texto, nunca li
   const html = render(details(input({ platform: 'quiz', landingPage: 'https://evil.example/phish?token=abc' })))
   assert.doesNotMatch(html, /href="https:\/\/evil/)
   assert.doesNotMatch(html, /token=abc/)
-  const g = buildLeadOriginSummary(input({ hasGoogleClickId: true }))
+  const g = buildLeadOriginSummary(input({ hasGoogleClickId: true, googleClickIdTypes: ['gbraid'] }))
   assert.equal(g.kind, 'google_ads')
-  assert.equal(g.paid, true)
-  assert.equal(g.rows.find(r => r.key === 'gclid')?.value, 'gclid recebido')
-})
+  assert.equal(g.paid, false, '[qa O1] gclid é parâmetro de link: sem selo Pago')
+  assert.equal(g.rows.find(r => r.key === 'gclid')?.value, 'gbraid recebido (valor não exibido)')
+  })
 
 test('[QA 8] caracteres bidi e de largura zero são removidos', () => {
   assert.equal(cleanText('Anúncio‮evil‬​ ok⁦x⁩﻿'), 'Anúncio evil ok x')
@@ -372,7 +385,7 @@ test('[R3 item 3] UTM paga: lista exata, sem prefixo, declarada e sem Pago; chec
   assert.equal(k.kind, 'checkout')
   assert.equal(k.title, 'Checkout Kiwify · UTM indica anúncio do Meta (declarado)')
   assert.equal(k.paid, false)
-  assert.ok(k.notes.some(n => /pode ser editada/.test(n)))
+  assert.ok(k.notes.some(n => /podem ser editados/.test(n)))
   assert.equal(buildLeadOriginSummary(input({ platform: 'kiwify', trackingSource: 'igrejaperfil', utmMedium: 'cpc' })).title, 'Checkout Kiwify')
   assert.equal(buildLeadOriginSummary(input({ platform: 'kiwify', trackingSource: 'meta', utmMedium: 'social' })).title, 'Checkout Kiwify')
   assert.equal(buildLeadOriginSummary(input({ platform: 'kiwify', trackingSource: 'meta', utmMedium: 'paid_social' })).paid, false)
@@ -395,28 +408,87 @@ test('[R3 item 4] origem explícita fica no título e o anúncio confirmado apar
   const lp = buildLeadOriginSummary({ ...KATIA, landingPage: 'https://site.example/lp' })
   assert.equal(lp.kind, 'landing_page')
   assert.equal(lp.title, 'Landing page / site · anúncio do Meta confirmado')
+  assert.equal(buildLeadOriginSummary({ ...KATIA, landingPage: 'https://site.example/lp', acceptedReferralCreatedLead: false }).title, 'Landing page / site · clique em anúncio do Meta registrado')
   const ad = lp.rows.find(r => r.key === 'ad')!
   assert.ok(ad.href?.includes('selected_ad_ids=120249560963960686'))
   const mining = { ...KATIA, trackingSource: 'mineracao_prospeccao', landingPage: 'https://site.example/lp' }
   const m = buildLeadOriginSummary({ ...mining, acceptedReferralInTimeline: true })
   assert.equal(m.kind, 'mineracao', 'mineração vence a landing page')
   assert.ok(m.rows.some(r => r.key === 'ad'))
-  assert.ok(m.notes.some(n => /mostrado nas linhas acima e no histórico/.test(n)))
+  assert.ok(m.notes.some(n => /mostrado nas linhas acima; o clique aparece no histórico/.test(n)))
   const cut = buildLeadOriginSummary({ ...mining, acceptedReferralInTimeline: false })
-  assert.ok(!cut.notes.some(n => /e no histórico/.test(n)))
-  assert.ok(cut.notes.some(n => /mais antigo que os eventos carregados/.test(n)))
+  assert.ok(!cut.notes.some(n => /aparece no histórico/.test(n)))
+  assert.ok(cut.notes.some(n => /ficou fora dos eventos mostrados no histórico/.test(n)))
 })
 
-test('[R3 item 5] anúncio confirmado exige clique aceito ou anúncio gravado + mensagem recebida; mesma regra do selo', () => {
-  assert.equal(hasConfirmedAdEvidence({ acceptedReferral: false, adIdentity: true, hasInbound: false }), false)
-  assert.equal(hasConfirmedAdEvidence({ acceptedReferral: false, adIdentity: true, hasInbound: true }), true)
-  assert.equal(hasConfirmedAdEvidence({ acceptedReferral: true, adIdentity: false, hasInbound: false }), true)
-  // Só tentativa de envio (falhou ou não) e auditoria accepted=false: não confirma.
+test('[R3 item 5 / F1.1 item 1] criativo só com clique desta empresa que criou o lead + anúncio gravado no lead', () => {
+  assert.equal(hasConfirmedAdEvidence({ acceptedReferral: true, acceptedReferralCreatedLead: true, adIdentity: true }), true)
+  assert.equal(hasConfirmedAdEvidence({ acceptedReferral: true, acceptedReferralCreatedLead: false, adIdentity: true }), false, 'clique posterior não libera criativo antigo')
+  assert.equal(hasConfirmedAdEvidence({ acceptedReferral: false, acceptedReferralCreatedLead: false, adIdentity: true }), false, 'mensagem recebida não basta')
+  assert.equal(hasConfirmedAdEvidence({ acceptedReferral: true, acceptedReferralCreatedLead: true, adIdentity: false }), false)
   const copied = { ...FANTASMA, hasAnyMessage: true, hasInbound: false, hasOutbound: false, referralEvent: { ...ACCEPTED, accepted: false, present: true } }
   const s = buildLeadOriginSummary(copied)
   assert.equal(s.kind, 'ad_mark')
   assert.equal(s.paid, false)
   assert.ok(!s.rows.some(r => r.key === 'ad' || r.key === 'headline' || r.href))
+  // Criativo copiado + mensagem recebida (era confirmado na v3): agora não.
+  const copiedTalked = buildLeadOriginSummary({ ...FANTASMA, hasAnyMessage: true, hasInbound: true, eventType: 'atendimento', adName: 'Reserve sua mesa' })
+  assert.equal(copiedTalked.kind, 'ad_mark')
+  assert.equal(copiedTalked.confirmedAdName, null)
+  assert.ok(copiedTalked.notes.some(n => /criativo não é mostrado/.test(n)))
+  // Só o clique (sem título/ID): mostra o clique, sem criativo.
+  const onlyClick = buildLeadOriginSummary(input({ trackingSource: 'whatsapp_direto', referralEvent: { ...ACCEPTED, leadIsNew: false }, acceptedReferralAt: ACCEPTED.occurredAt }))
+  assert.equal(onlyClick.kind, 'ctwa')
+  assert.ok(onlyClick.notes.some(n => /não mandou o título nem o ID/.test(n)))
+})
+
+test('[F1.1 item 1] anúncio gravado só amarra o criativo quando a conversa começou junto com o cadastro', () => {
+  const gramado = input({
+    trackingSource: 'meta_ads', eventType: 'nina_anuncio', adName: 'Reserve sua mesa', metaAdId: '120250239095140691', createdAt: '2026-11-20T22:32:31Z', firstInboundAt: '2026-11-20T22:32:50Z',
+    storedReferral: { campaignName: null, adsetName: null, adName: null, headline: 'Reserve sua mesa', body: 'Gramado', sourceUrl: null, sourceId: '120250239095140691' },
+  })
+  const own = buildLeadOriginSummary(gramado)
+  assert.equal(own.kind, 'ctwa')
+  assert.equal(own.confirmedAdName, 'Reserve sua mesa')
+  // Mesma cópia, mas a primeira mensagem chegou dias depois do cadastro: não amarra.
+  const late = buildLeadOriginSummary({ ...gramado, firstInboundAt: '2026-11-23T10:00:00Z' })
+  assert.equal(late.kind, 'ad_mark')
+  assert.equal(late.confirmedAdName, null)
+  // Referral de OUTRO anúncio que o gravado no lead: não amarra.
+  assert.equal(buildLeadOriginSummary({ ...gramado, storedReferral: { ...gramado.storedReferral!, sourceId: '999' } }).confirmedAdName, null)  // Instagram: o webhook do Instagram grava o anúncio na criação, junto da DM.
+  const ig = buildLeadOriginSummary(input({ platform: 'instagram', channel: 'instagram', trackingSource: 'instagram_ad', adName: 'Reel depoimento', metaAdId: '120000000000000009', createdAt: '2026-12-01T10:00:00Z', firstInboundAt: '2026-12-01T10:00:02Z' }))
+  assert.equal(ig.kind, 'instagram_ad')
+  assert.equal(ig.paid, true)
+})
+
+test('[F1.1 item 4] facebook/cpc sem conversa sai como UTM declarada, não "marca no cadastro"', () => {
+  const s = buildLeadOriginSummary(input({ trackingSource: 'facebook', utmMedium: 'cpc', hasAnyMessage: false, hasInbound: false, hasOutbound: false }))
+  assert.equal(s.kind, 'declared_ad')
+  assert.equal(s.title, 'UTM indica anúncio do Meta (declarado)')
+})
+
+test('[F1.1 item 3 / qa O1] gclid do quiz: só presença, sem valor e sem Pago; LP continua LP', () => {
+  const s = buildLeadOriginSummary(input({ platform: 'quiz', trackingSource: 'google_ads', hasGoogleClickId: true, googleClickIdTypes: ['gclid', 'wbraid'] }))
+  assert.equal(s.kind, 'landing_page')
+  assert.equal(s.title, 'Landing page / site · gclid recebido (Google Ads declarado)')
+  assert.equal(s.paid, false)
+  assert.equal(s.rows.find(r => r.key === 'gclid')?.value, 'gclid, wbraid recebido (valor não exibido)')
+})
+
+test('[qa O2] "link encurtado" só para encurtador real', () => {
+  const base = { ...KATIA, storedReferral: { campaignName: null, adsetName: null, adName: null, headline: null, body: null, sourceUrl: 'https://fb.me/abc', sourceId: '120249560963960686' } }
+  assert.equal(buildLeadOriginSummary(base).rows.find(r => r.key === 'source_url')?.label, 'Post do anúncio (link encurtado, só o domínio)')
+  const other = { ...base, storedReferral: { ...base.storedReferral, sourceUrl: 'https://www.facebook.com/convite/TOKEN' } }
+  const row = buildLeadOriginSummary(other).rows.find(r => r.key === 'source_url')!
+  assert.equal(row.label, 'Post do anúncio (só o domínio)')
+  assert.equal(row.value, 'www.facebook.com')
+})
+
+test('[qa O3] rebusca mostra indicador sem apagar o bloco', () => {
+  const html = renderToStaticMarkup(<LeadOriginView details={details(KATIA)} loading />)
+  assert.match(html, /data-testid="lead-origin-refreshing"/)
+  assert.match(html, /Marketing sem contratar mais gente/)
+  assert.doesNotMatch(render(details(KATIA)), /lead-origin-refreshing/)
 })
 
 test('[R3 item 7] primeiro envio sem mensagem do contato antes não é "resposta"', () => {
@@ -426,4 +498,27 @@ test('[R3 item 7] primeiro envio sem mensagem do contato antes não é "resposta
   assert.equal(before.items.find(i => i.key === 'first-outbound')!.title, 'Primeira mensagem enviada (iniciada pela empresa, atendente)')
   const reply = buildLeadTimeline(sources({ messages: { firstInbound: { at: '2026-12-12T09:00:00Z', type: 'text' }, firstOutbound: { at: '2026-12-12T10:00:00Z', sentBy: 'bot' } } }))
   assert.equal(reply.items.find(i => i.key === 'first-outbound')!.title, 'Primeira resposta do bot')
+})
+
+test('[F1.1 coordenação] busca da origem nunca derruba o chat: erro HTTP ou de rede vira erro silencioso', async () => {
+  const ok = await fetchLeadOrigin(7, (async () => new Response(JSON.stringify({ details: { leadId: 7 } }), { status: 200 })) as typeof fetch)
+  assert.deepEqual(ok, { details: { leadId: 7 }, error: null })
+  const http = await fetchLeadOrigin(7, (async () => new Response('{"error":"Sem sessão."}', { status: 401 })) as typeof fetch)
+  assert.deepEqual(http, { details: null, error: 'Sem sessão.' })
+  const html = await fetchLeadOrigin(7, (async () => new Response('<html>', { status: 502 })) as typeof fetch)
+  assert.equal(html.details, null)
+  const net = await fetchLeadOrigin(7, (async () => { throw new TypeError('Failed to fetch') }) as typeof fetch)
+  assert.equal(net.details, null)
+  assert.ok(net.error)
+})
+
+test('[F1.1 coordenação] selo ao abrir a conversa e aba Detalhes usam UMA busca compartilhada', () => {
+  const chat = readFileSync(new URL('../src/components/inbox/ChatWindow.tsx', import.meta.url), 'utf8')
+  const origin = readFileSync(new URL('../src/components/inbox/LeadOrigin.tsx', import.meta.url), 'utf8')
+  assert.equal(chat.match(/useLeadOrigin\(/g)?.length, 1, 'o chat chama o hook uma vez')
+  assert.doesNotMatch(chat, /<LeadOrigin[\s>]/, 'a aba Detalhes não monta o componente que busca sozinho')
+  assert.match(chat, /<LeadOriginView details=\{leadOrigin\.details\}/)
+  assert.match(chat, /const adSummary = leadOrigin\.details\?\.origin\.confirmedAdName/)
+  assert.doesNotMatch(chat, /\/origin`/, 'o chat não faz fetch próprio da rota')
+  assert.equal(origin.match(/\/api\/inbox\/\$\{leadId\}\/origin/g)?.length, 1, 'um único ponto de fetch')
 })
