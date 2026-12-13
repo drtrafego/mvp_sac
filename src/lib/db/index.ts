@@ -167,6 +167,484 @@ export async function consolidateAutonomiaCompany(client: any): Promise<void> {
   }
 }
 
+export type SchemaSqlClient = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>
+
+const CRM_PARITY_REQUIRED_COLUMNS: ReadonlyArray<readonly ['recovery_leads' | 'settings', string]> = [
+  ['recovery_leads', 'job_title'],
+  ['recovery_leads', 'follow_up_has_time'],
+  ['recovery_leads', 'ctwa_clid'],
+  ['recovery_leads', 'ad_attribution_synced_at'],
+  ['recovery_leads', 'ad_attribution_attempts'],
+  ['recovery_leads', 'ad_attribution_last_error'],
+  ['recovery_leads', 'meta_form_id'],
+  ['recovery_leads', 'meta_leadgen_id'],
+  ['recovery_leads', 'meta_form_name'],
+  ['recovery_leads', 'form_data'],
+  ['settings', 'meta_page_access_token'],
+  ['settings', 'meta_leadgen_verify_token'],
+]
+
+function isLockTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  if ((err as { code?: unknown }).code === '55P03') return true
+  const causeCode = (err as { cause?: { code?: unknown } }).cause?.code
+  if (causeCode === '55P03') return true
+  const message = err instanceof Error ? err.message : String((err as { message?: unknown }).message ?? '')
+  return /lock timeout/i.test(message)
+}
+
+async function queryExistingCrmParityColumns(client: SchemaSqlClient): Promise<Set<string>> {
+  const existingRows = (await client`
+    SELECT table_name, column_name
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND (
+        (table_name = 'recovery_leads' AND column_name IN (
+          'job_title',
+          'follow_up_has_time',
+          'ctwa_clid',
+          'ad_attribution_synced_at',
+          'ad_attribution_attempts',
+          'ad_attribution_last_error',
+          'meta_form_id',
+          'meta_leadgen_id',
+          'meta_form_name',
+          'form_data'
+        ))
+        OR (table_name = 'settings' AND column_name IN (
+          'meta_page_access_token',
+          'meta_leadgen_verify_token'
+        ))
+      )
+  `) as Array<{ table_name: string; column_name: string }>
+  return new Set((existingRows ?? []).map(row => `${row.table_name}.${row.column_name}`))
+}
+
+const CRM_PARITY_COLUMNS_MAX_ATTEMPTS = 4
+const CRM_PARITY_COLUMNS_BACKOFF_MS: readonly number[] = [500, 1000, 2000]
+
+const defaultColumnRetrySleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+
+// ─── Paridade de CRM — etapa CRÍTICA (colunas exigidas por SELECT * do Drizzle) ─
+// 1. Consulta rápida somente leitura em information_schema.columns fixando
+//    table_schema = 'public': se todas as 12 colunas já existem, retorna sem
+//    emitir nenhum ALTER TABLE nem pedir lock.
+// 2. Se faltar alguma coluna, executa uma única transação (DO $$) com
+//    SET LOCAL lock_timeout = '3s' ANTES do pg_advisory_xact_lock (para que a
+//    própria espera pelo advisory lock respeite o timeout), revalidando
+//    information_schema.columns (table_schema = 'public') DENTRO da mesma
+//    transação antes de cada ALTER TABLE public.*.
+// 3. Se estourar lock_timeout (55P03), reconsulta o catálogo:
+//    - Se TODAS as 12 colunas já existem (outra instância concluiu), retorna
+//      sem novo DDL.
+//    - Se ainda faltam colunas, repete a tentativa completa (até 4 tentativas
+//      com backoff curto [500, 1000, 2000] ms). Se mesmo assim faltarem
+//      colunas, rejeita a promessa para limpar _migrationPromise e permitir
+//      retentativa na chamada seguinte (nunca memoriza sucesso faltando coluna).
+export async function ensureCrmParityColumns(
+  client: SchemaSqlClient,
+  options?: {
+    maxAttempts?: number
+    backoffMs?: readonly number[]
+    sleep?: (ms: number) => Promise<void>
+  },
+): Promise<void> {
+  const maxAttempts = Math.max(1, options?.maxAttempts ?? CRM_PARITY_COLUMNS_MAX_ATTEMPTS)
+  const backoffMs = options?.backoffMs ?? CRM_PARITY_COLUMNS_BACKOFF_MS
+  const sleep = options?.sleep ?? defaultColumnRetrySleep
+
+  const hasAllRequired = (existing: Set<string>) =>
+    CRM_PARITY_REQUIRED_COLUMNS.every(([table, col]) => existing.has(`${table}.${col}`))
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const existing = await queryExistingCrmParityColumns(client)
+    if (hasAllRequired(existing)) return
+
+    try {
+      await client`
+        DO $$
+        BEGIN
+          SET LOCAL lock_timeout = '3s';
+          PERFORM pg_advisory_xact_lock(hashtext('sac_crm_parity_columns_v1'));
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'recovery_leads' AND column_name = 'job_title'
+          ) THEN
+            ALTER TABLE public.recovery_leads ADD COLUMN IF NOT EXISTS job_title text;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'recovery_leads' AND column_name = 'follow_up_has_time'
+          ) THEN
+            ALTER TABLE public.recovery_leads ADD COLUMN IF NOT EXISTS follow_up_has_time boolean NOT NULL DEFAULT false;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'recovery_leads' AND column_name = 'ctwa_clid'
+          ) THEN
+            ALTER TABLE public.recovery_leads ADD COLUMN IF NOT EXISTS ctwa_clid text;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'recovery_leads' AND column_name = 'ad_attribution_synced_at'
+          ) THEN
+            ALTER TABLE public.recovery_leads ADD COLUMN IF NOT EXISTS ad_attribution_synced_at timestamp;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'recovery_leads' AND column_name = 'ad_attribution_attempts'
+          ) THEN
+            ALTER TABLE public.recovery_leads ADD COLUMN IF NOT EXISTS ad_attribution_attempts integer NOT NULL DEFAULT 0;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'recovery_leads' AND column_name = 'ad_attribution_last_error'
+          ) THEN
+            ALTER TABLE public.recovery_leads ADD COLUMN IF NOT EXISTS ad_attribution_last_error text;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'recovery_leads' AND column_name = 'meta_form_id'
+          ) THEN
+            ALTER TABLE public.recovery_leads ADD COLUMN IF NOT EXISTS meta_form_id text;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'recovery_leads' AND column_name = 'meta_leadgen_id'
+          ) THEN
+            ALTER TABLE public.recovery_leads ADD COLUMN IF NOT EXISTS meta_leadgen_id text;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'recovery_leads' AND column_name = 'meta_form_name'
+          ) THEN
+            ALTER TABLE public.recovery_leads ADD COLUMN IF NOT EXISTS meta_form_name text;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'recovery_leads' AND column_name = 'form_data'
+          ) THEN
+            ALTER TABLE public.recovery_leads ADD COLUMN IF NOT EXISTS form_data jsonb;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'settings' AND column_name = 'meta_page_access_token'
+          ) THEN
+            ALTER TABLE public.settings ADD COLUMN IF NOT EXISTS meta_page_access_token text;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'settings' AND column_name = 'meta_leadgen_verify_token'
+          ) THEN
+            ALTER TABLE public.settings ADD COLUMN IF NOT EXISTS meta_leadgen_verify_token text;
+          END IF;
+        END
+        $$
+      `
+      return
+    } catch (err) {
+      if (!isLockTimeoutError(err)) throw err
+
+      // Outra instância pode ter concluído enquanto aguardávamos o lock:
+      // reconsulta o catálogo e só segue sem DDL se TODAS as colunas já existirem.
+      const refreshed = await queryExistingCrmParityColumns(client)
+      if (hasAllRequired(refreshed)) return
+
+      if (attempt >= maxAttempts) {
+        throw err
+      }
+
+      const delay = backoffMs[Math.min(attempt - 1, backoffMs.length - 1)] ?? 500
+      await sleep(delay)
+    }
+  }
+}
+
+type ExpectedIndexSpec = {
+  tablename: 'sheets_integrations' | 'recovery_leads'
+  unique: boolean
+}
+
+const CRM_PARITY_INDEX_SPECS: Record<string, ExpectedIndexSpec> = {
+  sheets_integrations_company_spreadsheet_sheet_unique: { tablename: 'sheets_integrations', unique: true },
+  sheets_integrations_active_idx: { tablename: 'sheets_integrations', unique: false },
+  recovery_leads_pending_ad_attribution_idx: { tablename: 'recovery_leads', unique: false },
+  recovery_leads_company_leadgen_unique: { tablename: 'recovery_leads', unique: true },
+}
+
+type CatalogIndexRow = {
+  indexname: string
+  tablename: string
+  is_unique: boolean
+  is_valid: boolean
+}
+
+function assertValidIndexCatalogRows(rows: CatalogIndexRow[]): Set<string> {
+  const validIndexes = new Set<string>()
+  for (const row of rows) {
+    const spec = CRM_PARITY_INDEX_SPECS[row.indexname]
+    if (!spec) continue
+    const compatible =
+      row.tablename === spec.tablename &&
+      row.is_valid === true &&
+      (!spec.unique || row.is_unique === true)
+    if (!compatible) {
+      throw new Error(
+        `Índice ${row.indexname} em public incompatível ` +
+          `(esperado tabela=${spec.tablename}, unique=${spec.unique}, valid=true; ` +
+          `encontrado tabela=${row.tablename}, unique=${row.is_unique}, valid=${row.is_valid})`,
+      )
+    }
+    validIndexes.add(row.indexname)
+  }
+  return validIndexes
+}
+
+// ─── Paridade de CRM — etapa NÃO CRÍTICA (sheets_integrations e 4 índices) ───
+// Fixa schema = 'public' no catálogo, qualifica public. nas tabelas/FKs, valida
+// tabela/validade/unicidade via pg_indexes + pg_index (propagando colisões de
+// homônimos), serializa via pg_advisory_xact_lock + SET LOCAL lock_timeout='3s'
+// e não emite nenhum DDL quando os objetos já existem válidos em public.
+export async function ensureCrmParityTablesAndIndexes(client: SchemaSqlClient): Promise<void> {
+  const existingTables = (await client`
+    SELECT table_name
+    FROM information_schema.tables
+    WHERE table_schema = 'public'
+      AND table_name = 'sheets_integrations'
+  `) as Array<{ table_name: string }>
+  const hasSheetsTable = (existingTables ?? []).some(row => row.table_name === 'sheets_integrations')
+
+  const existingIndexRows = (await client`
+    SELECT
+      pi.indexname,
+      pi.tablename,
+      ix.indisunique AS is_unique,
+      ix.indisvalid AS is_valid
+    FROM pg_indexes pi
+    JOIN pg_namespace n ON n.nspname = pi.schemaname
+    JOIN pg_class c ON c.relname = pi.indexname AND c.relnamespace = n.oid
+    JOIN pg_index ix ON ix.indexrelid = c.oid
+    WHERE pi.schemaname = 'public'
+      AND pi.indexname IN (
+        'sheets_integrations_company_spreadsheet_sheet_unique',
+        'sheets_integrations_active_idx',
+        'recovery_leads_pending_ad_attribution_idx',
+        'recovery_leads_company_leadgen_unique'
+      )
+  `) as CatalogIndexRow[]
+
+  const validIndexes = assertValidIndexCatalogRows(existingIndexRows ?? [])
+
+  const needsSheetsStage =
+    !hasSheetsTable ||
+    !validIndexes.has('sheets_integrations_company_spreadsheet_sheet_unique') ||
+    !validIndexes.has('sheets_integrations_active_idx')
+
+  if (needsSheetsStage) {
+    await client`
+      DO $$
+      DECLARE
+        v_tablename text;
+        v_is_unique boolean;
+        v_is_valid boolean;
+      BEGIN
+        SET LOCAL lock_timeout = '3s';
+        PERFORM pg_advisory_xact_lock(hashtext('sac_crm_parity_non_critical_v1'));
+
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'sheets_integrations'
+        ) THEN
+          CREATE TABLE IF NOT EXISTS public.sheets_integrations (
+            id serial PRIMARY KEY,
+            company_id integer NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+            spreadsheet_id text NOT NULL,
+            sheet_name text,
+            title text,
+            is_active boolean NOT NULL DEFAULT true,
+            last_synced_at timestamp,
+            last_sync_status text,
+            last_sync_count integer NOT NULL DEFAULT 0,
+            last_sync_error text,
+            created_at timestamp NOT NULL DEFAULT NOW(),
+            updated_at timestamp NOT NULL DEFAULT NOW()
+          );
+        END IF;
+
+        SELECT pi.tablename, ix.indisunique, ix.indisvalid
+        INTO v_tablename, v_is_unique, v_is_valid
+        FROM pg_indexes pi
+        JOIN pg_namespace n ON n.nspname = pi.schemaname
+        JOIN pg_class c ON c.relname = pi.indexname AND c.relnamespace = n.oid
+        JOIN pg_index ix ON ix.indexrelid = c.oid
+        WHERE pi.schemaname = 'public'
+          AND pi.indexname = 'sheets_integrations_company_spreadsheet_sheet_unique';
+
+        IF FOUND THEN
+          IF v_tablename <> 'sheets_integrations' OR NOT v_is_unique OR NOT v_is_valid THEN
+            RAISE EXCEPTION 'Índice sheets_integrations_company_spreadsheet_sheet_unique em public incompatível (tabela=%, unique=%, valid=%)', v_tablename, v_is_unique, v_is_valid;
+          END IF;
+        ELSE
+          CREATE UNIQUE INDEX sheets_integrations_company_spreadsheet_sheet_unique
+          ON public.sheets_integrations (company_id, spreadsheet_id, COALESCE(sheet_name, ''));
+        END IF;
+
+        SELECT pi.tablename, ix.indisunique, ix.indisvalid
+        INTO v_tablename, v_is_unique, v_is_valid
+        FROM pg_indexes pi
+        JOIN pg_namespace n ON n.nspname = pi.schemaname
+        JOIN pg_class c ON c.relname = pi.indexname AND c.relnamespace = n.oid
+        JOIN pg_index ix ON ix.indexrelid = c.oid
+        WHERE pi.schemaname = 'public'
+          AND pi.indexname = 'sheets_integrations_active_idx';
+
+        IF FOUND THEN
+          IF v_tablename <> 'sheets_integrations' OR NOT v_is_valid THEN
+            RAISE EXCEPTION 'Índice sheets_integrations_active_idx em public incompatível (tabela=%, unique=%, valid=%)', v_tablename, v_is_unique, v_is_valid;
+          END IF;
+        ELSE
+          CREATE INDEX sheets_integrations_active_idx
+          ON public.sheets_integrations (is_active, company_id);
+        END IF;
+      END
+      $$
+    `
+  }
+
+  if (!validIndexes.has('recovery_leads_pending_ad_attribution_idx')) {
+    await client`
+      DO $$
+      DECLARE
+        v_tablename text;
+        v_is_unique boolean;
+        v_is_valid boolean;
+      BEGIN
+        SET LOCAL lock_timeout = '3s';
+        PERFORM pg_advisory_xact_lock(hashtext('sac_crm_parity_non_critical_v1'));
+
+        SELECT pi.tablename, ix.indisunique, ix.indisvalid
+        INTO v_tablename, v_is_unique, v_is_valid
+        FROM pg_indexes pi
+        JOIN pg_namespace n ON n.nspname = pi.schemaname
+        JOIN pg_class c ON c.relname = pi.indexname AND c.relnamespace = n.oid
+        JOIN pg_index ix ON ix.indexrelid = c.oid
+        WHERE pi.schemaname = 'public'
+          AND pi.indexname = 'recovery_leads_pending_ad_attribution_idx';
+
+        IF FOUND THEN
+          IF v_tablename <> 'recovery_leads' OR NOT v_is_valid THEN
+            RAISE EXCEPTION 'Índice recovery_leads_pending_ad_attribution_idx em public incompatível (tabela=%, unique=%, valid=%)', v_tablename, v_is_unique, v_is_valid;
+          END IF;
+        ELSE
+          CREATE INDEX recovery_leads_pending_ad_attribution_idx
+          ON public.recovery_leads (company_id, created_at DESC)
+          WHERE meta_ad_id IS NOT NULL AND ad_attribution_synced_at IS NULL;
+        END IF;
+      END
+      $$
+    `
+  }
+
+  if (!validIndexes.has('recovery_leads_company_leadgen_unique')) {
+    await client`
+      DO $$
+      DECLARE
+        v_tablename text;
+        v_is_unique boolean;
+        v_is_valid boolean;
+      BEGIN
+        SET LOCAL lock_timeout = '3s';
+        PERFORM pg_advisory_xact_lock(hashtext('sac_crm_parity_non_critical_v1'));
+
+        SELECT pi.tablename, ix.indisunique, ix.indisvalid
+        INTO v_tablename, v_is_unique, v_is_valid
+        FROM pg_indexes pi
+        JOIN pg_namespace n ON n.nspname = pi.schemaname
+        JOIN pg_class c ON c.relname = pi.indexname AND c.relnamespace = n.oid
+        JOIN pg_index ix ON ix.indexrelid = c.oid
+        WHERE pi.schemaname = 'public'
+          AND pi.indexname = 'recovery_leads_company_leadgen_unique';
+
+        IF FOUND THEN
+          IF v_tablename <> 'recovery_leads' OR NOT v_is_unique OR NOT v_is_valid THEN
+            RAISE EXCEPTION 'Índice recovery_leads_company_leadgen_unique em public incompatível (tabela=%, unique=%, valid=%)', v_tablename, v_is_unique, v_is_valid;
+          END IF;
+        ELSE
+          CREATE UNIQUE INDEX recovery_leads_company_leadgen_unique
+          ON public.recovery_leads (company_id, meta_leadgen_id)
+          WHERE meta_leadgen_id IS NOT NULL;
+        END IF;
+      END
+      $$
+    `
+  }
+}
+
+const CRM_PARITY_NON_CRITICAL_COOLDOWN_MS = 60_000
+
+export type CrmParityNonCriticalState = {
+  done: boolean
+  inFlight: Promise<void> | null
+  lastFailureAt: number | null
+}
+
+const _crmParityNonCriticalState: CrmParityNonCriticalState = {
+  done: false,
+  inFlight: null,
+  lastFailureAt: null,
+}
+
+// Dispara a etapa NÃO CRÍTICA (sheets_integrations + 4 índices) fora do caminho
+// crítico do boot: nunca lança nem bloqueia requisições. Em caso de falha,
+// registra em console.error (sem segredos) e respeita cooldown em memória de
+// 60s antes de tentar novamente.
+export function triggerCrmParityNonCritical(
+  client: SchemaSqlClient,
+  options?: {
+    state?: CrmParityNonCriticalState
+    now?: () => number
+    cooldownMs?: number
+  },
+): Promise<void> | null {
+  const state = options?.state ?? _crmParityNonCriticalState
+  if (state.done || state.inFlight) return state.inFlight
+  const now = options?.now ?? Date.now
+  const cooldownMs = options?.cooldownMs ?? CRM_PARITY_NON_CRITICAL_COOLDOWN_MS
+  if (state.lastFailureAt !== null && now() - state.lastFailureAt < cooldownMs) {
+    return null
+  }
+  const run = ensureCrmParityTablesAndIndexes(client)
+    .then(() => {
+      state.done = true
+      state.lastFailureAt = null
+    })
+    .catch(err => {
+      state.lastFailureAt = now()
+      const message = err instanceof Error ? err.message : String(err)
+      console.error(
+        '[DB Schema Sync Error] Etapa não crítica de paridade CRM falhou (nova tentativa após cooldown de 60s):',
+        message,
+      )
+    })
+    .finally(() => {
+      state.inFlight = null
+    })
+  state.inFlight = run
+  return run
+}
+
 export function ensureSchema(client: any): Promise<void> {
   if (!_migrationPromise) {
     _migrationPromise = (async () => {
@@ -202,6 +680,14 @@ export function ensureSchema(client: any): Promise<void> {
           END
           $$
         `
+
+        // Paridade de CRM (drizzle/0057_crm_parity_additive.sql): colunas
+        // aditivas em recovery_leads e settings. Consulta information_schema
+        // antes de qualquer ALTER TABLE (zero ACCESS EXCLUSIVE quando já
+        // existem) e aplica SET LOCAL lock_timeout = '3s' nos DDLs necessários.
+        // Fica no bloco sequencial inicial, antes de Promise.allSettled, para
+        // evitar SQLSTATE 42703 em queries SELECT * do Drizzle.
+        await ensureCrmParityColumns(client)
 
         // Keep this DDL sequential: the indexes depend on the table and must
         // not race it inside the best-effort batch below.
@@ -1589,6 +2075,17 @@ export function ensureSchema(client: any): Promise<void> {
       throw error
     })
   }
+  // Etapa NÃO CRÍTICA (sheets_integrations + 4 índices): executada fora do
+  // caminho crítico do boot após as colunas críticas existirem; nunca bloqueia
+  // nem faz falhar requisições, e em caso de erro tenta novamente no máximo a
+  // cada 60s (cooldown em memória).
+  void _migrationPromise
+    .then(() => {
+      triggerCrmParityNonCritical(client)
+    })
+    .catch(() => {
+      // Erro do boot crítico já é propagado pela promessa retornada abaixo.
+    })
   return _migrationPromise
 }
 

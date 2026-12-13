@@ -24,7 +24,7 @@ export function mask(val: string | null | undefined): string {
  * sobrescreviam uma lista manual de campos (que nunca incluía esses 4).
  * instagramAppSecret vazava só na rota v1 pelo mesmo motivo.
  *
- * `metaVerifyToken` e `instagramVerifyToken` ficam de FORA desta lista de
+ * `metaVerifyToken`, `metaLeadgenVerifyToken` e `instagramVerifyToken` ficam de FORA desta lista de
  * propósito: são valores de challenge-response do handshake de assinatura
  * de webhook (a Meta ecoa de volta pra confirmar posse do endpoint), não
  * dão acesso de leitura/escrita a nenhuma API sozinhos, e o cliente
@@ -43,6 +43,7 @@ const SETTINGS_SECRET_FIELDS = [
   'metaAccessToken',
   'metaAppSecret',
   'metaAdsAccessToken',
+  'metaPageAccessToken',
   'ga4ApiSecret',
   'uazapiInstanceToken',
   'brevoApiKey',

@@ -153,6 +153,11 @@ export const settings = pgTable('settings', {
   // Primeira tela (Início) desta empresa. Escolha MANUAL em Configurações (ordem do Gastão, 05/12/2026: nada de
   // escolha automática por tipo de empresa). 'atendimento' | 'vendas'; NULL = a tela de hoje, sem mudança.
   homeLayout: text('home_layout'),
+  // Meta Lead Ads: token da Página para leitura de leadgen via Graph API (segredo,
+  // mascarado por settings-mask.ts) e token de verificação do handshake do webhook
+  // (público no mesmo modelo de metaVerifyToken).
+  metaPageAccessToken: text('meta_page_access_token'),
+  metaLeadgenVerifyToken: text('meta_leadgen_verify_token'),
   updatedAt: timestamp('updated_at').defaultNow(),
 }, (table) => [
   uniqueIndex('settings_meta_phone_number_id_unique').on(table.metaPhoneNumberId),
@@ -302,6 +307,7 @@ export const recoveryLeads = pgTable('recovery_leads', {
   // Metadados do contato no CRM nativo dos agentes. Diferem de productName:
   // company é a empresa do lead e notes são as observações livres do CRM.
   company: text('company'),
+  jobTitle: text('job_title'),
   notes: text('notes'),
   cpfCnpj: text('cpf_cnpj'),
 
@@ -350,6 +356,15 @@ export const recoveryLeads = pgTable('recovery_leads', {
   metaCampaignId: text('meta_campaign_id'),
   metaAdsetId: text('meta_adset_id'),
   metaAdId: text('meta_ad_id'),
+  // Paridade CRM — atribuição de anúncios Click-to-WhatsApp e Meta Lead Ads
+  ctwaClid: text('ctwa_clid'),
+  adAttributionSyncedAt: timestamp('ad_attribution_synced_at'),
+  adAttributionAttempts: integer('ad_attribution_attempts').notNull().default(0),
+  adAttributionLastError: text('ad_attribution_last_error'),
+  metaFormId: text('meta_form_id'),
+  metaLeadgenId: text('meta_leadgen_id'),
+  metaFormName: text('meta_form_name'),
+  formData: jsonb('form_data').$type<Record<string, unknown>>(),
   // Click identifiers podem chegar do site/CRM e são repassados como
   // parâmetros de atribuição no evento do GA4.
   googleClickId: text('google_click_id'),
@@ -428,6 +443,7 @@ export const recoveryLeads = pgTable('recovery_leads', {
 
   // Follow-up, Lembretes e Etapa do Pipeline
   followUpDate: timestamp('follow_up_date'),
+  followUpHasTime: boolean('follow_up_has_time').notNull().default(false),
   followUpNote: text('follow_up_note'),
   pipelineStage: text('pipeline_stage'),
 
@@ -559,6 +575,12 @@ export const recoveryLeads = pgTable('recovery_leads', {
   index('recovery_leads_company_paused_idx').on(table.companyId, table.botPaused),
   index('recovery_leads_first_human_message_daily_idx')
     .on(table.companyId, table.firstHumanMessageAt, table.firstHumanMessageChannel, table.firstHumanMessageAgentKey),
+  index('recovery_leads_pending_ad_attribution_idx')
+    .on(table.companyId, sql`${table.createdAt} DESC`)
+    .where(sql`${table.metaAdId} is not null and ${table.adAttributionSyncedAt} is null`),
+  uniqueIndex('recovery_leads_company_leadgen_unique')
+    .on(table.companyId, table.metaLeadgenId)
+    .where(sql`${table.metaLeadgenId} is not null`),
 ])
 
 // ─── Tags livres de lead (25/09/2026, pedido do Gastão via Renato) ──────────
@@ -1450,6 +1472,29 @@ export const sacCodexJobs = pgTable('sac_codex_jobs', {
   index('sac_codex_jobs_company_status_updated_idx').on(table.companyId, table.status, table.updatedAt),
 ])
 
+// ─── Integrações de Google Sheets (Paridade de CRM) ───────────────────────────
+export const sheetsIntegrations = pgTable('sheets_integrations', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }).notNull(),
+  spreadsheetId: text('spreadsheet_id').notNull(),
+  sheetName: text('sheet_name'),
+  title: text('title'),
+  isActive: boolean('is_active').notNull().default(true),
+  lastSyncedAt: timestamp('last_synced_at'),
+  lastSyncStatus: text('last_sync_status'),
+  lastSyncCount: integer('last_sync_count').notNull().default(0),
+  lastSyncError: text('last_sync_error'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex('sheets_integrations_company_spreadsheet_sheet_unique').on(
+    table.companyId,
+    table.spreadsheetId,
+    sql`COALESCE(${table.sheetName}, '')`,
+  ),
+  index('sheets_integrations_active_idx').on(table.isActive, table.companyId),
+])
+
 // ─── Relations ────────────────────────────────────────────────────────────────
 export const companiesRelations = relations(companies, ({ one, many }) => ({
   settings: one(settings, { fields: [companies.id], references: [settings.companyId] }),
@@ -1472,6 +1517,7 @@ export const companiesRelations = relations(companies, ({ one, many }) => ({
   healthIncidents: many(sacHealthIncidents),
   codexJobs: many(sacCodexJobs),
   audioAssets: many(sacAudioAssets),
+  sheetsIntegrations: many(sheetsIntegrations),
 }))
 
 export const settingsRelations = relations(settings, ({ one }) => ({
@@ -1585,4 +1631,8 @@ export const sacHealthChecksRelations = relations(sacHealthChecks, ({ one }) => 
 
 export const sacHealthIncidentsRelations = relations(sacHealthIncidents, ({ one }) => ({
   company: one(companies, { fields: [sacHealthIncidents.companyId], references: [companies.id] }),
+}))
+
+export const sheetsIntegrationsRelations = relations(sheetsIntegrations, ({ one }) => ({
+  company: one(companies, { fields: [sheetsIntegrations.companyId], references: [companies.id] }),
 }))
