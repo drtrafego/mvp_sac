@@ -10,6 +10,21 @@ export function publicCompanyMember(member: typeof companyMembers.$inferSelect) 
     createdAt: member.createdAt, updatedAt: member.updatedAt }
 }
 
+/**
+ * An e-mail match may bind an active membership only for a verified owner of
+ * that e-mail, and only while the row is still free (or already this account's).
+ */
+export function canClaimActiveMemberByEmail(
+  member: { email: string; status: string; stackAuthUserId?: string | null },
+  user: { id: string; primaryEmail?: string | null; primaryEmailVerified?: boolean },
+): boolean {
+  return member.status === 'ativo'
+    && (!member.stackAuthUserId || member.stackAuthUserId === user.id)
+    && user.primaryEmailVerified === true
+    && Boolean(normalizeMemberEmail(user.primaryEmail))
+    && normalizeMemberEmail(member.email) === normalizeMemberEmail(user.primaryEmail)
+}
+
 /** A bearer invite never substitutes for the invited account's identity. */
 export function canAcceptMemberInvite(
   invite: { email: string; status: string; inviteToken?: string | null; stackAuthUserId?: string | null },

@@ -2,12 +2,12 @@ import 'server-only'
 import { stackServerApp } from '@/stack'
 import { db } from '@/lib/db'
 import { companies, companyMembers } from '@/lib/db/schema'
-import { eq, sql, and, isNull } from 'drizzle-orm'
+import { eq, sql, and, isNull, or } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
 import { verifyAgentSessionCookie, verifyTenantSelectionCookie } from '@/lib/agent-session'
 import { resolveCompanyRole, roleSatisfies, type CompanyRole } from '@/lib/company-role'
-import { canAcceptMemberInvite, normalizeMemberEmail } from '@/lib/member-invite-policy'
+import { canAcceptMemberInvite, canClaimActiveMemberByEmail, normalizeMemberEmail } from '@/lib/member-invite-policy'
 
 export class AuthError extends Error {
   readonly status = 401
@@ -197,25 +197,41 @@ export async function getCurrentCompany() {
     if (memberCompany) return memberCompany
   }
 
-  // 2.1. Reconhecer diretamente por email em companyMembers (membros ativos sincronizados pelo portal ou cadastrados previamente)
-  if (user.primaryEmail) {
+  // 2.1. Reconhecer diretamente por email em companyMembers (membros ativos sincronizados pelo portal ou cadastrados previamente).
+  // Só com e-mail verificado e só para um registro ainda livre: e-mail digitado não prova identidade
+  // e nunca pode tomar o vínculo de outra conta.
+  if (user.primaryEmail && user.primaryEmailVerified) {
     const cleanUserEmail = user.primaryEmail.toLowerCase().trim()
     const [memberByEmail] = await db
       .select()
       .from(companyMembers)
-      .where(and(sql`lower(trim(${companyMembers.email})) = ${cleanUserEmail}`, eq(companyMembers.status, 'ativo')))
+      .where(and(sql`lower(trim(${companyMembers.email})) = ${cleanUserEmail}`, eq(companyMembers.status, 'ativo'), or(isNull(companyMembers.stackAuthUserId), eq(companyMembers.stackAuthUserId, user.id))))
+      .orderBy(companyMembers.id)
+      .limit(1)
 
-    if (memberByEmail) {
-      if (memberByEmail.stackAuthUserId !== user.id) {
-        await db
+    if (memberByEmail && canClaimActiveMemberByEmail(memberByEmail, user)) {
+      let [claimed] = memberByEmail.stackAuthUserId === user.id
+        ? [memberByEmail]
+        : await db
           .update(companyMembers)
           .set({ stackAuthUserId: user.id, updatedAt: new Date() })
-          .where(and(sql`lower(trim(${companyMembers.email})) = ${cleanUserEmail}`, eq(companyMembers.status, 'ativo')))
+          .where(and(eq(companyMembers.id, memberByEmail.id), eq(companyMembers.status, 'ativo'), isNull(companyMembers.stackAuthUserId)))
+          .returning()
+      if (!claimed) {
+        // Outra requisição simultânea desta mesma conta pode ter vinculado a linha primeiro.
+        // Só segue se o vínculo gravado for desta conta; de outra conta, falha fechado.
+        ;[claimed] = await db
+          .select()
+          .from(companyMembers)
+          .where(and(eq(companyMembers.id, memberByEmail.id), eq(companyMembers.status, 'ativo'), eq(companyMembers.stackAuthUserId, user.id)))
+          .limit(1)
       }
-      const [memberCompany] = await db
-        .select()
-        .from(companies)
-        .where(eq(companies.id, memberByEmail.companyId))
+      const [memberCompany] = claimed
+        ? await db
+          .select()
+          .from(companies)
+          .where(eq(companies.id, claimed.companyId))
+        : []
       if (memberCompany) return memberCompany
     }
   }
