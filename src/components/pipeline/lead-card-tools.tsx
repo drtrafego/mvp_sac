@@ -73,6 +73,7 @@ export function LeadOriginBadgeButton({ leadId, children, onOpenHistory }: { lea
   const open = anchor !== null
   const setOpen = (value: boolean) => { if (!value) setAnchor(null) }
   const [state, setState] = useState<{ details: LeadOriginDetails | null; error: string | null } | null>(null)
+  const requestRef = useRef(0)
   const box = useRef<HTMLDivElement>(null)
   const pop = useRef<HTMLDivElement>(null)
 
@@ -107,15 +108,14 @@ export function LeadOriginBadgeButton({ leadId, children, onOpenHistory }: { lea
     // Com resumo já carregado, ele fica na tela durante a busca; erro na
     // revalidação não apaga um resumo válido. Erro anterior busca do zero.
     if (!state || !state.details || state.error) await load()
-    else {
-      const next = await fetchLeadOrigin(leadId)
-      if (next.details) setState(next)
-    }
+    else await load(true)
   }
 
-  const load = async () => {
-    setState(null)
-    setState(await fetchLeadOrigin(leadId))
+  const load = async (keepDetails = false) => {
+    const request = ++requestRef.current
+    if (!keepDetails) setState(null)
+    const next = await fetchLeadOrigin(leadId)
+    if (request === requestRef.current && (!keepDetails || next.details)) setState(next)
   }
 
   const origin = state?.details?.origin

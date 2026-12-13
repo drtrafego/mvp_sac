@@ -14,6 +14,7 @@ import { buildCanonicalSnapshot, extractBodyPlaceholders, hasDocumentHeader, has
 import { MassDispatchTemplateSelection } from '@/lib/validations/mass-dispatch'
 import { deriveMassDispatchDisplayStatus } from '@/lib/mass-dispatch'
 import { normalizeImportedPhone } from '@/lib/import-phone'
+import { contextVersionBumpOnStageChange } from '@/lib/pipeline-stage-audit'
 
 function parseValueToCents(raw: string | number | null | undefined): number {
   if (raw == null) return 0
@@ -329,6 +330,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       let targetLeads: Array<{ id: number; phone: string; channel: string | null }>
 
       if (existing.length > 0) {
+        const status = recordType === 'closed_sale' ? 'completed' : undefined
+        const pipelineStage = recordType === 'closed_sale' ? 'fechado' : undefined
         // Registros históricos duplicados continuam vivos para preservar
         // mensagens/auditoria. O import deve reconciliar todos eles, sem
         // criar outra linha nem deixar uma cópia sem as tags da planilha.
@@ -342,8 +345,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
               productValue: productValue > 0 ? productValue : undefined,
               platform: recordType === 'closed_sale' ? itemPlatform : undefined,
               eventType: recordType === 'closed_sale' ? eventType : undefined,
-              status: recordType === 'closed_sale' ? 'completed' : undefined,
-              pipelineStage: recordType === 'closed_sale' ? 'fechado' : undefined,
+              status,
+              pipelineStage,
+              contextVersion: contextVersionBumpOnStageChange({ pipelineStage, status }),
               trackingSource: item.preserveExistingTrackingSource ? undefined : trackingSource,
               rawPayload: mergeImportedRawPayload(current.rawPayload, importedMetadata),
               updatedAt: new Date(),

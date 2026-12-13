@@ -62,6 +62,7 @@ let harness: Harness
 let pipelineRoute: typeof import('../src/app/api/pipeline/[leadId]/route')
 let inboxRoute: typeof import('../src/app/api/inbox/[leadId]/route')
 let leadRoute: typeof import('../src/app/api/leads/[leadId]/route')
+let importRoute: typeof import('../src/app/api/leads/import/route')
 let v1Route: typeof import('../src/app/api/v1/companies/[idOrSlug]/leads/[leadId]/route')
 
 function patch(kind: 'pipeline' | 'inbox', leadId: number, body: unknown) {
@@ -93,6 +94,7 @@ before(async () => {
   pipelineRoute = await import('../src/app/api/pipeline/[leadId]/route')
   inboxRoute = await import('../src/app/api/inbox/[leadId]/route')
   leadRoute = await import('../src/app/api/leads/[leadId]/route')
+  importRoute = await import('../src/app/api/leads/import/route')
   v1Route = await import('../src/app/api/v1/companies/[idOrSlug]/leads/[leadId]/route')
   const db = harness.db
   await db.insert(companies).values({ id: 1, name: 'Empresa 1', slug: 'empresa-1' })
@@ -103,6 +105,10 @@ before(async () => {
   for (const id of [701, 702, 703, 704, 705]) await db.insert(recoveryLeads).values({
     id, companyId: 1, phone: `55119900${id}`, name: `Lead ${id}`, platform: 'sac', channel: 'whatsapp', eventType: 'atendimento',
     trackingSource: 'whatsapp_direto', pipelineStage: 'novo_contato', status: 'pending', createdAt: new Date('2026-11-20T10:00:00Z'),
+  })
+  await db.insert(recoveryLeads).values({
+    id: 706, companyId: 1, phone: '5511990000706', platform: 'sac', channel: 'whatsapp',
+    eventType: 'atendimento', pipelineStage: 'novo_contato', status: 'pending',
   })
 })
 
@@ -198,4 +204,27 @@ describe('fatia 3.2', () => {
     const res = await patch('pipeline', 705, { stage: 'agendado', expectedContextVersion: card.contextVersion })
     assert.equal(res.status, 200)
   })
+})
+
+test('fatia 3.3: venda importada invalida o card aberto no Kanban', async () => {
+  const opened = await version(706)
+  const runImport = (recordType: 'closed_sale' | 'lead') => importRoute.POST(new NextRequest('http://localhost/api/leads/import', {
+    method: 'POST', body: JSON.stringify({ recordType, items: [{ phone: '5511990000706' }] }),
+    headers: { 'content-type': 'application/json' },
+  }))
+  const sale = await runImport('closed_sale')
+  assert.equal(sale.status, 200)
+  assert.deepEqual(await sale.json(), {
+    success: true, batchId: null, batchStatus: null, recipientCount: 0, total: 1, inserted: 0,
+    updated: 1, alreadyExisting: 1, skipped: 0, tagFailed: 0, dispatchRecipientFailed: 0, errors: [],
+  })
+
+  const stale = await patch('pipeline', 706, { stage: 'agendado', expectedContextVersion: opened })
+  const [row] = (await harness.pg.query('select pipeline_stage, status, context_version from recovery_leads where id = 706')).rows
+  assert.deepEqual({ response: stale.status, ...row }, {
+    response: 409, pipeline_stage: 'fechado', status: 'completed', context_version: opened + 1,
+  })
+  assert.equal((await runImport('closed_sale')).status, 200)
+  assert.equal((await runImport('lead')).status, 200)
+  assert.equal(await version(706), opened + 1, 'venda repetida e importação simples mantêm a versão')
 })

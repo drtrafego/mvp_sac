@@ -22,5 +22,7 @@ test('[4] versão gravada que avança revalida o Histórico, mesmo com a etapa i
 
 test('[4] selo do card: reabrir revalida o resumo sem apagar o que já está na tela', () => {
   const tools = read('src/components/pipeline/lead-card-tools.tsx')
-  assert.match(tools, /else \{\n\s+const next = await fetchLeadOrigin\(leadId\)\n\s+if \(next\.details\) setState\(next\)\n\s+\}/)
+  assert.match(tools, /else await load\(true\)/)
+  assert.match(tools, /if \(!keepDetails\) setState\(null\)/)
+  assert.match(tools, /&& \(!keepDetails \|\| next\.details\)\) setState\(next\)/)
 })
