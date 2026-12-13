@@ -14,6 +14,7 @@ import {
   originEditReducer,
   NO_ORIGIN_TITLE,
   UNCONFIRMED_AD_TITLE,
+  adEvidence,
   adsManagerUrl,
   attributionUrlText,
   buildLeadOriginSummary,
@@ -62,6 +63,7 @@ const ACCEPTED = { present: true, accepted: true, sourceType: 'ad', hasClid: tru
 // valores não pessoais; o telefone não entra no teste.
 const KATIA = input({
   trackingSource: 'meta_ads', utmMedium: 'whatsapp', adName: 'Marketing sem contratar mais gente', metaAdId: '120249560963960686',
+  firstInboundAt: '2026-12-12T22:16:36.594Z', firstInboundLegacy: false,
   firstHumanMessageAt: '2026-12-12T22:16:36.594Z', firstHumanMessageChannel: 'whatsapp', adAccountId: 'act_123456789',
   referralEvent: ACCEPTED, acceptedReferralAt: ACCEPTED.occurredAt, acceptedReferralCreatedLead: true,
 })
@@ -74,7 +76,9 @@ const FANTASMA = input({
 })
 
 test('caso Katia: anúncio Click-to-WhatsApp com nome, id e link do Gerenciador', () => {
+  assert.equal(adEvidence(KATIA).creative, true)
   const summary = buildLeadOriginSummary(KATIA)
+  assert.equal(summary.confirmedAdName, KATIA.adName)
   assert.equal(summary.kind, 'ctwa')
   assert.equal(summary.paid, true)
   const ad = summary.rows.find(r => r.key === 'ad')!
@@ -112,6 +116,7 @@ test('[QA 1] lead fantasma (anúncio sem nenhuma mensagem nem clique): aviso neu
   assert.equal(clicked.kind, 'ctwa')
   assert.equal(clicked.title, 'Clique em anúncio Click-to-WhatsApp (criativo não confirmado)')
   assert.equal(clicked.confirmedAdName, null)
+  assert.ok(clicked.notes.some(n => /o anúncio gravado no lead é anterior ao clique/.test(n)))
   assert.ok(!/Reserve sua mesa|Gramado|120250239095140691|adsmanager/.test(JSON.stringify(clicked)))
 })
 
@@ -422,7 +427,7 @@ test('[R3 item 4] origem explícita fica no título e o anúncio confirmado apar
   assert.ok(cut.notes.some(n => /ficou fora dos eventos mostrados no histórico/.test(n)))
 })
 
-test('[R3 item 5 / F1.1 item 1] criativo só com clique desta empresa que criou o lead + anúncio gravado no lead', () => {
+test('[R3 item 5 / F1.1 item 1] evidência de criativo pela via do clique que criou o lead', () => {
   assert.equal(hasConfirmedAdEvidence({ acceptedReferral: true, acceptedReferralCreatedLead: true, adIdentity: true }), true)
   assert.equal(hasConfirmedAdEvidence({ acceptedReferral: true, acceptedReferralCreatedLead: false, adIdentity: true }), false, 'clique posterior não libera criativo antigo')
   assert.equal(hasConfirmedAdEvidence({ acceptedReferral: false, acceptedReferralCreatedLead: false, adIdentity: true }), false, 'mensagem recebida não basta')
@@ -440,7 +445,7 @@ test('[R3 item 5 / F1.1 item 1] criativo só com clique desta empresa que criou 
   // Só o clique (sem título/ID): mostra o clique, sem criativo.
   const onlyClick = buildLeadOriginSummary(input({ trackingSource: 'whatsapp_direto', referralEvent: { ...ACCEPTED, leadIsNew: false }, acceptedReferralAt: ACCEPTED.occurredAt }))
   assert.equal(onlyClick.kind, 'ctwa')
-  assert.ok(onlyClick.notes.some(n => /sem um ID de anúncio que possa ser confirmado/.test(n)))
+  assert.ok(onlyClick.notes.some(n => /a Meta não mandou o título nem o ID do anúncio/.test(n)))
 })
 
 test('[F1.1 item 1] anúncio gravado só amarra o criativo quando a conversa começou junto com o cadastro', () => {
@@ -457,11 +462,11 @@ test('[F1.1 item 1] anúncio gravado só amarra o criativo quando a conversa com
   assert.equal(late.confirmedAdName, null)
   // Referral de OUTRO anúncio que o gravado no lead: não amarra.
   assert.equal(buildLeadOriginSummary({ ...gramado, storedReferral: { ...gramado.storedReferral!, sourceId: '999' } }).confirmedAdName, null)
-  // Instagram sem dado que vincule o anúncio à mensagem continua como marca de origem.
+  // No Instagram, a conversa na criação também confirma o anúncio das colunas.
   const ig = buildLeadOriginSummary(input({ platform: 'instagram', channel: 'instagram', trackingSource: 'instagram_ad', adName: 'Reel depoimento', metaAdId: '120000000000000009', createdAt: '2026-12-01T10:00:00Z', firstInboundAt: '2026-12-01T10:00:02Z' }))
-  assert.equal(ig.kind, 'ad_mark')
-  assert.equal(ig.paid, false)
-  assert.equal(ig.confirmedAdName, null)
+  assert.equal(ig.kind, 'instagram_ad')
+  assert.equal(ig.paid, true)
+  assert.equal(ig.confirmedAdName, 'Reel depoimento')
 })
 
 test('[F1.1 item 4] facebook/cpc sem conversa sai como UTM declarada, não "marca no cadastro"', () => {
@@ -565,13 +570,42 @@ test('[F1.2 item 2] selo só para título de anúncio: origem editada para googl
 test('[F1.2 item 3] referral do mesmo ID da integração é exibido com conversa na criação', () => {
   const base = { trackingSource: 'meta_ads', adName: 'Reserve sua mesa', metaAdId: '120250239095140691', createdAt: '2026-11-20T22:32:31Z', firstInboundAt: '2026-11-20T22:32:50Z' }
   const storedReferral = { campaignName: null, adsetName: null, adName: null, headline: null, body: 'Texto', sourceUrl: null, sourceId: base.metaAdId }
-  assert.equal(buildLeadOriginSummary(input(base)).confirmedAdName, null)
   const viaSync = buildLeadOriginSummary(input({ ...base, storedReferral }))
   assert.ok(viaSync.confirmedAdName)
   assert.doesNotMatch(JSON.stringify(viaSync), /no clique/)
   assert.match(JSON.stringify(viaSync), /gravad[oa]s? pela integração/)
-  assert.equal(buildLeadOriginSummary(input({ ...base, storedReferral: { ...storedReferral, fromWebhookOrEnrichment: true } })).confirmedAdName, null)
   assert.match(buildLeadOriginSummary(KATIA).rows.find(r => r.key === 'ad')!.hint!, /enviado pela Meta no clique/)
+})
+
+test('anúncio nas colunas com conversa na criação confirma o criativo sem referral guardado', () => {
+  const lead = input({
+    trackingSource: 'meta_ads', adName: 'Criativo fictício', metaAdId: '120000000000000123',
+    createdAt: '2026-12-01T10:00:00Z', firstInboundAt: '2026-12-01T10:00:15Z',
+  })
+  assert.equal(adEvidence(lead).creative, true)
+  assert.equal(buildLeadOriginSummary(lead).confirmedAdName, 'Criativo fictício')
+})
+
+test('conversa na criação com referral de outro anúncio não confirma o criativo', () => {
+  const lead = input({
+    trackingSource: 'meta_ads', adName: 'Criativo fictício', metaAdId: '120000000000000123',
+    createdAt: '2026-12-01T10:00:00Z', firstInboundAt: '2026-12-01T10:00:15Z',
+    storedReferral: {
+      campaignName: null, adsetName: null, adName: null, headline: 'Outro anúncio', body: null,
+      sourceUrl: null, sourceId: '120000000000000124',
+    },
+  })
+  assert.equal(adEvidence(lead).creative, false)
+  assert.equal(buildLeadOriginSummary(lead).confirmedAdName, null)
+})
+
+test('primeira mensagem fora da janela do cadastro não confirma o criativo', () => {
+  const lead = input({
+    trackingSource: 'meta_ads', adName: 'Criativo fictício', metaAdId: '120000000000000123',
+    createdAt: '2026-12-01T10:00:00Z', firstInboundAt: '2026-12-01T10:10:00.001Z',
+  })
+  assert.equal(adEvidence(lead).creative, false)
+  assert.equal(buildLeadOriginSummary(lead).confirmedAdName, null)
 })
 
 test('[F1.2 item 5] só gbraid ou wbraid: nunca "gclid recebido"', () => {
@@ -593,7 +627,10 @@ test('[F1.2 item 6] 2ª via: legado antes do cadastro e clique sem prova de inse
   assert.ok(buildLeadOriginSummary(input({ ...base, firstInboundAt: '2026-12-01T09:59:57Z', firstInboundLegacy: true })).confirmedAdName)
   assert.ok(buildLeadOriginSummary(input({ ...base, firstInboundAt: '2026-12-01T10:05:00Z', firstInboundLegacy: true })).confirmedAdName)
   // clique aceito 15 s depois que não criou o lead: o anúncio clicado pode ser outro
-  const copied = buildLeadOriginSummary(input({ ...base, firstInboundAt: '2026-12-01T10:00:15Z', acceptedReferralAt: '2026-12-01T10:00:15Z', acceptedReferralCreatedLead: false }))
+  const lead = input({ ...base, firstInboundAt: '2026-12-01T10:00:15Z', acceptedReferralAt: '2026-12-01T10:00:15Z', acceptedReferralCreatedLead: false })
+  assert.equal(adEvidence(lead).creative, false)
+  assert.equal(adEvidence(lead).clickOnly, true)
+  const copied = buildLeadOriginSummary(lead)
   assert.equal(copied.confirmedAdName, null)
   assert.ok(!copied.rows.some(r => r.key === 'ad'))
 })

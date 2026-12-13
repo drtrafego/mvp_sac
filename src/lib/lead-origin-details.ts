@@ -12,9 +12,13 @@
 // - Mostrar origem errada é pior que não mostrar. Por isso:
 //   * clique em anúncio só vale com auditoria do webhook DESTA empresa
 //     (referral accepted=true). O CRIATIVO (nome, ID, link, texto) só aparece
-//     com evidência do mesmo anúncio e da própria empresa: o clique aceito
-//     criou o lead com o mesmo ID, ou há um referral da integração com o
-//     mesmo ID e a conversa começou junto com o cadastro (até 10 min).
+//     com evidência amarrada à empresa e ao criativo: (a) o clique aceito
+//     CRIOU o lead (leadIsNew), ou (b) o anúncio está gravado no lead e a
+//     conversa deste lead NESTA empresa começou junto com o cadastro (até
+//     10 min), sem referral de outro ID. Quem grava anúncio junto com a
+//     primeira mensagem é o webhook/sync da própria empresa; uma cópia de
+//     outra empresa nasce sem conversa, e mensagem que chega depois não
+//     amarra o criativo.
 //     Com só o clique, mostra só o clique. O selo do chat lê o mesmo
 //     resultado do painel (confirmedAdName);
 //   * a assinatura dos leads copiados com anúncio alheio (event_type
@@ -72,7 +76,6 @@ export interface LeadOriginStoredReferral {
   body: string | null
   sourceUrl: string | null
   sourceId: string | null
-  fromWebhookOrEnrichment?: boolean
 }
 
 export interface LeadOriginInput {
@@ -107,7 +110,7 @@ export interface LeadOriginInput {
   referralEvent: LeadOriginReferralEvent | null
   /** Primeiro referral ACEITO (clique em anúncio comprovado), se houver. */
   acceptedReferralAt: string | null
-  /** A auditoria tem prova de inserção pelo clique e o ID coincide com metaAdId. */
+  /** Algum clique aceito criou o lead (leadIsNew): os campos de anúncio vieram desse clique. */
   acceptedReferralCreatedLead?: boolean
   /** Primeira mensagem recebida do contato (vínculo do Inbox), para amarrar o referral do sync à conversa. */
   firstInboundAt?: string | null
@@ -324,8 +327,9 @@ type Classification = { kind: LeadOriginKind; title: string; paid: boolean }
  * Regra única de anúncio, usada pelo painel (e pelo selo do chat, que lê o
  * resultado do painel):
  * - clique: auditoria do webhook desta empresa com referral aceito;
- * - criativo: o ID do lead está no clique que criou o cadastro ou no referral
- *   da integração quando a conversa começou junto com o cadastro.
+ * - criativo: anúncio gravado no próprio lead (ID ou nome) E um clique aceito
+ *   que CRIOU o lead. Mensagem recebida, referral do sync ou clique posterior
+ *   sozinhos não confirmam o criativo.
  */
 export function hasConfirmedAdEvidence(e: { acceptedReferral: boolean; acceptedReferralCreatedLead: boolean; adIdentity: boolean; conversationAtCreation?: boolean }): boolean {
   if (!e.adIdentity) return false
@@ -342,9 +346,13 @@ export const AD_AT_CREATION_EARLY_MS = 5_000
 
 function conversationAtCreation(input: LeadOriginInput): boolean {
   const adId = numericId(input.metaAdId)
-  // A janela só vincula a conversa quando a integração registrou o mesmo anúncio.
-  if (!adId || numericId(input.storedReferral?.sourceId) !== adId || input.storedReferral?.fromWebhookOrEnrichment) return false
-  if (input.acceptedReferralAt) return false
+  const referralId = numericId(input.storedReferral?.sourceId)
+  // Referral gravado de OUTRO anúncio que o do lead: não amarra.
+  if (adId && referralId && referralId !== adId) return false
+  // Clique aceito que NÃO criou o lead: o anúncio clicado pode ser outro que o
+  // gravado (o upsert preserva o antigo e a auditoria não guarda o ID), então
+  // a janela não confirma. Medido em 13/12/2026: 0 dos 505 confirmados.
+  if (input.acceptedReferralAt && !input.acceptedReferralCreatedLead) return false
   if (!input.firstInboundAt || !input.createdAt) return false
   const delta = new Date(input.firstInboundAt).getTime() - new Date(input.createdAt).getTime()
   if (!Number.isFinite(delta)) return false
@@ -361,14 +369,7 @@ export function adEvidence(input: LeadOriginInput) {
   const acceptedReferral = Boolean(input.acceptedReferralAt)
   const adIdentity = Boolean(numericId(input.metaAdId) || cleanText(input.adName))
   const synced = adIdentity && conversationAtCreation(input)
-  const adId = numericId(input.metaAdId)
-  const storedMatches = !input.storedReferral || numericId(input.storedReferral.sourceId) === adId
-  const creative = hasConfirmedAdEvidence({
-    acceptedReferral,
-    acceptedReferralCreatedLead: Boolean(adId && storedMatches && input.acceptedReferralCreatedLead),
-    adIdentity,
-    conversationAtCreation: synced,
-  })
+  const creative = hasConfirmedAdEvidence({ acceptedReferral, acceptedReferralCreatedLead: Boolean(input.acceptedReferralCreatedLead), adIdentity, conversationAtCreation: synced })
   return { acceptedReferral, adIdentity, synced, creative, clickOnly: acceptedReferral && !creative }
 }
 
@@ -580,8 +581,8 @@ export function buildLeadOriginSummary(input: LeadOriginInput): LeadOriginSummar
   }
   if (evidence.clickOnly) {
     notes.push(evidence.adIdentity
-      ? 'O WhatsApp desta empresa registrou um clique. Falta evidência que vincule esse clique ao anúncio gravado no cadastro.'
-      : 'O WhatsApp desta empresa registrou um clique sem um ID de anúncio que possa ser confirmado.')
+      ? 'O clique foi registrado pelo WhatsApp desta empresa, mas o anúncio gravado no lead é anterior ao clique (pode ter vindo de cópia ou sincronização). Por isso nome, ID e criativo não são mostrados.'
+      : 'O clique foi registrado pelo WhatsApp desta empresa, mas a Meta não mandou o título nem o ID do anúncio.')
   }
   if (kind === 'ad_mark' && input.hasAnyMessage && (evidence.adIdentity || hasStoredReferral(input))) {
     notes.push('Há anúncio gravado no cadastro, mas nenhum clique registrado pelo WhatsApp desta empresa que o confirme. Por segurança o criativo não é mostrado.')

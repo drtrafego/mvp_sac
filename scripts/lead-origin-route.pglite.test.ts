@@ -74,7 +74,7 @@ before(async () => {
   activeDb = harness.db
   route = await import('../src/app/api/inbox/[leadId]/origin/route')
   const db = harness.db
-  for (const id of [1, 2]) await db.insert(companies).values({ id, name: `Empresa ${id}`, slug: `empresa-${id}` })
+  for (const id of [1, 2, 292]) await db.insert(companies).values({ id, name: `Empresa ${id}`, slug: `empresa-${id}` })
   await db.insert(settings).values({ companyId: 1, metaAdsAccountId: 'act_111222333', metaAdsAccessToken: SECRET_TOKEN })
   await db.insert(settings).values({ companyId: 2, metaAdsAccountId: 'act_999888777', metaAdsAccessToken: SECRET_TOKEN })
   // Empresa 1: lead de anúncio CTWA (como o caso real) e lead direto.
@@ -195,7 +195,7 @@ describe('GET /api/inbox/:leadId/origin', () => {
     currentCompanyId = 1
   })
 
-  test('Origem mostra o título do referral em um raw_payload array', async () => {
+  test('Origem usa as colunas de anúncio quando raw_payload é um array', async () => {
     const createdAt = new Date('2026-12-12T22:17:00Z')
     await harness.db.insert(recoveryLeads).values({
       id: 119,
@@ -223,40 +223,101 @@ describe('GET /api/inbox/:leadId/origin', () => {
     const body = await response.text()
     const { details } = JSON.parse(body)
     const rows = Object.fromEntries(details.origin.rows.map((row: { key: string; value: string }) => [row.key, row.value]))
-    assert.equal(rows.headline, 'Título histórico do array')
+    assert.equal(rows.headline, undefined)
     assert.equal(rows.ad, 'Nome validado na Meta · ID 120000000000000119')
     assert.equal(body.includes('gclid-ficticio-119'), false)
     assert.equal(body.includes('item legado'), false)
   })
 
-  test('prova de criação pelo anúncio A não confirma B nem aceita auditoria legada sem ID', async () => {
+  test('conversa na criação com anúncio nas colunas e sem referral devolve o nome para o selo', async () => {
     const db = harness.db
-    for (const [id, proof] of [
-      [120, { createdLead: true, metaAdId: '120000000000000119' }],
-      [121, {}],
-      [122, { createdLead: false, metaAdId: '120000000000000120' }],
-    ] as const) {
-      const createdAt = new Date('2026-12-12T22:17:00Z')
-      const phone = `5500000000${id}`
-      await db.insert(recoveryLeads).values({
-        id, companyId: 1, phone, platform: 'sac', channel: 'whatsapp', eventType: 'atendimento',
-        trackingSource: 'meta_ads', metaAdId: '120000000000000120', adName: 'Título B',
-        rawPayload: { referral: { source_id: '120000000000000120', headline: 'Título B' } },
-        createdAt,
-      })
-      await db.insert(whatsappMessages).values({
-        companyId: 1, leadId: id, phone, channel: 'whatsapp', direction: 'inbound', content: 'Olá', createdAt,
-      })
-      await db.insert(sacAuditEvents).values({
-        companyId: 1, leadId: id, type: 'whatsapp_inbound_referral_check', actorType: 'system',
-        payload: { accepted: true, sourceType: 'ad', leadIsNew: true, ...proof }, occurredAt: createdAt,
-      })
+    const phone = '5500000000123'
+    await db.insert(recoveryLeads).values({
+      id: 123, companyId: 1, phone, platform: 'sac', channel: 'whatsapp', eventType: 'atendimento',
+      trackingSource: 'meta_ads', metaAdId: '120000000000000123', adName: 'Criativo fictício',
+      createdAt: new Date('2026-12-12T22:17:00Z'),
+    })
+    await db.insert(whatsappMessages).values({
+      companyId: 1, leadId: 123, phone, channel: 'whatsapp', direction: 'inbound', content: 'Olá',
+      createdAt: new Date('2026-12-12T22:17:15Z'),
+    })
+
+    const response = await get('123')
+    assert.equal(response.status, 200)
+    const { details } = await response.json()
+    assert.equal(details.origin.kind, 'meta_ads')
+    assert.equal(details.origin.confirmedAdName, 'Criativo fictício')
+    const ad = details.origin.rows.find((row: { key: string }) => row.key === 'ad')
+    assert.equal(ad?.value, 'Criativo fictício · ID 120000000000000123')
+
+    // O referral de outro anúncio derruba a confirmação mesmo com a mesma conversa.
+    await harness.pg.exec(`update recovery_leads
+      set raw_payload = '{"referral":{"source_id":"120000000000000124","headline":"Outro anúncio"}}'
+      where company_id = 1 and id = 123`)
+    const mismatchedResponse = await get('123')
+    assert.equal(mismatchedResponse.status, 200)
+    const { details: mismatched } = await mismatchedResponse.json()
+    assert.equal(mismatched.origin.confirmedAdName, null)
+    assert.ok(!mismatched.origin.rows.some((row: { key: string }) => row.key === 'ad'))
+  })
+
+  test('lead 73837 da empresa 292 recebe o nome do anúncio com a prova legada de criação', async () => {
+    const db = harness.db
+    const id = 73837
+    const companyId = 292
+    const phone = '5500000073837'
+    const adName = 'Criativo fictício (73837)'
+    const createdAt = new Date('2026-12-12T22:16:36.584Z')
+    await db.insert(recoveryLeads).values({
+      id, companyId, phone, platform: 'sac', channel: 'whatsapp', eventType: 'atendimento',
+      trackingSource: 'meta_ads', metaAdId: '120000000000073837', adName, createdAt,
+    })
+    await db.insert(whatsappMessages).values({
+      companyId, leadId: id, phone, channel: 'whatsapp', direction: 'inbound', content: 'Olá',
+      createdAt: new Date(createdAt.getTime() + 10),
+    })
+    await db.insert(sacAuditEvents).values({
+      companyId, leadId: id, type: 'whatsapp_inbound_referral_check', actorType: 'system',
+      payload: { accepted: true, sourceType: 'ad', leadIsNew: true },
+      occurredAt: new Date(createdAt.getTime() + 5),
+    })
+
+    assert.equal((await get(String(id))).status, 404)
+    currentCompanyId = companyId
+    try {
       const response = await get(String(id))
       assert.equal(response.status, 200)
       const { details } = await response.json()
-      assert.equal(details.origin.confirmedAdName, null)
-      assert.doesNotMatch(JSON.stringify(details.origin), /Título B|adsmanager/)
+      assert.equal(details.origin.kind, 'ctwa')
+      assert.equal(details.origin.confirmedAdName, adName)
+    } finally {
+      currentCompanyId = 1
     }
+  })
+
+  test('clique aceito com leadIsNew=false não confirma o anúncio mesmo com a conversa na janela', async () => {
+    const db = harness.db
+    const id = 122
+    const phone = '5500000000122'
+    const createdAt = new Date('2026-12-12T22:17:00Z')
+    const inboundAt = new Date(createdAt.getTime() + 10)
+    await db.insert(recoveryLeads).values({
+      id, companyId: 1, phone, platform: 'sac', channel: 'whatsapp', eventType: 'atendimento',
+      trackingSource: 'meta_ads', metaAdId: '120000000000000122', adName: 'Título anterior', createdAt,
+    })
+    await db.insert(whatsappMessages).values({
+      companyId: 1, leadId: id, phone, channel: 'whatsapp', direction: 'inbound', content: 'Olá', createdAt: inboundAt,
+    })
+    await db.insert(sacAuditEvents).values({
+      companyId: 1, leadId: id, type: 'whatsapp_inbound_referral_check', actorType: 'system',
+      payload: { accepted: true, sourceType: 'ad', leadIsNew: false }, occurredAt: inboundAt,
+    })
+    const response = await get(String(id))
+    assert.equal(response.status, 200)
+    const { details } = await response.json()
+    assert.equal(details.origin.kind, 'ctwa')
+    assert.equal(details.origin.confirmedAdName, null)
+    assert.doesNotMatch(JSON.stringify(details.origin), /Título anterior|adsmanager/)
   })
 
   test('lead direto mostra "Sem marca de origem (entrou direto)"', async () => {
