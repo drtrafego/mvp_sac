@@ -5,7 +5,7 @@ import { db } from '@/lib/db'
 import { sacPendingItems, recoveryLeads } from '@/lib/db/schema'
 import { eq, and, desc } from 'drizzle-orm'
 import { requireCompanyRole, AuthError, ForbiddenError } from '@/lib/auth'
-import { evaluateSacPendingRules } from '@/lib/sac-pending-rules'
+import { evaluateSacPendingRules, resolvePendingItemDueHasTime } from '@/lib/sac-pending-rules'
 
 function noStoreJson(body: unknown, init?: ResponseInit): NextResponse {
   const response = NextResponse.json(body, init)
@@ -47,6 +47,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         leadPhone: recoveryLeads.phone,
         leadStage: recoveryLeads.pipelineStage,
         leadStatus: recoveryLeads.status,
+        leadFollowUpDate: recoveryLeads.followUpDate,
+        leadFollowUpHasTime: recoveryLeads.followUpHasTime,
       })
       .from(sacPendingItems)
       .innerJoin(recoveryLeads, and(eq(sacPendingItems.leadId, recoveryLeads.id), eq(recoveryLeads.companyId, company.id)))
@@ -55,9 +57,16 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       .limit(50)
 
     return noStoreJson({
-      items: items.map((i) => ({
+      items: items.map(({ leadFollowUpDate, leadFollowUpHasTime, ...i }) => ({
         ...i,
         dueAt: i.dueAt?.toISOString() ?? null,
+        dueHasTime: resolvePendingItemDueHasTime({
+          ruleType: i.ruleType,
+          reason: i.reason,
+          dueAt: i.dueAt,
+          leadFollowUpDate,
+          leadFollowUpHasTime,
+        }),
         createdAt: i.createdAt?.toISOString() ?? null,
       })),
     })

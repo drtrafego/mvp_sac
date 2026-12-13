@@ -19,6 +19,7 @@ import {
   CreditCard,
   Edit,
   Trash2,
+  Briefcase,
 } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
@@ -28,6 +29,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SOURCE_OPTIONS } from "./AddLeadModal"
 import { LeadTagsField } from "./LeadTagsField"
 import { normalizeTag } from "@/lib/lead-tags"
+import { followupDayKey, followupTimeKey, parseFollowUpDateTime } from "@/lib/sac-followup-date"
 import Link from "next/link"
 
 export interface LeadForEdit {
@@ -35,6 +37,7 @@ export interface LeadForEdit {
   phone: string
   name?: string | null
   email?: string | null
+  jobTitle?: string | null
   productName?: string | null
   productValue?: number | null
   paymentType?: string | null
@@ -46,14 +49,247 @@ export interface LeadForEdit {
   pipelineStage?: string | null
   notes?: string | null
   followUpDate?: string | null
+  followUpHasTime?: boolean | null
   followUpNote?: string | null
   requestSummary?: string | null
   commitment?: string | null
   nextAction?: string | null
   nextActionDueAt?: string | null
   sacCaseState?: string | null
+  contextVersion?: number | null
   createdAt?: string | null
   tags?: string[]
+}
+
+export interface EditLeadForm {
+  name: string
+  phone: string
+  email: string
+  jobTitle: string
+  productName: string
+  productValue: string
+  eventType: string
+  status: string
+  pipelineStage: string
+  paymentType: string
+  trackingSource: string
+  platform: string
+  notes: string
+  requestSummary: string
+  commitment: string
+  nextAction: string
+  nextActionDueAt: string
+  followUpDate: string
+  followUpTime: string
+  followUpNote: string
+}
+
+export function editLeadFormFromLead(lead: LeadForEdit): EditLeadForm {
+  return {
+    name: lead.name || "",
+    phone: lead.phone || "",
+    email: lead.email || "",
+    jobTitle: lead.jobTitle || "",
+    productName: lead.productName || "",
+    productValue: lead.productValue != null ? (lead.productValue / 100).toFixed(2).replace(".", ",") : "",
+    eventType: lead.eventType || "mentoria",
+    status: lead.status || "pending",
+    pipelineStage: lead.pipelineStage || "",
+    paymentType: lead.paymentType || "pix",
+    trackingSource: lead.trackingSource || "indicacao",
+    platform: lead.platform || "",
+    notes: lead.notes || "",
+    requestSummary: lead.requestSummary || "",
+    commitment: lead.commitment || "",
+    nextAction: lead.nextAction || "",
+    nextActionDueAt: lead.nextActionDueAt ? (followupDayKey(lead.nextActionDueAt) ?? "") : "",
+    followUpDate: lead.followUpDate ? (followupDayKey(lead.followUpDate) ?? "") : "",
+    followUpTime: lead.followUpDate && lead.followUpHasTime ? followupTimeKey(lead.followUpDate, true) : "",
+    followUpNote: lead.followUpNote || "",
+  }
+}
+
+/** Monta PATCH só com os campos alterados no modal + expectedContextVersion (retorna null se nada mudou). */
+export function buildEditLeadPatch(
+  original: EditLeadForm,
+  edited: EditLeadForm,
+  expectedContextVersion?: number | null,
+  options?: { trackingSourceTouched?: boolean },
+): Record<string, unknown> | null {
+  const patch: Record<string, unknown> = {}
+  const changed = (key: keyof EditLeadForm) => original[key].trim() !== edited[key].trim()
+
+  const nullableTextKeys = [
+    "name", "email", "jobTitle", "productName", "productValue",
+    "platform", "notes", "requestSummary", "commitment", "nextAction",
+    "nextActionDueAt", "followUpNote",
+  ] as const
+  for (const key of nullableTextKeys) {
+    if (changed(key)) patch[key] = edited[key].trim() || null
+  }
+  if (changed("phone")) patch.phone = edited.phone.trim()
+  if (changed("eventType")) patch.eventType = edited.eventType
+  if (changed("status")) patch.status = edited.status
+  if (changed("pipelineStage") && edited.pipelineStage.trim()) patch.pipelineStage = edited.pipelineStage.trim()
+  if (changed("paymentType")) patch.paymentType = edited.paymentType
+  if (options?.trackingSourceTouched || changed("trackingSource")) {
+    patch.trackingSource = edited.trackingSource
+  }
+
+  if (changed("followUpDate") || changed("followUpTime")) {
+    const trimmedDate = edited.followUpDate.trim()
+    const trimmedTime = edited.followUpTime.trim()
+    const parsed = parseFollowUpDateTime(trimmedDate && trimmedTime ? `${trimmedDate}T${trimmedTime}` : trimmedDate)
+    patch.followUpDate = parsed.iso
+    patch.followUpHasTime = parsed.hasTime
+  }
+
+  if (Object.keys(patch).length === 0) return null
+  return {
+    ...(expectedContextVersion != null ? { expectedContextVersion } : {}),
+    ...patch,
+  }
+}
+
+export interface ExecuteEditLeadSaveParams {
+  lead: LeadForEdit
+  originalForm: EditLeadForm
+  currentForm: EditLeadForm
+  committedVersion: number
+  committedTags: string[] | null
+  nextTags: string[]
+  trackingSourceTouched: boolean
+  fetchImpl?: typeof fetch
+}
+
+export interface ExecuteEditLeadSaveResult {
+  ok: boolean
+  nothingChanged?: boolean
+  error?: string
+  originalForm: EditLeadForm
+  committedVersion: number
+  committedTags: string[] | null
+}
+
+/**
+ * Persiste alterações do modal em duas fases seguras contra 409 em retry:
+ * 1) Grava PATCH do lead e atualiza imediatamente `originalForm` e `committedVersion`
+ *    com o retorno do servidor ANTES de tentar atualizar as tags.
+ * 2) Aplica o delta de tags e preserva no snapshot as tags que já foram gravadas,
+ *    permitindo clicar em "Salvar" novamente sem reenviar versão antiga (409).
+ */
+export async function executeEditLeadSave({
+  lead,
+  originalForm,
+  currentForm,
+  committedVersion,
+  committedTags,
+  nextTags,
+  trackingSourceTouched,
+  fetchImpl = fetch,
+}: ExecuteEditLeadSaveParams): Promise<ExecuteEditLeadSaveResult> {
+  let nextOriginalForm = originalForm
+  let nextCommittedVersion = committedVersion
+  let nextCommittedTags = committedTags ? [...committedTags] : null
+
+  const previousTagSet = new Set((nextCommittedTags || []).map(normalizeTag).filter(Boolean))
+  const desiredTagSet = new Set(nextTags.map(normalizeTag).filter(Boolean))
+  const addedTags = nextCommittedTags ? [...desiredTagSet].filter(tag => !previousTagSet.has(tag)) : []
+  const removedTags = nextCommittedTags ? [...previousTagSet].filter(tag => !desiredTagSet.has(tag)) : []
+  const hasTagChanges = addedTags.length > 0 || removedTags.length > 0
+
+  try {
+    const patchBody = buildEditLeadPatch(originalForm, currentForm, committedVersion, { trackingSourceTouched })
+    if (!patchBody && !hasTagChanges) {
+      return {
+        ok: true,
+        nothingChanged: true,
+        originalForm: nextOriginalForm,
+        committedVersion: nextCommittedVersion,
+        committedTags: nextCommittedTags,
+      }
+    }
+
+    if (patchBody) {
+      const res = await fetchImpl(`/api/leads/${lead.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patchBody),
+      })
+      const data = await res.json().catch(() => ({})) as { error?: string; lead?: Partial<LeadForEdit> }
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: res.status === 409
+            ? (data.error || "Este lead foi alterado em outro lugar. Feche, atualize a lista e tente novamente.")
+            : (data.error || "Erro ao salvar alterações do lead."),
+          originalForm: nextOriginalForm,
+          committedVersion: nextCommittedVersion,
+          committedTags: nextCommittedTags,
+        }
+      }
+      if (typeof data?.lead?.contextVersion === "number") {
+        nextCommittedVersion = data.lead.contextVersion
+      }
+      // Usa o formulário enviado como nova base de comparação (não a linha do servidor),
+      // para que uma nova tentativa nunca reenvie valores antigos de campos editados por outro atendente.
+      nextOriginalForm = { ...currentForm }
+    }
+
+    if (hasTagChanges && nextCommittedTags) {
+      const tagOps = [
+        ...addedTags.map(async (tag) => {
+          const res = await fetchImpl(`/api/leads/${lead.id}/tags`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tag }),
+          })
+          return { kind: "add" as const, tag, ok: res.ok }
+        }),
+        ...removedTags.map(async (tag) => {
+          const res = await fetchImpl(`/api/leads/${lead.id}/tags/${encodeURIComponent(tag)}`, { method: "DELETE" })
+          return { kind: "remove" as const, tag, ok: res.ok }
+        }),
+      ]
+      const outcomes = await Promise.all(tagOps)
+      const updatedTagSet = new Set(previousTagSet)
+      let hadFailure = false
+      for (const outcome of outcomes) {
+        if (!outcome.ok) {
+          hadFailure = true
+        } else if (outcome.kind === "add") {
+          updatedTagSet.add(outcome.tag)
+        } else {
+          updatedTagSet.delete(outcome.tag)
+        }
+      }
+      nextCommittedTags = [...updatedTagSet]
+      if (hadFailure) {
+        return {
+          ok: false,
+          error: "Os dados do lead foram salvos, mas não foi possível atualizar todas as tags.",
+          originalForm: nextOriginalForm,
+          committedVersion: nextCommittedVersion,
+          committedTags: nextCommittedTags,
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      originalForm: nextOriginalForm,
+      committedVersion: nextCommittedVersion,
+      committedTags: nextCommittedTags,
+    }
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Erro de conexão ao salvar lead.",
+      originalForm: nextOriginalForm,
+      committedVersion: nextCommittedVersion,
+      committedTags: nextCommittedTags,
+    }
+  }
 }
 
 interface EditLeadModalProps {
@@ -84,6 +320,7 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
   const [email, setEmail] = useState("")
+  const [jobTitle, setJobTitle] = useState("")
   const [productName, setProductName] = useState("")
   const [productValue, setProductValue] = useState("")
   const [eventType, setEventType] = useState("mentoria")
@@ -102,8 +339,12 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
   const [nextAction, setNextAction] = useState("")
   const [nextActionDueAt, setNextActionDueAt] = useState("")
   const [followUpDate, setFollowUpDate] = useState("")
+  const [followUpTime, setFollowUpTime] = useState("")
   const [followUpNote, setFollowUpNote] = useState("")
 
+  const [originalForm, setOriginalForm] = useState<EditLeadForm | null>(null)
+  const [committedVersion, setCommittedVersion] = useState<number>(1)
+  const [committedTags, setCommittedTags] = useState<string[] | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
   const [successMsg, setSuccessMsg] = useState("")
@@ -112,29 +353,35 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
 
   useEffect(() => {
     if (!lead) return
+    const initial = editLeadFormFromLead(lead)
     // O modal é um formulário controlado por um lead externo; a sincronização
     // ocorre apenas quando a seleção recebida muda.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setName(lead.name || "")
-    setPhone(lead.phone || "")
-    setEmail(lead.email || "")
-    setProductName(lead.productName || "")
-    setProductValue(lead.productValue != null ? (lead.productValue / 100).toFixed(2).replace('.', ',') : "")
-    setEventType(lead.eventType || "mentoria")
-    setStatus(lead.status || "pending")
-    setPipelineStage(lead.pipelineStage || "")
-    setPaymentType(lead.paymentType || "pix")
-    setTrackingSource(lead.trackingSource || "indicacao")
+    setOriginalForm(initial)
+    setCommittedVersion(lead.contextVersion ?? 1)
+    setCommittedTags(lead.tags ? [...lead.tags] : null)
+    setName(initial.name)
+    setPhone(initial.phone)
+    setEmail(initial.email)
+    setJobTitle(initial.jobTitle)
+    setProductName(initial.productName)
+    setProductValue(initial.productValue)
+    setEventType(initial.eventType)
+    setStatus(initial.status)
+    setPipelineStage(initial.pipelineStage)
+    setPaymentType(initial.paymentType)
+    setTrackingSource(initial.trackingSource)
     setTrackingSourceTouched(false)
-    setPlatform(lead.platform || "")
-    setNotes(lead.notes || "")
+    setPlatform(initial.platform)
+    setNotes(initial.notes)
     setTags(lead.tags || [])
-    setRequestSummary(lead.requestSummary || "")
-    setCommitment(lead.commitment || "")
-    setNextAction(lead.nextAction || "")
-    setNextActionDueAt(lead.nextActionDueAt ? lead.nextActionDueAt.slice(0, 10) : "")
-    setFollowUpDate(lead.followUpDate ? lead.followUpDate.slice(0, 10) : "")
-    setFollowUpNote(lead.followUpNote || "")
+    setRequestSummary(initial.requestSummary)
+    setCommitment(initial.commitment)
+    setNextAction(initial.nextAction)
+    setNextActionDueAt(initial.nextActionDueAt)
+    setFollowUpDate(initial.followUpDate)
+    setFollowUpTime(initial.followUpTime)
+    setFollowUpNote(initial.followUpNote)
     setError("")
     setSuccessMsg("")
     setDeleteConfirming(false)
@@ -171,75 +418,65 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
       return
     }
 
-    setSaving(true)
-
-    try {
-      const res = await fetch(`/api/leads/${lead!.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: name.trim() || null,
-          phone: phone.trim(),
-          email: email.trim() || null,
-          productName: productName.trim() || null,
-          productValue: productValue.trim() || null,
-          eventType,
-          status,
-          pipelineStage: pipelineStage || undefined,
-          paymentType,
-          // Só envia a origem se a pessoa mudou: lead sem origem não vira "Indicação" por editar outro campo.
-          ...(trackingSourceTouched ? { trackingSource } : {}),
-          platform: platform.trim() || null,
-          notes: notes.trim() || null,
-          requestSummary: requestSummary.trim() || null,
-          commitment: commitment.trim() || null,
-          nextAction: nextAction.trim() || null,
-          nextActionDueAt: nextActionDueAt || null,
-          followUpDate: followUpDate || null,
-          followUpNote: followUpNote.trim() || null,
-        }),
-      })
-
-      const data = await res.json()
-
-      if (!res.ok) {
-        setError(data.error || "Erro ao salvar alterações do lead.")
-        setSaving(false)
-        return
-      }
-
-      // Atualiza tags por delta usando as rotas canônicas. Assim, outras tags
-      // gravadas no lead sobrevivem e a tag especial "pessoa" mantém seu
-      // comportamento de pausar somente o agente automático.
-      if (currentLead.tags) {
-        const previous = new Set(currentLead.tags.map(normalizeTag).filter(Boolean))
-        const next = new Set(tags.map(normalizeTag).filter(Boolean))
-        const added = [...next].filter(tag => !previous.has(tag))
-        const removed = [...previous].filter(tag => !next.has(tag))
-        const tagResults = await Promise.all([
-          ...added.map(tag => fetch(`/api/leads/${currentLead.id}/tags`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ tag }),
-          })),
-          ...removed.map(tag => fetch(`/api/leads/${currentLead.id}/tags/${encodeURIComponent(tag)}`, { method: "DELETE" })),
-        ])
-        const failedTagUpdate = tagResults.find(result => !result.ok)
-        if (failedTagUpdate) {
-          throw new Error("Os dados do lead foram salvos, mas não foi possível atualizar todas as tags.")
-        }
-      }
-
-      setSuccessMsg("Lead atualizado com sucesso!")
-      setTimeout(() => {
-        closeModal()
-        onSuccess()
-      }, 600)
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Erro de conexão ao salvar lead.")
-    } finally {
-      setSaving(false)
+    const baseForm = originalForm ?? editLeadFormFromLead(currentLead)
+    const currentForm: EditLeadForm = {
+      name,
+      phone,
+      email,
+      jobTitle,
+      productName,
+      productValue,
+      eventType,
+      status,
+      pipelineStage,
+      paymentType,
+      trackingSource,
+      platform,
+      notes,
+      requestSummary,
+      commitment,
+      nextAction,
+      nextActionDueAt,
+      followUpDate,
+      followUpTime,
+      followUpNote,
     }
+
+    setSaving(true)
+    const result = await executeEditLeadSave({
+      lead: currentLead,
+      originalForm: baseForm,
+      currentForm,
+      committedVersion,
+      committedTags,
+      nextTags: tags,
+      trackingSourceTouched,
+    })
+
+    // Sempre sincroniza o baseline salvo e a versão mais recente (mesmo se tags falharem),
+    // evitando 409 ao tentar salvar de novo.
+    setOriginalForm(result.originalForm)
+    setCommittedVersion(result.committedVersion)
+    setCommittedTags(result.committedTags)
+    if (result.originalForm !== baseForm) {
+      setTrackingSourceTouched(false)
+    }
+    setSaving(false)
+
+    if (result.nothingChanged) {
+      closeModal()
+      return
+    }
+    if (!result.ok) {
+      setError(result.error || "Erro ao salvar alterações do lead.")
+      return
+    }
+
+    setSuccessMsg("Lead atualizado com sucesso!")
+    setTimeout(() => {
+      closeModal()
+      onSuccess()
+    }, 600)
   }
 
   async function handleDelete() {
@@ -362,6 +599,19 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="cliente@email.com"
+                  className="bg-surface-inset border-line-subtle h-10 text-sm"
+                />
+              </div>
+
+              <div className="space-y-1.5 sm:col-span-1">
+                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                  <Briefcase size={13} className="text-fg-subtle" /> Cargo
+                </Label>
+                <Input
+                  value={jobTitle}
+                  maxLength={120}
+                  onChange={(e) => setJobTitle(e.target.value)}
+                  placeholder="Ex: Diretor Comercial"
                   className="bg-surface-inset border-line-subtle h-10 text-sm"
                 />
               </div>
@@ -504,7 +754,7 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
                   <Calendar size={13} className="text-blue-400" /> Prazo da Ação
@@ -519,27 +769,41 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
 
               <div className="space-y-1.5">
                 <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <Calendar size={13} className="text-purple-400" /> Data de Retorno
+                  <Calendar size={13} className="text-purple-400" /> Retorno (Data e Horário opcional)
                 </Label>
-                <Input
-                  type="date"
-                  value={followUpDate}
-                  onChange={(e) => setFollowUpDate(e.target.value)}
-                  className="bg-surface-inset border-line-subtle h-10 text-sm"
-                />
+                <div className="grid grid-cols-2 gap-2">
+                  <Input
+                    type="date"
+                    aria-label="Data de Retorno"
+                    value={followUpDate}
+                    onChange={(e) => {
+                      setFollowUpDate(e.target.value)
+                      if (!e.target.value) setFollowUpTime("")
+                    }}
+                    className="bg-surface-inset border-line-subtle h-10 text-sm"
+                  />
+                  <Input
+                    type="time"
+                    aria-label="Horário de Retorno (opcional)"
+                    value={followUpTime}
+                    disabled={!followUpDate}
+                    onChange={(e) => setFollowUpTime(e.target.value)}
+                    className="bg-surface-inset border-line-subtle h-10 text-sm disabled:opacity-50"
+                  />
+                </div>
               </div>
+            </div>
 
-              <div className="space-y-1.5">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <Clock size={13} className="text-purple-400" /> Motivo do Retorno
-                </Label>
-                <Input
-                  value={followUpNote}
-                  onChange={(e) => setFollowUpNote(e.target.value)}
-                  placeholder="Ex: Aguardar pagamento"
-                  className="bg-surface-inset border-line-subtle h-10 text-sm"
-                />
-              </div>
+            <div className="space-y-1.5">
+              <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                <Clock size={13} className="text-purple-400" /> Motivo do Retorno
+              </Label>
+              <Input
+                value={followUpNote}
+                onChange={(e) => setFollowUpNote(e.target.value)}
+                placeholder="Ex: Aguardar pagamento"
+                className="bg-surface-inset border-line-subtle h-10 text-sm"
+              />
             </div>
 
             <div className="space-y-1.5">

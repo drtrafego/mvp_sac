@@ -39,7 +39,7 @@ import { ChannelIcon, ChannelBadge, PlatformBadge, BotStatusPill, EmailEngagemen
 import { SOURCE_OPTIONS } from '@/components/leads/AddLeadModal'
 import { MetaWindowBadge, MetaWindowBanner, getMetaWindowInfo } from './MetaWindowBadge'
 import { cn } from '@/lib/utils'
-import { buildContextPatch, canStartComposerIntent, contextFromLead, draftAfterAccepted, fillReplyTemplate, mergeContextDraft, unresolvedReplyVariables, upsertInboxMessages, type ComposerIntent, type SacContextDraft } from './sac-inbox-state'
+import { buildContextPatch, canStartComposerIntent, contextFromLead, draftAfterAccepted, fillReplyTemplate, formatPendingDueAt, mergeContextDraft, unresolvedReplyVariables, upsertInboxMessages, type ComposerIntent, type SacContextDraft } from './sac-inbox-state'
 import { renderTemplateVariableText, resolveTemplateVariableSource, templateVariableMapKey } from '@/lib/lead-template-variables'
 import type { EmailEngagement } from '@/lib/email-engagement'
 import { attentionMessageReferenceHref, isAttentionReturnHref, persistedSacContextSummary, type ConversationBaseHref, type ConversationReturnHref } from '@/lib/sac-attention-navigation'
@@ -54,7 +54,7 @@ const DEFAULT_PIPELINE_COLUMNS = [
 ]
 type ApprovedReply = { id: number; title: string; shortcut: string | null; body: string; variables: string[] | null; approvalState?: string }
 type ApprovedMetaTemplate = { id: string; nome: string; categoria: string; idioma: string; status: 'APPROVED'; corpo: string; variaveis: string[] }
-type PendingItem = { id: number; leadId: number; reason: string; dueAt: string | null; leadName?: string | null; leadPhone?: string | null }
+type PendingItem = { id: number; leadId: number; ruleType?: string | null; reason: string; dueAt: string | null; dueHasTime?: boolean | null; followUpHasTime?: boolean | null; leadName?: string | null; leadPhone?: string | null }
 
 export interface ChatLead {
   id: number
@@ -62,6 +62,7 @@ export interface ChatLead {
   name: string | null
   email: string | null
   company: string | null
+  jobTitle?: string | null
   notes: string | null
   eventType: string
   status: string | null
@@ -105,6 +106,7 @@ export interface ChatLead {
   pipelineStage?: string | null
   responsibleAgent?: string | null
   followUpDate?: string | null
+  followUpHasTime?: boolean
   followUpNote?: string | null
   reservation?: {
     id: string
@@ -204,7 +206,7 @@ export function ChatWindow({
   // The compact summary only reflects confirmed server data, never a local edit.
   const [persistedLead, setPersistedLead] = useState<ChatLead>(lead)
   const [contextDraft, setContextDraft] = useState(() => contextFromLead(lead))
-  const { requestSummary, commitment, nextAction, nextActionDueAt, pipelineStage, followUpDate, followUpNote, sacCaseState } = contextDraft
+  const { requestSummary, commitment, nextAction, nextActionDueAt, pipelineStage, followUpDate, followUpTime, followUpNote, sacCaseState, jobTitle } = contextDraft
   const contextDraftRef = useRef(contextDraft)
   const dirtyContextRef = useRef(new Set<keyof SacContextDraft>())
   const contextVersionRef = useRef(lead.contextVersion ?? 1)
@@ -809,9 +811,13 @@ export function ChatWindow({
     setContextError(null)
     const sentDraft = { ...contextDraftRef.current }
     try {
+      const patch = buildContextPatch(sentDraft, fields, contextVersionRef.current)
+      if ('followUpDate' in patch && !('followUpHasTime' in patch)) {
+        patch.followUpHasTime = Boolean(sentDraft.followUpDate.trim() && sentDraft.followUpTime.trim())
+      }
       const response = await fetch(`/api/inbox/${lead.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildContextPatch(sentDraft, fields, contextVersionRef.current)),
+        body: JSON.stringify(patch),
       })
       const data = await response.json()
       if (!response.ok) {
@@ -850,6 +856,34 @@ export function ChatWindow({
     if (!await saveContextFields(new Set([field]))) {
       contextDraftRef.current = { ...contextDraftRef.current, [field]: previous }
       dirtyContextRef.current.delete(field)
+      setContextDraft(contextDraftRef.current)
+    }
+  }
+
+  async function changeFollowUpDate(nextDate: string) {
+    if (savingContextRef.current) return
+    const previousDate = contextDraftRef.current.followUpDate
+    const previousTime = contextDraftRef.current.followUpTime
+    editContextField('followUpDate', nextDate)
+    if (!nextDate) editContextField('followUpTime', '')
+    const fieldsToSave = new Set<keyof SacContextDraft>(
+      !nextDate || contextDraftRef.current.followUpTime ? ['followUpDate', 'followUpTime'] : ['followUpDate'],
+    )
+    if (!await saveContextFields(fieldsToSave)) {
+      contextDraftRef.current = { ...contextDraftRef.current, followUpDate: previousDate, followUpTime: previousTime }
+      dirtyContextRef.current.delete('followUpDate')
+      dirtyContextRef.current.delete('followUpTime')
+      setContextDraft(contextDraftRef.current)
+    }
+  }
+
+  async function changeFollowUpTime(nextTime: string) {
+    if (savingContextRef.current || !contextDraftRef.current.followUpDate) return
+    const previousTime = contextDraftRef.current.followUpTime
+    editContextField('followUpTime', nextTime)
+    if (!await saveContextFields(new Set(['followUpDate', 'followUpTime']))) {
+      contextDraftRef.current = { ...contextDraftRef.current, followUpTime: previousTime }
+      dirtyContextRef.current.delete('followUpTime')
       setContextDraft(contextDraftRef.current)
     }
   }
@@ -1631,7 +1665,7 @@ export function ChatWindow({
             <button type="button" onClick={() => void loadPending()} disabled={loadingPending} className="text-micro text-brand-ink underline">{loadingPending ? 'Carregando...' : 'Atualizar pendências'}</button>
             {pendingError && <p role="alert" className="text-micro text-rose-400">{pendingError}</p>}
             {!loadingPending && !pendingError && pendingItems.length === 0 && <p className="text-micro text-fg-muted">Nenhuma pendência encontrada.</p>}
-            {pendingItems.map(item => <div key={item.id} className="rounded-xl border border-line-subtle bg-surface-inset p-3 space-y-2"><Link href={`/inbox/${item.leadId}`} className="text-micro font-semibold text-brand-ink">{item.leadName || item.leadPhone || `Atendimento #${item.leadId}`}</Link><p className="text-micro text-fg">{item.reason}</p>{item.dueAt && <p className="text-[11px] text-fg-muted">Prazo: {new Date(item.dueAt).toLocaleString('pt-BR')}</p>}<div className="flex gap-3"><button type="button" onClick={() => void resolvePending(item.id, 'resolvido')} className="text-micro text-brand-ink">Resolver alerta</button><button type="button" onClick={() => void resolvePending(item.id, 'descartado')} className="text-micro text-fg-muted">Dispensar</button></div></div>)}
+            {pendingItems.map(item => <div key={item.id} className="rounded-xl border border-line-subtle bg-surface-inset p-3 space-y-2"><Link href={`/inbox/${item.leadId}`} className="text-micro font-semibold text-brand-ink">{item.leadName || item.leadPhone || `Atendimento #${item.leadId}`}</Link><p className="text-micro text-fg">{item.reason}</p>{item.dueAt && <p className="text-[11px] text-fg-muted">Prazo: {formatPendingDueAt(item, persistedLead)}</p>}<div className="flex gap-3"><button type="button" onClick={() => void resolvePending(item.id, 'resolvido')} className="text-micro text-brand-ink">Resolver alerta</button><button type="button" onClick={() => void resolvePending(item.id, 'descartado')} className="text-micro text-fg-muted">Dispensar</button></div></div>)}
           </div>}
 
           {/* ── ABA 1: CONTEXTO SAC (CARD APROVADO) ─────────────────────────── */}
@@ -1791,10 +1825,18 @@ export function ChatWindow({
                       onClick={async () => {
                         const previous = { ...contextDraftRef.current }
                         editContextField('followUpDate', '')
+                        editContextField('followUpTime', '')
                         editContextField('followUpNote', '')
-                        if (!await saveContextFields(new Set(['followUpDate', 'followUpNote']))) {
-                          contextDraftRef.current = { ...contextDraftRef.current, followUpDate: previous.followUpDate, followUpNote: previous.followUpNote }
-                          dirtyContextRef.current.delete('followUpDate'); dirtyContextRef.current.delete('followUpNote')
+                        if (!await saveContextFields(new Set(['followUpDate', 'followUpTime', 'followUpNote']))) {
+                          contextDraftRef.current = {
+                            ...contextDraftRef.current,
+                            followUpDate: previous.followUpDate,
+                            followUpTime: previous.followUpTime,
+                            followUpNote: previous.followUpNote,
+                          }
+                          dirtyContextRef.current.delete('followUpDate')
+                          dirtyContextRef.current.delete('followUpTime')
+                          dirtyContextRef.current.delete('followUpNote')
                           setContextDraft(contextDraftRef.current)
                         }
                       }}
@@ -1807,21 +1849,30 @@ export function ChatWindow({
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="date"
+                    aria-label="Data do retorno"
                     value={followUpDate}
                     disabled={savingContext}
-                    onChange={event => void changeSavedContext('followUpDate', event.target.value)}
+                    onChange={event => void changeFollowUpDate(event.target.value)}
                     className="bg-surface-panel border border-line-subtle rounded-lg px-2 py-1 text-micro text-fg focus:outline-none focus:border-brand-solid"
                   />
                   <input
-                    type="text"
-                    value={followUpNote}
-                    onChange={e => setFollowUpNote(e.target.value)}
-                    disabled={savingContext}
-                    onBlur={() => { if (dirtyContextRef.current.has('followUpNote')) void saveContextFields(new Set(['followUpNote'])) }}
-                    placeholder="Motivo..."
-                    className="bg-surface-panel border border-line-subtle rounded-lg px-2 py-1 text-micro text-fg focus:outline-none focus:border-brand-solid placeholder:text-fg-faint"
+                    type="time"
+                    aria-label="Horário do retorno (opcional)"
+                    value={followUpTime}
+                    disabled={savingContext || !followUpDate}
+                    onChange={event => void changeFollowUpTime(event.target.value)}
+                    className="bg-surface-panel border border-line-subtle rounded-lg px-2 py-1 text-micro text-fg focus:outline-none focus:border-brand-solid disabled:opacity-50"
                   />
                 </div>
+                <input
+                  type="text"
+                  value={followUpNote}
+                  onChange={e => setFollowUpNote(e.target.value)}
+                  disabled={savingContext}
+                  onBlur={() => { if (dirtyContextRef.current.has('followUpNote')) void saveContextFields(new Set(['followUpNote'])) }}
+                  placeholder="Motivo..."
+                  className="w-full bg-surface-panel border border-line-subtle rounded-lg px-2 py-1 text-micro text-fg focus:outline-none focus:border-brand-solid placeholder:text-fg-faint"
+                />
               </div>
 
               {/* Executor IA */}
@@ -1979,7 +2030,22 @@ export function ChatWindow({
                 <div className="rounded-xl border border-line-subtle bg-surface-inset p-3 space-y-2 text-micro">
                   <div>
                     <span className="text-fg-faint block uppercase text-[9px]">Empresa:</span>
-                    <span className="text-fg font-semibold">{lead.company || '—'}</span>
+                    <span className="text-fg font-semibold">{persistedLead.company || '—'}</span>
+                  </div>
+                  <div>
+                    <label htmlFor={`inbox-lead-job-title-${lead.id}`} className="text-fg-faint block uppercase text-[9px] mb-0.5">Cargo:</label>
+                    <input
+                      id={`inbox-lead-job-title-${lead.id}`}
+                      type="text"
+                      maxLength={120}
+                      value={jobTitle}
+                      disabled={savingContext}
+                      onChange={event => editContextField('jobTitle', event.target.value)}
+                      onBlur={() => { if (dirtyContextRef.current.has('jobTitle')) void saveContextFields(new Set(['jobTitle'])) }}
+                      onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}
+                      placeholder="Ex: Diretor Comercial"
+                      className="w-full bg-surface-panel border border-line-subtle rounded-lg px-2 py-1 text-micro font-medium text-fg focus:outline-none focus:border-brand-solid placeholder:text-fg-faint disabled:opacity-50"
+                    />
                   </div>
                   <div>
                     <span className="text-fg-faint block uppercase text-[9px]">Produto:</span>

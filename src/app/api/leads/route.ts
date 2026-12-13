@@ -15,6 +15,13 @@ import { PESSOA_TAG } from '@/lib/lead-tags'
 import { pauseBotForPessoaTag } from '@/lib/pessoa-tag-pause'
 import { applyOptOutForLead, isOptOutTag } from '@/lib/opt-out-tag'
 import { propagateCentralBotPause } from '@/lib/central-bot-pause'
+import {
+  buildExistingLeadJobTitleUpdate,
+  escapeCsvCell,
+  escapeCsvMoneyCell,
+  parseJobTitle,
+  SacInputError,
+} from '@/lib/sac-access'
 
 const LEADS_PAGE_SIZE_DEFAULT = 200
 const LEADS_PAGE_SIZE_MAX = 200
@@ -167,6 +174,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       ${recoveryLeads.name} ILIKE ${pattern} OR
       ${recoveryLeads.phone} ILIKE ${pattern} OR
       ${recoveryLeads.email} ILIKE ${pattern} OR
+      ${recoveryLeads.jobTitle} ILIKE ${pattern} OR
       ${recoveryLeads.productName} ILIKE ${pattern} OR
       ${recoveryLeads.eventType} ILIKE ${pattern} OR
       ${recoveryLeads.platform} ILIKE ${pattern} OR
@@ -241,28 +249,31 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       .orderBy(desc(recoveryLeads.createdAt))
       .limit(10_000)
 
-    const headers = ['ID', 'Nome', 'Telefone', 'Email', 'Produto', 'Valor (R$)', 'Evento', 'Status', 'Plataforma', 'Origem', 'ID Transacao', 'Data de Criacao']
-    const escapeCsv = (val: unknown) => {
-      if (val == null) return '""'
-      const str = String(val).replace(/"/g, '""')
-      return `"${str}"`
-    }
-
+    const headers = [
+      'ID', 'Nome', 'Telefone', 'Email', 'Produto', 'Valor (R$)', 'Evento', 'Status',
+      'Plataforma', 'Origem', 'ID Transacao', 'Data de Criacao',
+      'Cargo', 'Empresa', 'Campanha', 'Conjunto', 'Anúncio',
+    ]
     const csvLines = [
       headers.join(';'),
       ...exportRows.map(l => [
-        escapeCsv(l.id),
-        escapeCsv(l.name),
-        escapeCsv(l.phone),
-        escapeCsv(l.email),
-        escapeCsv(l.productName),
-        escapeCsv(l.productValue ? (l.productValue / 100).toFixed(2).replace('.', ',') : '0,00'),
-        escapeCsv(l.eventType),
-        escapeCsv(l.status),
-        escapeCsv(l.platform),
-        escapeCsv(l.channel || l.trackingSource),
-        escapeCsv(l.transactionId),
-        escapeCsv(l.createdAt ? new Date(l.createdAt).toISOString() : ''),
+        escapeCsvCell(l.id),
+        escapeCsvCell(l.name),
+        escapeCsvCell(l.phone),
+        escapeCsvCell(l.email),
+        escapeCsvCell(l.productName),
+        escapeCsvMoneyCell(l.productValue),
+        escapeCsvCell(l.eventType),
+        escapeCsvCell(l.status),
+        escapeCsvCell(l.platform),
+        escapeCsvCell(l.channel || l.trackingSource),
+        escapeCsvCell(l.transactionId),
+        escapeCsvCell(l.createdAt ? new Date(l.createdAt).toISOString() : ''),
+        escapeCsvCell(l.jobTitle),
+        escapeCsvCell(l.company),
+        escapeCsvCell(l.utmCampaign),
+        escapeCsvCell(l.adsetName),
+        escapeCsvCell(l.adName),
       ].join(';'))
     ]
 
@@ -327,6 +338,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     name,
     phone: rawPhone,
     email,
+    jobTitle: rawJobTitle,
     productName = 'Produto Principal',
     productValue,
     eventType = 'carrinho_abandonado',
@@ -360,6 +372,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
   if (productValue != null && typeof productValue !== 'string' && typeof productValue !== 'number') {
     return NextResponse.json({ error: 'O campo productValue deve ser um texto ou número.' }, { status: 400 })
+  }
+
+  let cleanJobTitle: string | null = null
+  if (rawJobTitle !== undefined) {
+    try {
+      cleanJobTitle = parseJobTitle(rawJobTitle)
+    } catch (error) {
+      return NextResponse.json(
+        { error: error instanceof Error ? error.message : 'Cargo inválido.' },
+        { status: error instanceof SacInputError ? error.status : 400 },
+      )
+    }
   }
 
   const cleanName = typeof name === 'string' ? name.trim() : ''
@@ -405,6 +429,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       .set({
         name: cleanName || existing.name,
         email: cleanEmail || existing.email,
+        ...buildExistingLeadJobTitleUpdate(rawJobTitle, cleanJobTitle),
         productName: cleanProductName || existing.productName,
         productValue: cents > 0 ? cents : existing.productValue,
         eventType: cleanEventType || existing.eventType,
@@ -426,6 +451,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         platform: 'sac',
         name: cleanName || null,
         email: cleanEmail || null,
+        jobTitle: cleanJobTitle,
         productName: cleanProductName || 'Produto Principal',
         productValue: cents,
         eventType: cleanEventType,

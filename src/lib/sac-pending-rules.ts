@@ -1,17 +1,50 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { inferPipelineStage } from '@/lib/pipeline-stage'
-import { followupDayKey } from '@/lib/sac-followup-date'
+import { followupDayKey, followupTimeKey, isFollowUpOverdue } from '@/lib/sac-followup-date'
 import { effectivePipelineStageSql } from '@/lib/pipeline-columns-update'
 
 export type SacPendingRuleType = 'retorno_vencido' | 'transbordo_sem_dono' | 'etapa_sem_retorno' | 'proxima_acao_vencida'
+
+const RETURN_REASON_WITH_TIME_PREFIX = /^Retorno agendado para \d{4}-\d{2}-\d{2} \d{2}:\d{2} está vencido\./
+const RETURN_REASON_DATE_ONLY_PREFIX = /^Retorno agendado para \d{4}-\d{2}-\d{2} está vencido\./
+
+/**
+ * Determina se uma pendência possui horário explícito sem depender de nova coluna:
+ * - Para `retorno_vencido`, prioriza o prefixo gerado pelo servidor no momento da
+ *   criação da pendência (preservando pendências históricas mesmo se o lead depois
+ *   receber um novo retorno com/sem hora, sem jamais ler o texto livre após "Motivo:").
+ * - Em registros fora do formato padrão, só herda `leadFollowUpHasTime` quando o
+ *   `dueAt` da pendência coincide exatamente com o `followUpDate` atual do lead.
+ */
+export function resolvePendingItemDueHasTime(input: {
+  ruleType: string | null | undefined
+  reason?: string | null
+  dueAt?: Date | string | null
+  leadFollowUpDate?: Date | string | null
+  leadFollowUpHasTime?: boolean | null
+}): boolean {
+  if (input.ruleType === 'transbordo_sem_dono') return true
+  if (input.ruleType !== 'retorno_vencido') return false
+  const reason = input.reason ?? ''
+  if (RETURN_REASON_WITH_TIME_PREFIX.test(reason)) return true
+  if (RETURN_REASON_DATE_ONLY_PREFIX.test(reason)) return false
+  if (input.dueAt && input.leadFollowUpDate) {
+    const dueMs = (input.dueAt instanceof Date ? input.dueAt : new Date(input.dueAt)).getTime()
+    const leadMs = (input.leadFollowUpDate instanceof Date ? input.leadFollowUpDate : new Date(input.leadFollowUpDate)).getTime()
+    if (Number.isFinite(dueMs) && Number.isFinite(leadMs) && dueMs === leadMs) {
+      return Boolean(input.leadFollowUpHasTime)
+    }
+  }
+  return false
+}
 export interface EvaluatePendingRulesOptions { companyId: number; leadId?: number; now?: Date }
 export interface EvaluatePendingRulesResult {
   retornosVencidosCriados: number; transbordosCriados: number
   etapasSemRetornoCriadas: number; proximasAcoesVencidasCriadas: number; itensEncerrados: number
 }
 export interface SacRuleLead {
-  id: number; followUpDate: Date | null; followUpNote: string | null
+  id: number; followUpDate: Date | null; followUpHasTime?: boolean; followUpNote: string | null
   nextActionDueAt: Date | null; nextAction: string | null; commitment: string | null
   humanOwnerMemberId: number | null; sacCaseState: string | null; sacCaseEpisode: number
   pipelineStage: string | null; status: string | null; eventType: string | null
@@ -116,19 +149,31 @@ export function sacRuleReconciliationSql(observation: SacRuleObservation): SQL {
 }
 
 export function createSacPendingRuleStore(database: SacSqlExecutor): SacPendingRuleStore {
+  let hasFollowUpTimeColumn = true
   return {
     async loadPolicy(companyId) {
       const [row] = sacSqlRows(await database.execute(sql`
-        SELECT sac_followup_stage_ids AS stages, pipeline_columns AS columns FROM settings WHERE company_id = ${companyId}
+        SELECT s.sac_followup_stage_ids AS stages, s.pipeline_columns AS columns,
+          EXISTS (
+            SELECT 1 FROM pg_attribute
+            WHERE attrelid = 'recovery_leads'::regclass
+              AND attname = 'follow_up_has_time'
+              AND NOT attisdropped
+          ) AS has_follow_up_time_col
+        FROM (SELECT 1) AS _probe
+        LEFT JOIN settings s ON s.company_id = ${companyId}
       `))
+      hasFollowUpTimeColumn = Boolean(row?.has_follow_up_time_col)
       const allowedStages = Array.isArray(row?.columns)
         ? new Set(row.columns.flatMap(c => c && typeof c === 'object' && 'id' in c ? [String(c.id)] : []))
         : new Set(['novo_contato', 'em_atendimento', 'qualificado', 'agendado', 'compareceu', 'fechado', 'perdido'])
       return Array.isArray(row?.stages) ? row.stages.filter((s): s is string => typeof s === 'string' && allowedStages.has(s)) : []
     },
     async loadLeads(companyId, leadId) {
+      const followUpHasTimeCol = hasFollowUpTimeColumn ? sql`follow_up_has_time` : sql`false AS follow_up_has_time`
       const rows = sacSqlRows(await database.execute(sql`
-        SELECT id, follow_up_date, follow_up_note, next_action_due_at, next_action, commitment,
+        SELECT id, follow_up_date, ${followUpHasTimeCol},
+          follow_up_note, next_action_due_at, next_action, commitment,
           human_owner_member_id, sac_case_state, sac_case_episode,
           pipeline_stage, status, event_type, priority, bot_paused_at, updated_at::text AS updated_at
         FROM recovery_leads WHERE company_id = ${companyId} ${leadId === undefined ? sql`` : sql`AND id = ${leadId}`}
@@ -145,7 +190,9 @@ export function createSacPendingRuleStore(database: SacSqlExecutor): SacPendingR
           )
       `))
       return rows.map(row => ({
-        id: Number(row.id), followUpDate: dateOrNull(row.follow_up_date), followUpNote: row.follow_up_note as string | null,
+        id: Number(row.id), followUpDate: dateOrNull(row.follow_up_date),
+        followUpHasTime: Boolean(row.follow_up_has_time),
+        followUpNote: row.follow_up_note as string | null,
         nextActionDueAt: dateOrNull(row.next_action_due_at), nextAction: row.next_action as string | null,
         commitment: row.commitment as string | null,
         humanOwnerMemberId: row.human_owner_member_id == null ? null : Number(row.human_owner_member_id),
@@ -184,6 +231,11 @@ export async function evaluateSacPendingRules(
   for (const lead of leads) {
     const open = lead.sacCaseState !== 'resolvido'
     const returnDay = followupDayKey(lead.followUpDate)
+    const returnHasTime = Boolean(lead.followUpHasTime)
+    const returnOverdue = open && isFollowUpOverdue(lead.followUpDate, returnHasTime, now)
+    const returnLabel = returnHasTime && lead.followUpDate
+      ? `${returnDay ?? 'data não informada'} ${followupTimeKey(lead.followUpDate, true)}`.trim()
+      : (returnDay ?? 'data não informada')
     const actionDay = followupDayKey(lead.nextActionDueAt)
     const stage = inferPipelineStage(lead)
     const episode = lead.sacCaseEpisode
@@ -195,9 +247,11 @@ export async function evaluateSacPendingRules(
         ownerId: lead.humanOwnerMemberId, dueAt: lead.nextActionDueAt,
       },
       {
-        ruleType: 'retorno_vencido', active: open && returnDay !== null && returnDay < today,
-        fingerprint: lead.followUpDate ? `${episode}:${lead.followUpDate.toISOString()}` : null,
-        reason: `Retorno agendado para ${returnDay ?? 'data não informada'} está vencido.${lead.followUpNote ? ` Motivo: ${lead.followUpNote}` : ''}`,
+        ruleType: 'retorno_vencido', active: returnOverdue,
+        fingerprint: lead.followUpDate
+          ? (returnHasTime ? `${episode}:${lead.followUpDate.toISOString()}:t` : `${episode}:${lead.followUpDate.toISOString()}`)
+          : null,
+        reason: `Retorno agendado para ${returnLabel} está vencido.${lead.followUpNote ? ` Motivo: ${lead.followUpNote}` : ''}`,
         ownerId: lead.humanOwnerMemberId, dueAt: lead.followUpDate,
       },
       {

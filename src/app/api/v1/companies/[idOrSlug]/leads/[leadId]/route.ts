@@ -1,7 +1,6 @@
 export const dynamic = 'force-dynamic'
 
 import { getBlockingPauseSwitch } from '@/lib/bot-pause'
-import { contextVersionBumpOnStageChange } from '@/lib/pipeline-stage-audit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { recoveryLeads, whatsappMessages } from '@/lib/db/schema'
@@ -10,6 +9,7 @@ import { propagateCentralBotPause } from '@/lib/central-bot-pause'
 import { eq, and, asc, or, sql, ne } from 'drizzle-orm'
 import { formatBrazilianPhone } from '@/lib/phone'
 import { stripSensitiveLeadFields } from '@/lib/whatsapp/ad-referral'
+import { buildFollowUpWrite, contextVersionBumpOnLeadChange, parseJobTitle, SacInputError } from '@/lib/sac-access'
 
 type Params = { params: Promise<{ idOrSlug: string; leadId: string }> }
 
@@ -64,6 +64,7 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
 
     if (body.name !== undefined) updateData.name = body.name
     if (body.email !== undefined) updateData.email = body.email
+    if (body.jobTitle !== undefined) updateData.jobTitle = parseJobTitle(body.jobTitle)
     if (body.phone !== undefined) {
       const rawPhone = String(body.phone).trim()
       const normalizedPhone = rawPhone.startsWith('ig_') ? rawPhone : formatBrazilianPhone(rawPhone)
@@ -101,9 +102,7 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
     if (body.botPausedBy !== undefined) updateData.botPausedBy = body.botPausedBy
     if (body.botPaused !== undefined && body.botPaused) updateData.botPausedAt = new Date()
 
-    if (body.followUpDate !== undefined) {
-      updateData.followUpDate = body.followUpDate ? new Date(String(body.followUpDate)) : null
-    }
+    Object.assign(updateData, buildFollowUpWrite(body, 'v1-patch'))
     if (body.followUpNote !== undefined) {
       updateData.followUpNote = body.followUpNote ? String(body.followUpNote).trim() : null
     }
@@ -139,8 +138,9 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
       }
     }
 
-    // Fatia 3.2: mudar etapa ou status sobe a versão na mesma gravação (card velho do Kanban dá 409).
-    const versionBump = contextVersionBumpOnStageChange({ pipelineStage: updateData.pipelineStage, status: updateData.status })
+    // Sobe context_version atomicamente (+1 no mesmo UPDATE) quando etapa,
+    // status, Cargo ou retorno mudam de fato (card velho do Kanban recebe 409).
+    const versionBump = contextVersionBumpOnLeadChange(updateData)
     if (versionBump) updateData.contextVersion = versionBump
 
     const [updated] = await db
@@ -186,6 +186,9 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
       ...(central?.warning ? { warning: central.warning } : {}),
     })
   } catch (err: unknown) {
+    if (err instanceof SacInputError) {
+      return NextResponse.json({ error: err.message }, { status: err.status })
+    }
     const message = err instanceof Error ? err.message : 'Erro ao atualizar lead'
     return NextResponse.json({ error: message }, { status: 500 })
   }

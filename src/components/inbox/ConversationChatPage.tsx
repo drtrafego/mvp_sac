@@ -127,6 +127,7 @@ export async function ConversationChatPage({
         name: lead.name ?? null,
         email: lead.email ?? null,
         company: lead.company ?? null,
+        jobTitle: lead.jobTitle ?? null,
         notes: lead.notes ?? null,
         eventType: lead.eventType,
         status: lead.status ?? null,
@@ -162,6 +163,7 @@ export async function ConversationChatPage({
         pipelineStage: lead.pipelineStage ?? null,
         responsibleAgent: lead.responsibleAgent ?? null,
         followUpDate: lead.followUpDate?.toISOString() ?? null,
+        followUpHasTime: lead.followUpHasTime ?? false,
         followUpNote: lead.followUpNote ?? null,
         contextVersion: lead.contextVersion ?? 1,
         reservation: reservation ? {

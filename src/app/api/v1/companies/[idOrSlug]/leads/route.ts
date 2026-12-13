@@ -6,6 +6,7 @@ import { stripSensitiveLeadFields } from '@/lib/whatsapp/ad-referral'
 import { db } from '@/lib/db'
 import { recoveryLeads } from '@/lib/db/schema'
 import { authenticateAgentRequest, logAgentActivity } from '@/lib/agent-auth'
+import { buildFollowUpWrite, parseJobTitle, SacInputError } from '@/lib/sac-access'
 import { eq, and, desc, ilike, or } from 'drizzle-orm'
 
 type Params = { params: Promise<{ idOrSlug: string }> }
@@ -36,6 +37,7 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
         ilike(recoveryLeads.name, `%${q}%`),
         ilike(recoveryLeads.phone, `%${q}%`),
         ilike(recoveryLeads.email, `%${q}%`),
+        ilike(recoveryLeads.jobTitle, `%${q}%`),
         ilike(recoveryLeads.productName, `%${q}%`)
       )!
     )
@@ -68,6 +70,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
       name,
       phone,
       email,
+      jobTitle,
       productName,
       productValue,
       eventType,
@@ -77,7 +80,6 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
       stage,
       trackingSource,
       utmCampaign,
-      followUpDate,
       followUpNote,
     } = body
 
@@ -85,6 +87,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
       return NextResponse.json({ error: 'Campo "phone" é obrigatório' }, { status: 400 })
     }
 
+    const parsedJobTitle = jobTitle !== undefined ? parseJobTitle(jobTitle) : null
     const cleanPhone = String(phone).replace(/\D/g, '')
 
     const actingAgent = body.responsibleAgent || (context.agentName === 'Luana' || context.agentName === 'Renato' ? context.agentName : null)
@@ -98,6 +101,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
         name: name ? String(name).trim() : null,
         phone: cleanPhone || phone,
         email: email ? String(email).trim() : null,
+        jobTitle: parsedJobTitle,
         productName: productName || 'Geral',
         productValue: productValue ? Number(productValue) : null,
         eventType: eventType || 'contato_direto',
@@ -107,7 +111,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
         pipelineStage: stage || 'novo_contato',
         trackingSource: trackingSource || 'agente_ia',
         utmCampaign: utmCampaign || null,
-        followUpDate: followUpDate ? new Date(followUpDate) : null,
+        ...buildFollowUpWrite(body, 'v1-post'),
         followUpNote: followUpNote ? String(followUpNote).trim() : null,
         responsibleAgent: actingAgent,
         lastActionBy: actionBy,
@@ -134,6 +138,10 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
 
     return NextResponse.json({ ok: true, lead: stripSensitiveLeadFields(lead) }, { status: 201 })
   } catch (err: unknown) {
-    return NextResponse.json({ error: err instanceof Error && err.message ? err.message : 'Erro ao criar lead' }, { status: 500 })
+    if (err instanceof SacInputError) {
+      return NextResponse.json({ error: err.message }, { status: err.status })
+    }
+    const message = err instanceof Error && err.message ? err.message : 'Erro ao criar lead'
+    return NextResponse.json({ error: message }, { status: 500 })
   }
 }

@@ -1,5 +1,8 @@
 import { getInheritedPauseFields } from '@/lib/bot-pause'
-import { contextVersionBumpOnStageChange } from '@/lib/pipeline-stage-audit'
+// Alias preserva o contrato estático da Fatia 3.2 enquanto amplia o bump
+// atômico de context_version também para followUpDate/followUpHasTime/followUpNote.
+import { contextVersionBumpOnLeadChange as contextVersionBumpOnStageChange } from '@/lib/sac-access'
+import { followUpHasTimeOverride, isFollowUpDateOnly, isSaoPauloNoon, parseFollowUpDateTime } from '@/lib/sac-followup-date'
 import { db } from '@/lib/db'
 import { appointmentMirror, companies, settings, syncCursors, recoveryLeads, whatsappMessages, gramadoReservations } from '@/lib/db/schema'
 import { queryAgentsDb, getAgentsDbUrl, getAgentsDbSourceDiagnostic } from '@/lib/db/agents-db'
@@ -136,7 +139,13 @@ export interface MetaLeadDbRow {
   platform?: string | null
 }
 
-export interface CrmLeadDbRow {
+interface NativeCrmFollowUp {
+  follow_up_date: string | Date | null | undefined
+  follow_up_has_time?: boolean | null
+  follow_up_note: string | null | undefined
+}
+
+export interface CrmLeadDbRow extends NativeCrmFollowUp {
   id: string
   organization_id: string | null
   whatsapp: string | null
@@ -147,8 +156,6 @@ export interface CrmLeadDbRow {
   notes: string | null
   value: string | number | null
   status: string | null
-  follow_up_date: string | null
-  follow_up_note: string | null
   campaign_source: string | null
   utm_source: string | null
   utm_medium: string | null
@@ -197,24 +204,242 @@ export interface GramadoReservationDbRow {
   __sync_cursor_id?: string | number | null
 }
 
-interface NativeCrmStateDbRow {
+export function parseMirrorFollowUpDate(
+  raw: string | Date | null | undefined,
+  existing?: { followUpDate?: Date | null; followUpHasTime?: boolean | null } | null,
+  explicit?: boolean | null,
+): { date: Date | null; hasTime: boolean } {
+  const value = typeof raw === 'string' ? raw.trim() : raw
+  let date: Date | null = null
+  if (raw instanceof Date) {
+    date = raw
+  } else if (typeof value === 'string' && value) {
+    try {
+      date = parseFollowUpDateTime(value).date
+    } catch {
+      date = new Date(value)
+    }
+  }
+  if (date && !Number.isFinite(date.getTime())) date = null
+  return {
+    date,
+    hasTime: followUpHasTimeOverride(date, isFollowUpDateOnly(value), explicit)
+      ?? existing?.followUpHasTime
+      ?? Boolean(date && !isSaoPauloNoon(date)),
+  }
+}
+
+export interface NativeCrmMirrorSnapshot {
+  followUpDate: string | null
+  followUpNote: string | null
+  followUpHasTime?: boolean | null
+}
+
+export function readNativeCrmMirror(payload: unknown): NativeCrmMirrorSnapshot | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
+  const mirror = (payload as Record<string, unknown>)._nativeCrmMirror
+  if (!mirror || typeof mirror !== 'object' || Array.isArray(mirror)) return null
+  const record = mirror as Record<string, unknown>
+  if (!('followUpDate' in record) && !('followUpNote' in record)) return null
+  return {
+    followUpDate: typeof record.followUpDate === 'string' ? record.followUpDate : null,
+    followUpNote: typeof record.followUpNote === 'string' ? record.followUpNote : null,
+    ...(typeof record.followUpHasTime === 'boolean' || record.followUpHasTime === null
+      ? { followUpHasTime: record.followUpHasTime }
+      : {}),
+  }
+}
+
+export interface MirrorFollowUpResolution {
+  applyFollowUpDate: boolean
+  applyFollowUpNote: boolean
+  followUpDate: Date | null
+  followUpHasTime: boolean
+  followUpNote: string | null
+  mirrorSnapshot: NativeCrmMirrorSnapshot
+  mirrorSnapshotChanged: boolean
+}
+
+interface MirrorFollowUpState {
+  followUpDate?: Date | null
+  followUpHasTime?: boolean | null
+  followUpNote?: string | null
+  rawPayload?: unknown
+  formData?: unknown
+}
+
+/**
+ * Espelha as mudanças do CRM registradas em `form_data._nativeCrmMirror`.
+ * Com uma referência anterior, grava o instante exato quando a data muda no CRM.
+ * Na primeira leitura, preserva a data que o SAC editou durante o cron.
+ * Em caso de conflito na nota, mantém a edição do SAC e atualiza a referência.
+ */
+export function resolveMirrorFollowUpUpdate(
+  incoming: NativeCrmFollowUp,
+  current?: MirrorFollowUpState | null,
+  initial = current,
+): MirrorFollowUpResolution {
+  const explicit = typeof incoming.follow_up_has_time === 'boolean' ? incoming.follow_up_has_time : undefined
+  const rawDate = typeof incoming.follow_up_date === 'string' ? incoming.follow_up_date.trim() : incoming.follow_up_date
+  const sourceFollowUp = parseMirrorFollowUpDate(rawDate, current, explicit)
+  const incomingNote = incoming.follow_up_note || null
+  const sourceOverride = explicit ?? (isFollowUpDateOnly(rawDate) ? false : undefined)
+  const mirrorSnapshot: NativeCrmMirrorSnapshot = {
+    followUpDate: sourceFollowUp.date?.toISOString() ?? null,
+    followUpNote: incomingNote,
+    followUpHasTime: sourceOverride ?? null,
+  }
+  const lastMirror = readNativeCrmMirror(current?.formData) ?? readNativeCrmMirror(current?.rawPayload)
+
+  const preserveInitialTimedSacFollowUp = !lastMirror
+    && Boolean(current?.followUpHasTime)
+    && Boolean(current?.followUpDate)
+  const sacDateChangedDuringFirstRead = !lastMirror && initial && (
+    initial.followUpDate?.getTime() !== current?.followUpDate?.getTime()
+    || initial.followUpHasTime !== current?.followUpHasTime
+  )
+  const sacNoteChanged = initial && initial.followUpNote !== current?.followUpNote
+
+  const sourceOverrideChanged = lastMirror?.followUpHasTime !== mirrorSnapshot.followUpHasTime
+  // Referências antigas só guardavam o instante. A primeira leitura de uma
+  // data pura com o mesmo instante registra o formato sem desfazer edições locais.
+  const sourceDateChanged = !lastMirror
+    || lastMirror.followUpDate !== mirrorSnapshot.followUpDate
+    || (sourceOverrideChanged && (lastMirror.followUpHasTime !== undefined || explicit !== undefined))
+  const sourceNoteChanged = !lastMirror || lastMirror.followUpNote !== incomingNote
+  const applyFollowUpDate = sourceDateChanged && !sacDateChangedDuringFirstRead
+    && (!preserveInitialTimedSacFollowUp || sourceOverride !== undefined)
+  const applyFollowUpNote = sourceNoteChanged && !preserveInitialTimedSacFollowUp && !sacNoteChanged
+  const followUp = applyFollowUpDate
+    ? sourceFollowUp
+    : { date: current?.followUpDate ?? null, hasTime: Boolean(current?.followUpHasTime) }
+
+  return {
+    applyFollowUpDate,
+    applyFollowUpNote,
+    followUpDate: followUp.date,
+    followUpHasTime: followUp.hasTime,
+    followUpNote: applyFollowUpNote ? incomingNote : (current?.followUpNote ?? null),
+    mirrorSnapshot,
+    mirrorSnapshotChanged: sourceDateChanged || sourceNoteChanged || (sourceOverrideChanged && sourceOverride !== undefined),
+  }
+}
+
+function mergeNativeCrmMirrorSql(snapshot: NativeCrmMirrorSnapshot) {
+  // Preserva listas e escalares legados ao criar o objeto que guarda a referência.
+  return sql`
+    jsonb_set(
+      case
+        when ${recoveryLeads.formData} is null then '{}'::jsonb
+        when jsonb_typeof(${recoveryLeads.formData}) = 'object' then ${recoveryLeads.formData}
+        else jsonb_build_object('_nativeCrmMirrorOriginalFormData', ${recoveryLeads.formData})
+      end,
+      '{_nativeCrmMirror}',
+      ${JSON.stringify(snapshot)}::jsonb,
+      true
+    )
+  `
+}
+
+export interface LeadOperationalSnapshot {
+  status: string | null
+  pipelineStage: string | null
+  followUpDate: Date | null
+  followUpHasTime: boolean | null
+  followUpNote: string | null
+  rawPayload: unknown
+  formData?: unknown
+  contextVersion: number
+}
+
+function toLeadOperationalSnapshot(row: {
+  status: string | null
+  pipelineStage: string | null
+  followUpDate: Date | null
+  followUpHasTime: boolean | null
+  followUpNote: string | null
+  rawPayload: unknown
+  formData: unknown
+  contextVersion: number | null
+}): LeadOperationalSnapshot {
+  return {
+    status: row.status,
+    pipelineStage: row.pipelineStage,
+    followUpDate: row.followUpDate,
+    followUpHasTime: row.followUpHasTime,
+    followUpNote: row.followUpNote,
+    rawPayload: row.rawPayload,
+    formData: row.formData,
+    contextVersion: row.contextVersion ?? 1,
+  }
+}
+
+async function reloadLeadOperationalSnapshot(
+  leadId: number,
+  companyId: number,
+): Promise<LeadOperationalSnapshot | null> {
+  const [fresh] = await db
+    .select({
+      status: recoveryLeads.status,
+      pipelineStage: recoveryLeads.pipelineStage,
+      followUpDate: recoveryLeads.followUpDate,
+      followUpHasTime: recoveryLeads.followUpHasTime,
+      followUpNote: recoveryLeads.followUpNote,
+      rawPayload: recoveryLeads.rawPayload,
+      formData: recoveryLeads.formData,
+      contextVersion: recoveryLeads.contextVersion,
+    })
+    .from(recoveryLeads)
+    .where(and(eq(recoveryLeads.id, leadId), eq(recoveryLeads.companyId, companyId)))
+    .limit(1)
+  return fresh ? toLeadOperationalSnapshot(fresh) : null
+}
+
+/**
+ * Executa a gravação do espelho CRM condicionada à `context_version` lida.
+ * Se a linha mudar concorrentemente durante a execução do cron (ex.: atendente
+ * salvando retorno com horário via PATCH), recarrega a linha atual e recalcula
+ * antes de tentar novamente, evitando sobrescrita silenciosa.
+ */
+export async function applyMirrorLeadUpdateWithVersionRetry<T extends LeadOperationalSnapshot>(opts: {
+  initial: T | undefined
+  reload: () => Promise<T | null>
+  attemptUpdate: (current: T, initial: T) => Promise<{ skipped: true } | { updated: T | null }>
+  maxAttempts?: number
+}): Promise<{ applied: boolean; row: T | null }> {
+  const maxAttempts = Math.max(1, opts.maxAttempts ?? 3)
+  const initial = opts.initial ?? await opts.reload()
+  if (!initial) return { applied: false, row: null }
+  let current = initial
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const outcome = await opts.attemptUpdate(current, initial)
+    if ('skipped' in outcome) {
+      return { applied: false, row: current }
+    }
+    if (outcome.updated) {
+      return { applied: true, row: outcome.updated }
+    }
+    const fresh = await opts.reload()
+    if (!fresh) return { applied: false, row: null }
+    current = fresh
+  }
+  return { applied: false, row: current }
+}
+
+interface NativeCrmStateDbRow extends NativeCrmFollowUp {
   id: string
   column_id: string
   column_title: string
   phone: string | null
   status: string | null
-  follow_up_date: string | null
-  follow_up_note: string | null
 }
 
-interface GramadoCrmLeadDbRow {
+interface GramadoCrmLeadDbRow extends NativeCrmFollowUp {
   id: string
   column_id: string | null
   column_title: string | null
   phone: string | null
   status: string | null
-  follow_up_date: string | null
-  follow_up_note: string | null
 }
 
 export interface SyncReport {
@@ -513,6 +738,11 @@ async function detectAgentsTableColumns(
 
 async function detectOutreachTagColumns(): Promise<Set<string>> {
   return detectAgentsTableColumns('public', 'outreach_convos', OUTREACH_TAG_COLUMN_CANDIDATES)
+}
+
+async function nativeCrmFollowUpTimeColumn(schema: string): Promise<string> {
+  const columns = await detectAgentsTableColumns(schema, 'crm_leads', ['follow_up_has_time'])
+  return columns.has('follow_up_has_time') ? 'l.follow_up_has_time' : 'null::boolean as follow_up_has_time'
 }
 
 const SYNC_BACKFILL_BATCH_SIZE = 300
@@ -1083,7 +1313,11 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
       status: recoveryLeads.status,
       pipelineStage: recoveryLeads.pipelineStage,
       followUpDate: recoveryLeads.followUpDate,
+      followUpHasTime: recoveryLeads.followUpHasTime,
       followUpNote: recoveryLeads.followUpNote,
+      rawPayload: recoveryLeads.rawPayload,
+      formData: recoveryLeads.formData,
+      contextVersion: recoveryLeads.contextVersion,
     })
     .from(recoveryLeads)
 
@@ -1115,12 +1349,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
     outputTokens: number | null
     syncedAt: Date | null
   }>()
-  const leadOperationalMap = new Map<number, {
-    status: string | null
-    pipelineStage: string | null
-    followUpDate: Date | null
-    followUpNote: string | null
-  }>()
+  const leadOperationalMap = new Map<number, LeadOperationalSnapshot>()
   for (const row of existingLeadsRows) {
     leadNameMap.set(row.id, row.name)
     leadTrackingSourceMap.set(row.id, row.trackingSource)
@@ -1131,12 +1360,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
       outputTokens: row.agentOutputTokens,
       syncedAt: row.agentSyncedAt,
     })
-    leadOperationalMap.set(row.id, {
-      status: row.status,
-      pipelineStage: row.pipelineStage,
-      followUpDate: row.followUpDate,
-      followUpNote: row.followUpNote,
-    })
+    leadOperationalMap.set(row.id, toLeadOperationalSnapshot(row))
     if (row.phone) {
       const clean = row.phone.replace(/\D/g, '') || row.phone
       rememberPhoneLeadLookup(leadMap, ambiguousLeadKeys, row.companyId, clean, row.id)
@@ -1458,12 +1682,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
                 outputTokens: newLead.agentOutputTokens,
                 syncedAt: newLead.agentSyncedAt,
               })
-              leadOperationalMap.set(leadId, {
-                status: newLead.status,
-                pipelineStage: newLead.pipelineStage,
-                followUpDate: newLead.followUpDate,
-                followUpNote: newLead.followUpNote,
-              })
+              leadOperationalMap.set(leadId, toLeadOperationalSnapshot(newLead))
               leadsCreated++
             } else {
               // O registro CRM escolhido pela mesma regra determinística do
@@ -1675,9 +1894,10 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
           }
 
           if (await tableExistsInAgentsDb(schema, 'crm_leads')) {
+            const followUpTimeColumn = await nativeCrmFollowUpTimeColumn(schema)
             const nativeCrmLeads = await queryAgentsDb<NativeCrmStateDbRow>(`
               select l.id, l.column_id, c.title as column_title, l.phone, l.status,
-                     l.follow_up_date, l.follow_up_note
+                     l.follow_up_date::text as follow_up_date, l.follow_up_note, ${followUpTimeColumn}
               from "${schema}".crm_leads l
               join "${schema}".crm_columns c on c.id = l.column_id
             `)
@@ -1688,18 +1908,48 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
               const leadId = resolvePhoneLeadLookup(leadMap, ambiguousLeadKeys, company.id, cleanPhone)
               if (!leadId || leadId < 1) continue
 
-              await db
-                .update(recoveryLeads)
-                .set({
-                  pipelineStage: nativePipelineStage(nativeLead.column_title),
-                  status: nativeLead.status,
-                  followUpDate: nativeLead.follow_up_date ? new Date(nativeLead.follow_up_date) : null,
-                  followUpNote: nativeLead.follow_up_note,
-                  // Fatia 3.2: etapa/status mudados aqui sobem a versão (card velho do Kanban dá 409).
-                  contextVersion: contextVersionBumpOnStageChange({ pipelineStage: nativePipelineStage(nativeLead.column_title), status: nativeLead.status }),
-                })
-                .where(and(eq(recoveryLeads.id, leadId), eq(recoveryLeads.companyId, company.id)))
-              reconciled++
+              const nextStage = nativePipelineStage(nativeLead.column_title)
+              const outcome = await applyMirrorLeadUpdateWithVersionRetry({
+                initial: leadOperationalMap.get(leadId),
+                reload: () => reloadLeadOperationalSnapshot(leadId, company.id),
+                attemptUpdate: async (current, initial) => {
+                  const mirror = resolveMirrorFollowUpUpdate(nativeLead, current, initial)
+                  const bumpInput = {
+                    pipelineStage: nextStage,
+                    status: nativeLead.status,
+                    ...(mirror.applyFollowUpDate
+                      ? { followUpDate: mirror.followUpDate, followUpHasTime: mirror.followUpHasTime }
+                      : {}),
+                    ...(mirror.applyFollowUpNote ? { followUpNote: mirror.followUpNote } : {}),
+                  }
+                  const [updated] = await db
+                    .update(recoveryLeads)
+                    .set({
+                      ...bumpInput,
+                      ...(mirror.mirrorSnapshotChanged ? { formData: mergeNativeCrmMirrorSql(mirror.mirrorSnapshot) } : {}),
+                      // Sobe context_version atomicamente quando etapa, status ou retorno mudam (card velho do Kanban dá 409).
+                      contextVersion: contextVersionBumpOnStageChange(bumpInput),
+                    })
+                    .where(and(
+                      eq(recoveryLeads.id, leadId),
+                      eq(recoveryLeads.companyId, company.id),
+                      sql`coalesce(${recoveryLeads.contextVersion}, 1) = ${current.contextVersion}`,
+                    ))
+                    .returning({
+                      status: recoveryLeads.status,
+                      pipelineStage: recoveryLeads.pipelineStage,
+                      followUpDate: recoveryLeads.followUpDate,
+                      followUpHasTime: recoveryLeads.followUpHasTime,
+                      followUpNote: recoveryLeads.followUpNote,
+                      rawPayload: recoveryLeads.rawPayload,
+                      formData: recoveryLeads.formData,
+                      contextVersion: recoveryLeads.contextVersion,
+                    })
+                  return { updated: updated ? toLeadOperationalSnapshot(updated) : null }
+                },
+              })
+              if (outcome.row) leadOperationalMap.set(leadId, outcome.row)
+              if (outcome.applied) reconciled++
             }
             if (reconciled) details.push(`${reconciled} leads do Dr. Lucas reconciliados com o CRM nativo.`)
           }
@@ -1807,9 +2057,10 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
             details.push(`${reservationBatch.rows.length} reservas do Gramado reconciliadas.`)
           }
 
+          const followUpTimeColumn = await nativeCrmFollowUpTimeColumn(schema)
           const nativeCrmLeads = await queryAgentsDb<GramadoCrmLeadDbRow>(`
             select l.id, l.column_id, c.title as column_title, l.phone, l.status,
-                   l.follow_up_date, l.follow_up_note
+                   l.follow_up_date::text as follow_up_date, l.follow_up_note, ${followUpTimeColumn}
             from "${schema}".crm_leads l
             left join "${schema}".crm_columns c on c.id = l.column_id
           `)
@@ -1822,38 +2073,70 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
             if (!leadId) continue
 
             const sourceStage = nativeLead.column_title || nativeLead.status
-            const next = {
-              pipelineStage: gramadoPipelineStage(sourceStage),
-              status: gramadoLeadStatus(nativeLead.status || nativeLead.column_title),
-              followUpDate: nativeLead.follow_up_date ? new Date(nativeLead.follow_up_date) : null,
-              followUpNote: nativeLead.follow_up_note || null,
-            }
-            const current = leadOperationalMap.get(leadId)
-            const currentFollowUpMs = current?.followUpDate?.getTime() ?? null
-            const nextFollowUpMs = next.followUpDate && !Number.isNaN(next.followUpDate.getTime())
-              ? next.followUpDate.getTime()
-              : null
-            if (
-              current?.pipelineStage === next.pipelineStage &&
-              current?.status === next.status &&
-              currentFollowUpMs === nextFollowUpMs &&
-              current?.followUpNote === next.followUpNote
-            ) continue
+            const outcome = await applyMirrorLeadUpdateWithVersionRetry({
+              initial: leadOperationalMap.get(leadId),
+              reload: () => reloadLeadOperationalSnapshot(leadId, company.id),
+              attemptUpdate: async (current, initial) => {
+                const mirror = resolveMirrorFollowUpUpdate(nativeLead, current, initial)
+                const next = {
+                  pipelineStage: gramadoPipelineStage(sourceStage),
+                  status: gramadoLeadStatus(nativeLead.status || nativeLead.column_title),
+                  followUpDate: mirror.followUpDate,
+                  followUpHasTime: mirror.followUpHasTime,
+                  followUpNote: mirror.followUpNote,
+                }
+                const currentFollowUpMs = current.followUpDate?.getTime() ?? null
+                const nextFollowUpMs = next.followUpDate ? next.followUpDate.getTime() : null
+                const operationalChanged =
+                  current.pipelineStage !== next.pipelineStage ||
+                  current.status !== next.status ||
+                  (mirror.applyFollowUpDate && (
+                    currentFollowUpMs !== nextFollowUpMs ||
+                    current.followUpHasTime !== next.followUpHasTime
+                  )) ||
+                  (mirror.applyFollowUpNote && current.followUpNote !== next.followUpNote)
 
-            await db.update(recoveryLeads).set({
-              pipelineStage: next.pipelineStage,
-              status: next.status,
-              followUpDate: nextFollowUpMs == null ? null : next.followUpDate,
-              followUpNote: next.followUpNote,
-              updatedAt: new Date(),
-              // Fatia 3.2: etapa/status mudados aqui sobem a versão (card velho do Kanban dá 409).
-              contextVersion: contextVersionBumpOnStageChange({ pipelineStage: next.pipelineStage, status: next.status }),
-            }).where(eq(recoveryLeads.id, leadId))
-            leadOperationalMap.set(leadId, {
-              ...next,
-              followUpDate: nextFollowUpMs == null ? null : next.followUpDate,
+                if (!operationalChanged && !mirror.mirrorSnapshotChanged) {
+                  return { skipped: true }
+                }
+
+                const bumpInput = {
+                  pipelineStage: next.pipelineStage,
+                  status: next.status,
+                  ...(mirror.applyFollowUpDate
+                    ? { followUpDate: next.followUpDate, followUpHasTime: next.followUpHasTime }
+                    : {}),
+                  ...(mirror.applyFollowUpNote ? { followUpNote: next.followUpNote } : {}),
+                }
+                const [updated] = await db
+                  .update(recoveryLeads)
+                  .set({
+                    ...bumpInput,
+                    ...(mirror.mirrorSnapshotChanged ? { formData: mergeNativeCrmMirrorSql(mirror.mirrorSnapshot) } : {}),
+                    updatedAt: new Date(),
+                    // Sobe context_version atomicamente quando etapa, status ou retorno mudam (card velho do Kanban dá 409).
+                    contextVersion: contextVersionBumpOnStageChange(bumpInput),
+                  })
+                  .where(and(
+                    eq(recoveryLeads.id, leadId),
+                    eq(recoveryLeads.companyId, company.id),
+                    sql`coalesce(${recoveryLeads.contextVersion}, 1) = ${current.contextVersion}`,
+                  ))
+                  .returning({
+                    status: recoveryLeads.status,
+                    pipelineStage: recoveryLeads.pipelineStage,
+                    followUpDate: recoveryLeads.followUpDate,
+                    followUpHasTime: recoveryLeads.followUpHasTime,
+                    followUpNote: recoveryLeads.followUpNote,
+                    rawPayload: recoveryLeads.rawPayload,
+                    formData: recoveryLeads.formData,
+                    contextVersion: recoveryLeads.contextVersion,
+                  })
+                return { updated: updated ? toLeadOperationalSnapshot(updated) : null }
+              },
             })
-            nativeCrmUpdates++
+            if (outcome.row) leadOperationalMap.set(leadId, outcome.row)
+            if (outcome.applied) nativeCrmUpdates++
           }
           if (nativeCrmUpdates) details.push(`${nativeCrmUpdates} leads do Gramado atualizados pelo CRM nativo.`)
         } catch (reservationErr) {
@@ -2172,7 +2455,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
     try {
       const crmColumns = await detectAgentsTableColumns(scope.schema, 'crm_leads', [
         'id', 'organization_id', 'whatsapp', 'phone', 'email', 'name', 'company', 'notes', 'value', 'status',
-        'follow_up_date', 'follow_up_note', 'campaign_source', 'utm_source', 'utm_medium', 'utm_campaign',
+        'follow_up_date', 'follow_up_has_time', 'follow_up_note', 'campaign_source', 'utm_source', 'utm_medium', 'utm_campaign',
         'utm_content', 'utm_term', 'gclid', 'gbraid', 'wbraid', 'ai_agent', 'created_at', 'first_contact_at', 'updated_at',
       ])
       if (!crmColumns.has('id') || (!crmColumns.has('whatsapp') && !crmColumns.has('phone'))) continue
@@ -2192,7 +2475,8 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
         col('organization_id'),
         `${phoneExpr} as whatsapp`,
         col('email'), col('name'), col('company'), col('notes'), col('value', 'null::numeric'), col('status'),
-        col('follow_up_date', 'null::timestamp'), col('follow_up_note'), col('campaign_source'), col('utm_source'),
+        crmColumns.has('follow_up_date') ? 'follow_up_date::text as follow_up_date' : 'null::text as follow_up_date',
+        col('follow_up_has_time', 'null::boolean'), col('follow_up_note'), col('campaign_source'), col('utm_source'),
         col('utm_medium'), col('utm_campaign'), col('utm_content'), col('utm_term'), col('ai_agent'),
         col('gclid'), col('gbraid'), col('wbraid'),
         col('created_at', 'null::timestamp'), col('first_contact_at', 'null::timestamp'),
@@ -2276,6 +2560,9 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
         const leadDate = l.created_at ? new Date(l.created_at) : (l.first_contact_at ? new Date(l.first_contact_at) : new Date())
         const prodVal = l.value ? Math.round(Number(l.value) * 100) : null
         const stage = l.status === 'converted' ? 'fechado' : (l.follow_up_date ? 'agendado' : 'qualificado')
+        const followUpDate = l.follow_up_date ? new Date(l.follow_up_date) : null
+        const followUpHasTime = followUpHasTimeOverride(followUpDate, isFollowUpDateOnly(l.follow_up_date), l.follow_up_has_time)
+          ?? Boolean(followUpDate && Number.isFinite(followUpDate.getTime()) && !isSaoPauloNoon(followUpDate))
         const [newLead] = await db.insert(recoveryLeads).values({
           ...(await getInheritedPauseFields(scope.company.id, cleanPhone ? 'whatsapp' : 'email')),
           companyId: scope.company.id,
@@ -2298,7 +2585,8 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
           googleGbraid: l.gbraid,
           googleWbraid: l.wbraid,
           responsibleAgent: l.ai_agent || scope.company.agentDisplayName || undefined,
-          followUpDate: l.follow_up_date ? new Date(l.follow_up_date) : undefined,
+          followUpDate,
+          followUpHasTime,
           followUpNote: l.follow_up_note,
           firstContactAt: l.first_contact_at ? new Date(l.first_contact_at) : undefined,
           createdAt: leadDate,

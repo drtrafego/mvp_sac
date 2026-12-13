@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { contextVersionBumpOnStageChange } from '@/lib/pipeline-stage-audit'
 import { db } from '@/lib/db'
 import { recoveryLeads } from '@/lib/db/schema'
-import { eq, and, ne } from 'drizzle-orm'
+import { eq, and, ne, sql } from 'drizzle-orm'
 import { requireCompany, requireCompanyRole, AuthError, ForbiddenError, forbiddenResponse } from '@/lib/auth'
-import { nullableDate, SacInputError } from '@/lib/sac-access'
+import { buildFollowUpWrite, contextVersionBumpOnLeadChange, nullableDate, parseExpectedVersion, parseJobTitle, SacInputError } from '@/lib/sac-access'
 import { followupDayToIso } from '@/lib/sac-followup-date'
 import { EDITABLE_LEAD_SOURCES } from '@/lib/lead-origins'
 import { formatBrazilianPhone } from '@/lib/phone'
@@ -54,6 +53,16 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
   if (body.status !== undefined) updateData.status = body.status
   if (body.name !== undefined) updateData.name = body.name ? String(body.name).trim() : null
   if (body.email !== undefined) updateData.email = body.email ? String(body.email).trim() : null
+  if (body.jobTitle !== undefined) {
+    try {
+      updateData.jobTitle = parseJobTitle(body.jobTitle)
+    } catch (error) {
+      return NextResponse.json(
+        { error: error instanceof Error ? error.message : 'Cargo inválido.' },
+        { status: error instanceof SacInputError ? error.status : 400 },
+      )
+    }
+  }
   if (body.phone !== undefined) {
     const rawPhone = String(body.phone).trim()
     const normalizedPhone = rawPhone.startsWith('ig_') ? rawPhone : formatBrazilianPhone(rawPhone)
@@ -99,10 +108,13 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
   if (body.notes !== undefined) updateData.notes = body.notes ? String(body.notes) : null
 
   try {
-    for (const field of ['followUpDate', 'nextActionDueAt'] as const) {
-      if (body[field] === undefined) continue
-      const value = body[field]
-      updateData[field] = nullableDate(typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? followupDayToIso(value) : value, field)
+    Object.assign(updateData, buildFollowUpWrite(body, 'leads'))
+    if (body.nextActionDueAt !== undefined) {
+      const value = body.nextActionDueAt
+      updateData.nextActionDueAt = nullableDate(
+        typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? followupDayToIso(value) : value,
+        'nextActionDueAt',
+      )
     }
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : 'Prazo inválido' }, { status: error instanceof SacInputError ? error.status : 400 })
@@ -122,17 +134,51 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
     updateData.sacCaseState = body.sacCaseState ? String(body.sacCaseState) : 'aberto'
   }
 
-  // Fatia 3.2: mudar etapa ou status sobe a versão na mesma gravação (card velho do Kanban dá 409).
-  const versionBump = contextVersionBumpOnStageChange({ pipelineStage: updateData.pipelineStage, status: updateData.status })
+  let expectedVersion: number | undefined
+  if (body.expectedContextVersion !== undefined) {
+    try {
+      expectedVersion = parseExpectedVersion(body.expectedContextVersion)
+    } catch (error) {
+      return NextResponse.json(
+        { error: error instanceof Error ? error.message : 'Versão inválida.' },
+        { status: error instanceof SacInputError ? error.status : 400 },
+      )
+    }
+  }
+
+  // Sobe context_version atomicamente (+1 no mesmo UPDATE) quando etapa,
+  // status, Cargo, retorno ou contexto SAC mudam de fato.
+  const versionBump = contextVersionBumpOnLeadChange(updateData)
   if (versionBump) updateData.contextVersion = versionBump
+
+  const whereCondition = expectedVersion !== undefined
+    ? and(
+        eq(recoveryLeads.id, id),
+        eq(recoveryLeads.companyId, company.id),
+        sql`coalesce(${recoveryLeads.contextVersion}, 1) = ${expectedVersion}`,
+      )
+    : and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, company.id))
 
   const [updated] = await db
     .update(recoveryLeads)
     .set(updateData as Partial<typeof recoveryLeads.$inferInsert>)
-    .where(and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, company.id)))
+    .where(whereCondition)
     .returning()
 
   if (!updated) {
+    if (expectedVersion !== undefined) {
+      const [exists] = await db
+        .select({ id: recoveryLeads.id })
+        .from(recoveryLeads)
+        .where(and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, company.id)))
+        .limit(1)
+      if (exists) {
+        return NextResponse.json(
+          { error: 'Este lead foi alterado em outro lugar. Recarregue antes de salvar.', code: 'CONTEXT_CONFLICT' },
+          { status: 409 },
+        )
+      }
+    }
     return NextResponse.json({ error: 'Lead não encontrado ou não pertence a esta empresa' }, { status: 404 })
   }
 

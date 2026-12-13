@@ -13,6 +13,7 @@ import {
   Zap,
   Tag,
   Compass,
+  Briefcase,
 } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
@@ -62,6 +63,7 @@ export function AddLeadModal({ open, onOpenChange, onSuccess }: AddLeadModalProp
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
   const [email, setEmail] = useState("")
+  const [jobTitle, setJobTitle] = useState("")
   const [productName, setProductName] = useState("")
   const [productValue, setProductValue] = useState("")
   const [eventType, setEventType] = useState("mentoria")
@@ -77,6 +79,7 @@ export function AddLeadModal({ open, onOpenChange, onSuccess }: AddLeadModalProp
     setName("")
     setPhone("")
     setEmail("")
+    setJobTitle("")
     setProductName("")
     setProductValue("")
     setEventType("mentoria")
@@ -107,6 +110,7 @@ export function AddLeadModal({ open, onOpenChange, onSuccess }: AddLeadModalProp
           name: name.trim() || undefined,
           phone: phone.trim(),
           email: email.trim() || undefined,
+          jobTitle: jobTitle.trim() || undefined,
           productName: productName.trim() || "Mentoria VIP",
           productValue: productValue.trim() || "0",
           eventType,
@@ -219,17 +223,32 @@ export function AddLeadModal({ open, onOpenChange, onSuccess }: AddLeadModalProp
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                <Mail size={13} className="text-indigo-400" /> E-mail (Opcional)
-              </Label>
-              <Input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="cliente@exemplo.com.br"
-                className="bg-surface-inset border-line-subtle h-10 text-sm"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                  <Mail size={13} className="text-indigo-400" /> E-mail (Opcional)
+                </Label>
+                <Input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="cliente@exemplo.com.br"
+                  className="bg-surface-inset border-line-subtle h-10 text-sm"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                  <Briefcase size={13} className="text-fg-subtle" /> Cargo (Opcional)
+                </Label>
+                <Input
+                  value={jobTitle}
+                  maxLength={120}
+                  onChange={(e) => setJobTitle(e.target.value)}
+                  placeholder="Ex: Diretor Comercial"
+                  className="bg-surface-inset border-line-subtle h-10 text-sm"
+                />
+              </div>
             </div>
           </div>
 

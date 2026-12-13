@@ -21,7 +21,10 @@ import {
   UserRoundMinus,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { formatFollowUpLocal } from '@/lib/sac-followup-date'
 import type { AttentionItem, AttentionResponse, AttentionView } from '@/lib/sac-attention-types'
+
+type AttentionItemWithTime = AttentionItem & { dueHasTime?: boolean; followUpHasTime?: boolean }
 
 const PAGE_SIZE = 25
 
@@ -67,10 +70,11 @@ function localDay(value: string): string | null {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(date)
 }
 
-function dueLabel(dueAt: string | null, now: string | undefined): string {
+function dueLabel(dueAt: string | null, dueHasTime: boolean | undefined, now: string | undefined): string {
   if (!dueAt) return 'Sem prazo registrado'
   const date = new Date(dueAt)
   if (!Number.isFinite(date.getTime())) return 'Prazo indisponível'
+  if (dueHasTime) return formatFollowUpLocal(dueAt, true, now)
   if (now && localDay(dueAt) === localDay(now)) return 'Hoje'
   return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: 'short', year: 'numeric' }).format(date)
 }
@@ -310,7 +314,7 @@ export function AttentionQueue({ companyName, initialView = 'all', initialPage =
             {data.items.map((item, index) => <button type="button" key={item.leadId} onClick={() => inspect(item)} aria-pressed={selectedItem?.leadId === item.leadId} aria-controls="attention-context-panel" className={cn('attention-row', selectedItem?.leadId === item.leadId && 'is-selected', item.overdue && 'is-overdue')}>
               <span className="attention-row-index">{String((data.page - 1) * data.pageSize + index + 1).padStart(2, '0')}</span>
               <span className="attention-row-body"><ContactIdentity item={item} /><span className="attention-row-summary">{item.requestSummary || item.nextAction || item.reasons.join(' · ') || 'Consulte o contexto deste atendimento'}</span><span className="attention-row-meta"><span className={cn('attention-reason', item.overdue && 'is-overdue')}>{item.overdue ? 'Prazo vencido' : stateLabels[item.sacCaseState || 'aberto'] || 'Atendimento aberto'}</span><span><UserRound size={11} />{item.humanOwnerName || 'Sem responsável'}</span></span></span>
-              <span className="attention-row-end"><span className={item.overdue ? 'is-overdue' : ''}>{dueLabel(item.dueAt, data.now)}</span><ChevronRight size={19} /></span>
+              <span className="attention-row-end"><span className={item.overdue ? 'is-overdue' : ''}>{dueLabel(item.dueAt, (item as AttentionItemWithTime).dueHasTime, data.now)}</span><ChevronRight size={19} /></span>
             </button>)}
           </div>}
           {data && data.total > 0 && <footer className="attention-pagination"><p id="attention-pagination">{firstItem}–{lastItem} de {data.total}<span> · Página {data.page} de {pageCount}</span></p><nav aria-label="Páginas da fila"><button type="button" aria-label="Página anterior" onClick={() => changePage(data.page - 1)} disabled={loading || data.page <= 1}><ChevronLeft size={17} /></button><button type="button" aria-label="Próxima página" onClick={() => changePage(data.page + 1)} disabled={loading || !data.hasMore}><ChevronRight size={17} /></button></nav></footer>}
@@ -322,7 +326,7 @@ export function AttentionQueue({ companyName, initialView = 'all', initialPage =
             <div className="attention-context-identity"><span className="attention-avatar">{selectedName.split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase()}</span><ChannelLabel channel={selectedItem.channel} /><h2>{selectedName}</h2><p>{selectedItem.phone}</p></div>
             <div className="attention-context-section"><p className="attention-eyebrow">POR QUE ATENDER</p><ReasonList item={selectedItem} /></div>
             <div className="attention-context-section"><p className="attention-eyebrow">O QUE O CLIENTE PRECISA</p><p className="attention-context-description">{selectedItem.requestSummary || 'Nenhum resumo registrado. Consulte a conversa para entender o pedido.'}</p></div>
-            <div className={cn('attention-next-step', selectedItem.overdue && 'is-overdue')}><div><CalendarClock size={16} /><span>PRÓXIMO PASSO</span></div><p>{selectedItem.nextAction || 'Próxima ação não registrada'}</p><span className="attention-next-deadline"><Clock3 size={13} />{dueLabel(selectedItem.dueAt, data?.now)}{selectedItem.overdue ? ' · Vencido' : ''}</span></div>
+            <div className={cn('attention-next-step', selectedItem.overdue && 'is-overdue')}><div><CalendarClock size={16} /><span>PRÓXIMO PASSO</span></div><p>{selectedItem.nextAction || 'Próxima ação não registrada'}</p><span className="attention-next-deadline"><Clock3 size={13} />{dueLabel(selectedItem.dueAt, (selectedItem as AttentionItemWithTime).dueHasTime, data?.now)}{selectedItem.overdue ? ' · Vencido' : ''}</span></div>
             <div className="attention-context-owner"><span className="attention-owner-avatar"><UserRound size={16} /></span><div><span>RESPONSÁVEL</span><p>{selectedItem.humanOwnerName || 'Ainda não atribuído'}</p></div></div>
             <OpenConversation leadId={selectedItem.leadId} view={query.view} page={data?.page ?? query.page} compact />
             <p className="attention-context-note">A conversa abre com o Contexto à vista.</p>

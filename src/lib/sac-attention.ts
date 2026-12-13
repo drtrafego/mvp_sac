@@ -34,7 +34,9 @@ export interface LoadAttentionOptions extends AttentionQuery {
  * A handoff's bot_paused_at is not a deadline and must never appear as dueAt.
  */
 export function sacAttentionSql(options: LoadAttentionOptions): SQL {
-  const today = followupDayKey(options.now ?? new Date())!
+  const now = options.now ?? new Date()
+  const nowIso = now.toISOString()
+  const today = followupDayKey(now)!
   const filters: Record<AttentionView, SQL> = {
     all: sql`true`, human: sql`is_human`, unassigned: sql`human_owner_member_id IS NULL`,
     overdue: sql`overdue`, today: sql`is_today`,
@@ -50,8 +52,7 @@ export function sacAttentionSql(options: LoadAttentionOptions): SQL {
         AND p.state IN ('pendente','em_atendimento') GROUP BY p.lead_id
     ), candidates AS (
       SELECT l.id AS lead_id,l.name,l.phone,l.channel,l.request_summary,l.next_action,
-        l.next_action_due_at,l.follow_up_date,
-        least(l.next_action_due_at,l.follow_up_date) AS due_at,
+        l.next_action_due_at,l.follow_up_date,coalesce(l.follow_up_has_time,false) AS follow_up_has_time,
         l.human_owner_member_id,
         coalesce(nullif(trim(m.name),''),m.email) AS human_owner_name,
         l.sac_case_state,coalesce(l.sac_case_state IN ('transbordo','em_atendimento'),false) AS is_human,
@@ -63,12 +64,39 @@ export function sacAttentionSql(options: LoadAttentionOptions): SQL {
         AND (l.sac_case_state IN ('transbordo','em_atendimento')
           OR nullif(trim(l.next_action),'') IS NOT NULL OR l.next_action_due_at IS NOT NULL
           OR l.follow_up_date IS NOT NULL OR p.lead_id IS NOT NULL)
-    ), attention AS (
-      SELECT *,coalesce((due_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date < ${today}::date,false) AS overdue,
-        coalesce((due_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date = ${today}::date,false) AS is_today,
+    ), evaluated AS (
+      SELECT *,
         coalesce((next_action_due_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date < ${today}::date,false) AS action_overdue,
-        coalesce((follow_up_date AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date < ${today}::date,false) AS return_overdue
+        coalesce((next_action_due_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date = ${today}::date,false) AS action_today,
+        CASE
+          WHEN follow_up_date IS NULL THEN false
+          WHEN follow_up_has_time THEN (follow_up_date AT TIME ZONE 'UTC') < ${nowIso}::timestamptz
+          ELSE (follow_up_date AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date < ${today}::date
+        END AS return_overdue,
+        CASE
+          WHEN follow_up_date IS NULL THEN false
+          WHEN follow_up_has_time THEN (follow_up_date AT TIME ZONE 'UTC') >= ${nowIso}::timestamptz
+            AND (follow_up_date AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date = ${today}::date
+          ELSE (follow_up_date AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date = ${today}::date
+        END AS return_today
       FROM candidates
+    ), attention AS (
+      SELECT *,
+        CASE
+          WHEN return_overdue AND NOT action_overdue THEN follow_up_date
+          WHEN action_overdue AND NOT return_overdue THEN next_action_due_at
+          ELSE least(next_action_due_at,follow_up_date)
+        END AS due_at,
+        CASE
+          WHEN return_overdue AND NOT action_overdue THEN follow_up_has_time
+          WHEN action_overdue AND NOT return_overdue THEN false
+          WHEN follow_up_date IS NOT NULL AND follow_up_has_time
+            AND (next_action_due_at IS NULL OR follow_up_date <= next_action_due_at) THEN true
+          ELSE false
+        END AS due_has_time,
+        (action_overdue OR return_overdue) AS overdue,
+        (NOT (action_overdue OR return_overdue) AND (action_today OR return_today)) AS is_today
+      FROM evaluated
     ), filtered AS (
       SELECT * FROM attention WHERE ${filters[options.view]}
     ), ranked AS (
@@ -91,6 +119,7 @@ export function sacAttentionSql(options: LoadAttentionOptions): SQL {
       coalesce((SELECT jsonb_agg(jsonb_build_object(
         'leadId',lead_id,'name',name,'phone',phone,'channel',channel,'requestSummary',request_summary,
         'nextAction',next_action,'dueAt',to_char(due_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'dueHasTime',due_has_time,'followUpHasTime',follow_up_has_time,
         'humanOwnerMemberId',human_owner_member_id,'humanOwnerName',human_owner_name,
         'sacCaseState',sac_case_state,'overdue',overdue,
         'reasons',pending_reasons

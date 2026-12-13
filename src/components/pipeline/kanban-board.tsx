@@ -24,9 +24,10 @@ import {
   Phone,
   ShoppingBag,
   Building2,
+  Briefcase,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { followupDayKey } from '@/lib/sac-followup-date'
+import { followupDayKey, formatFollowUpLocal, isFollowUpOverdue, isFollowUpToday } from '@/lib/sac-followup-date'
 import { savePipelineColumns } from './pipeline-column-save'
 import { CopyButton, LeadDialogOrigin, LeadOriginBadgeButton, OpenConversationLink, phoneForCopy } from './lead-card-tools'
 import { KANBAN_CONFLICT_MESSAGE, applyKanbanEdits, kanbanDirtyFields, kanbanFormFromLead, kanbanLeadFromRow, kanbanPatchBody, rebaseKanbanForm, type KanbanForm } from './kanban-card-save'
@@ -49,6 +50,7 @@ export interface KanbanLead {
   phone: string
   email?: string | null
   company?: string | null
+  jobTitle?: string | null
   notes?: string | null
   productName?: string | null
   productValue?: number | null
@@ -61,6 +63,7 @@ export interface KanbanLead {
   utmCampaign?: string | null
   utmContent?: string | null
   followUpDate?: string | null
+  followUpHasTime?: boolean
   followUpNote?: string | null
   responsibleAgent?: string | null
   lastActionBy?: string | null
@@ -261,9 +264,11 @@ export function KanbanBoard({
   const [modalTrackingSource, setModalTrackingSource] = useState<string>('')
   const [modalStage, setModalStage] = useState<string>('novo_contato')
   const [modalFollowUpDate, setModalFollowUpDate] = useState<string>('')
+  const [modalFollowUpTime, setModalFollowUpTime] = useState<string>('')
   const [modalFollowUpNote, setModalFollowUpNote] = useState<string>('')
   const [modalResponsibleAgent, setModalResponsibleAgent] = useState<string>('')
   const [modalCompany, setModalCompany] = useState<string>('')
+  const [modalJobTitle, setModalJobTitle] = useState<string>('')
   const [modalNotes, setModalNotes] = useState<string>('')
   // Abas do diálogo. Rastreio e Histórico buscam a origem (fatia 1) só quando
   // uma delas é aberta pela primeira vez, uma vez por abertura do diálogo.
@@ -508,20 +513,22 @@ export function KanbanBoard({
     setModalPhone(form.phone)
     setModalEmail(form.email)
     setModalCompany(form.company)
+    setModalJobTitle(form.jobTitle)
     setModalNotes(form.notes)
     setModalProductName(form.productName)
     setModalProductValue(form.productValue)
     setModalTrackingSource(form.trackingSource)
     setModalStage(form.stage)
     setModalFollowUpDate(form.followUpDate)
+    setModalFollowUpTime(form.followUpTime)
     setModalFollowUpNote(form.followUpNote)
     setModalResponsibleAgent(form.responsibleAgent)
   }
 
   const currentModalForm = (): KanbanForm => ({
-    name: modalName, phone: modalPhone, email: modalEmail, company: modalCompany, notes: modalNotes,
+    name: modalName, phone: modalPhone, email: modalEmail, company: modalCompany, jobTitle: modalJobTitle, notes: modalNotes,
     productName: modalProductName, productValue: modalProductValue, trackingSource: modalTrackingSource,
-    stage: modalStage, followUpDate: modalFollowUpDate, followUpNote: modalFollowUpNote, responsibleAgent: modalResponsibleAgent,
+    stage: modalStage, followUpDate: modalFollowUpDate, followUpTime: modalFollowUpTime, followUpNote: modalFollowUpNote, responsibleAgent: modalResponsibleAgent,
   })
 
   const openEditModal = (lead: KanbanLead, tab: LeadDialogTab = 'dados') => {
@@ -548,8 +555,11 @@ export function KanbanBoard({
     let body: Record<string, unknown>
     try {
       body = kanbanPatchBody(edited, dirty, selectedLead.contextVersion ?? 1)
+      if ('followUpDate' in body && !('followUpHasTime' in body)) {
+        body = { ...body, followUpHasTime: Boolean(edited.followUpDate.trim() && edited.followUpTime.trim()) }
+      }
     } catch {
-      alert('Data de retorno inválida.')
+      alert('Data ou horário de retorno inválidos.')
       return
     }
 
@@ -852,6 +862,11 @@ export function KanbanBoard({
                         <h4 className="text-body font-semibold text-fg truncate group-hover:text-brand-ink transition-colors">
                           {lead.name || 'Contato sem nome'}
                         </h4>
+                        {lead.jobTitle && (
+                          <p title={lead.jobTitle} className="text-[11px] text-fg-subtle truncate">
+                            {lead.jobTitle}{lead.company ? ` · ${lead.company}` : ''}
+                          </p>
+                        )}
                         <div className="flex items-center justify-between gap-2 text-micro text-fg-subtle">
                           <span className="min-w-0 truncate">{lead.productName || 'Interesse Comercial'}</span>
                           {/* Botões de 36 px (toque) na linha do produto, para o nome não ser cortado; "Copiar WhatsApp" só com telefone válido. */}
@@ -870,12 +885,9 @@ export function KanbanBoard({
 
                       {/* Follow-up / Lembrete (se configurado) */}
                       {lead.followUpDate && (() => {
-                        const today = new Date()
-                        today.setHours(0, 0, 0, 0)
-                        const fDate = new Date(lead.followUpDate)
-                        const isOverdue = fDate.getTime() < today.getTime()
-                        const isToday = fDate.toDateString() === today.toDateString()
-                        const formatted = fDate.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })
+                        const isOverdue = isFollowUpOverdue(lead.followUpDate, lead.followUpHasTime)
+                        const isToday = isFollowUpToday(lead.followUpDate, lead.followUpHasTime)
+                        const formatted = formatFollowUpLocal(lead.followUpDate, lead.followUpHasTime)
 
                         return (
                           <div
@@ -895,7 +907,7 @@ export function KanbanBoard({
                             )} />
                             <Clock size={11} className="shrink-0" />
                             <span className="truncate">
-                              {isOverdue ? `Atrasado: ${formatted}` : isToday ? 'Hoje' : formatted}
+                              {isOverdue ? `Atrasado: ${formatted}` : formatted}
                               {lead.followUpNote && ` · ${lead.followUpNote}`}
                             </span>
                           </div>
@@ -1044,7 +1056,7 @@ export function KanbanBoard({
                   </div>
                 </div>
 
-                {/* Linha 2: Empresa e E-mail (a Origem foi para a aba Rastreio) */}
+                {/* Linha 2: Empresa, Cargo e E-mail (a Origem foi para a aba Rastreio) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label htmlFor="kanban-lead-company" className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
@@ -1063,6 +1075,22 @@ export function KanbanBoard({
                   </div>
 
                   <div>
+                    <label htmlFor="kanban-lead-job-title" className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
+                      <Briefcase size={12} className="text-fg-subtle" />
+                      Cargo
+                    </label>
+                    <input
+                      id="kanban-lead-job-title"
+                      type="text"
+                      maxLength={120}
+                      value={modalJobTitle}
+                      onChange={(e) => setModalJobTitle(e.target.value)}
+                      placeholder="Ex: Diretor Comercial"
+                      className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
                     <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
                       <Mail size={12} className="text-fg-subtle" />
                       E-mail (opcional)
@@ -1137,7 +1165,7 @@ export function KanbanBoard({
                     {modalFollowUpDate && (
                       <button
                         type="button"
-                        onClick={() => setModalFollowUpDate('')}
+                        onClick={() => { setModalFollowUpDate(''); setModalFollowUpTime('') }}
                         className="text-[11px] text-red-400 hover:underline cursor-pointer"
                       >
                         Limpar lembrete
@@ -1187,29 +1215,48 @@ export function KanbanBoard({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-bold text-fg mb-1">
+                      <label htmlFor="kanban-followup-date" className="block text-[11px] font-bold text-fg mb-1">
                         Data agendada:
                       </label>
                       <input
+                        id="kanban-followup-date"
                         type="date"
                         value={modalFollowUpDate}
-                        onChange={(e) => setModalFollowUpDate(e.target.value)}
+                        onChange={(e) => {
+                          setModalFollowUpDate(e.target.value)
+                          if (!e.target.value) setModalFollowUpTime('')
+                        }}
                         className="w-full bg-surface-base border border-line-subtle rounded-xl px-3 py-1.5 text-body text-fg focus:outline-none focus:border-brand-solid"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-fg mb-1">
-                        Motivo do retorno:
+                      <label htmlFor="kanban-followup-time" className="block text-[11px] font-bold text-fg mb-1">
+                        Horário (opcional):
                       </label>
                       <input
-                        type="text"
-                        value={modalFollowUpNote}
-                        onChange={(e) => setModalFollowUpNote(e.target.value)}
-                        placeholder="Ex: Ligar para confirmar procedimento..."
-                        className="w-full bg-surface-base border border-line-subtle rounded-xl px-3 py-1.5 text-body text-fg focus:outline-none focus:border-brand-solid placeholder:text-fg-faint"
+                        id="kanban-followup-time"
+                        type="time"
+                        value={modalFollowUpTime}
+                        disabled={!modalFollowUpDate}
+                        onChange={(e) => setModalFollowUpTime(e.target.value)}
+                        className="w-full bg-surface-base border border-line-subtle rounded-xl px-3 py-1.5 text-body text-fg focus:outline-none focus:border-brand-solid disabled:opacity-50"
                       />
                     </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="kanban-followup-note" className="block text-[11px] font-bold text-fg mb-1">
+                      Motivo do retorno:
+                    </label>
+                    <input
+                      id="kanban-followup-note"
+                      type="text"
+                      value={modalFollowUpNote}
+                      onChange={(e) => setModalFollowUpNote(e.target.value)}
+                      placeholder="Ex: Ligar para confirmar procedimento..."
+                      className="w-full bg-surface-base border border-line-subtle rounded-xl px-3 py-1.5 text-body text-fg focus:outline-none focus:border-brand-solid placeholder:text-fg-faint"
+                    />
                   </div>
                 </div>
 
