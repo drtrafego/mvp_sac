@@ -526,7 +526,10 @@ test('[F1.1 coordenação] selo ao abrir a conversa e aba Detalhes usam UMA busc
   const origin = readFileSync(new URL('../src/components/inbox/LeadOrigin.tsx', import.meta.url), 'utf8')
   assert.equal(chat.match(/useLeadOrigin\(/g)?.length, 1, 'o chat chama o hook uma vez')
   // [F1.2 item 4] revalidação só por handler de clique da aba e pelo retorno das mensagens (sem effect, sem lista).
-  assert.equal(chat.match(/setOriginRevalidate\(n => n \+ 1\)/g)?.length, 3)
+  // [F1.2 item 4] + [fatia 3] etapa gravada pela conversa também revalida (evento no Histórico).
+  // [fatia 3.1] + etapa GRAVADA que mudou no servidor (polling/hidratação) também revalida.
+  assert.equal(chat.match(/setOriginRevalidate\(n => n \+ 1\)/g)?.length, 5)
+  assert.match(chat, /if \(fields\.has\('pipelineStage'\)\) setOriginRevalidate\(n => n \+ 1\)/)
   assert.match(chat, /if \(sidePanelTab !== 'info'\) setOriginRevalidate\(n => n \+ 1\)/)
   assert.doesNotMatch(chat, /<LeadOrigin[\s>]/, 'a aba Detalhes não monta o componente que busca sozinho')
   assert.match(chat, /<LeadOriginView details=\{leadOrigin\.details\}/)

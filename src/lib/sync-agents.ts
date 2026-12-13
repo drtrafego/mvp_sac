@@ -1,4 +1,5 @@
 import { getInheritedPauseFields } from '@/lib/bot-pause'
+import { contextVersionBumpOnStageChange } from '@/lib/pipeline-stage-audit'
 import { db } from '@/lib/db'
 import { appointmentMirror, companies, settings, syncCursors, recoveryLeads, whatsappMessages, gramadoReservations } from '@/lib/db/schema'
 import { queryAgentsDb, getAgentsDbUrl, getAgentsDbSourceDiagnostic } from '@/lib/db/agents-db'
@@ -1694,6 +1695,8 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
                   status: nativeLead.status,
                   followUpDate: nativeLead.follow_up_date ? new Date(nativeLead.follow_up_date) : null,
                   followUpNote: nativeLead.follow_up_note,
+                  // Fatia 3.2: etapa/status mudados aqui sobem a versão (card velho do Kanban dá 409).
+                  contextVersion: contextVersionBumpOnStageChange({ pipelineStage: nativePipelineStage(nativeLead.column_title), status: nativeLead.status }),
                 })
                 .where(and(eq(recoveryLeads.id, leadId), eq(recoveryLeads.companyId, company.id)))
               reconciled++
@@ -1843,6 +1846,8 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
               followUpDate: nextFollowUpMs == null ? null : next.followUpDate,
               followUpNote: next.followUpNote,
               updatedAt: new Date(),
+              // Fatia 3.2: etapa/status mudados aqui sobem a versão (card velho do Kanban dá 409).
+              contextVersion: contextVersionBumpOnStageChange({ pipelineStage: next.pipelineStage, status: next.status }),
             }).where(eq(recoveryLeads.id, leadId))
             leadOperationalMap.set(leadId, {
               ...next,

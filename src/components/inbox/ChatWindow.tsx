@@ -33,7 +33,7 @@ import { MessageList, type InboxMessage } from './MessageBubble'
 import { ConversationAiPanel } from './ConversationAiPanel'
 import { LeadTags } from './LeadTags'
 import { LeadOriginView, useLeadOrigin } from './LeadOrigin'
-import { isAdTrackingSource, nextInboundMark, originEditReducer } from '@/lib/lead-origin-details'
+import { contextVersionAdvanced, initialInboundMark, isAdTrackingSource, nextInboundMark, originEditReducer, persistedStageChanged } from '@/lib/lead-origin-details'
 import { TemplateVariableMapping } from '@/components/leads/TemplateVariableMapping'
 import { ChannelIcon, ChannelBadge, PlatformBadge, BotStatusPill, EmailEngagementBadge } from './ChannelBadge'
 import { SOURCE_OPTIONS } from '@/components/leads/AddLeadModal'
@@ -182,7 +182,12 @@ export function ChatWindow({
   // chegar mensagem recebida nova do contato com a conversa aberta. O contador
   // sobe só em handler de clique e no retorno do polling, nunca em effect.
   const [originRevalidate, setOriginRevalidate] = useState(0)
-  const inboundMarkRef = useRef<number | null>(null)
+  const inboundMarkRef = useRef<number | null>(initialInboundMark(initialMessages))
+  // Etapa gravada que o Histórico já mostra; mudou no servidor (Kanban, outra aba), rebusca.
+  const persistedStageRef = useRef<string | null>(lead.pipelineStage ?? null)
+  // Versão gravada vista por último: mover e devolver o card entre dois polls
+  // deixa a etapa igual, mas a versão avança e o Histórico tem eventos novos (3.2).
+  const persistedVersionRef = useRef<number | null>(lead.contextVersion ?? null)
   const leadOrigin = useLeadOrigin(lead.id, `${originEdit.refreshKey}:${originRevalidate}`)
   const [savingOrigin, setSavingOrigin] = useState(false)
   const [originError, setOriginError] = useState<string | null>(null)
@@ -232,6 +237,13 @@ export function ChatWindow({
   const setFollowUpNote = (value: string) => editContextField('followUpNote', value)
 
   const hydrateContext = useCallback((incoming: Partial<ChatLead>) => {
+    const stageMoved = persistedStageChanged(persistedStageRef.current, incoming)
+    const versionMoved = contextVersionAdvanced(persistedVersionRef.current, incoming)
+    if (stageMoved) persistedStageRef.current = incoming.pipelineStage ?? null
+    if (versionMoved) persistedVersionRef.current = incoming.contextVersion ?? null
+    if (stageMoved || versionMoved) setOriginRevalidate(n => n + 1)
+    // Selo e Detalhes acompanham a origem gravada (1.3b), sem pisar em edição pendente.
+    if ('trackingSource' in incoming) dispatchOrigin({ type: 'server', value: incoming.trackingSource ?? null })
     setPersistedLead(previous => ({ ...previous, ...incoming }))
     const serverContext = contextFromLead(incoming)
     if (dirtyContextRef.current.size === 0) contextVersionRef.current = incoming.contextVersion ?? contextVersionRef.current
@@ -813,6 +825,8 @@ export function ChatWindow({
       }
       contextVersionRef.current = data.lead?.contextVersion ?? contextVersionRef.current + 1
       if (data.lead) hydrateContext(data.lead)
+      // Fatia 3: etapa gravada vira evento no Histórico; rebusca a origem (sem piscar).
+      if (fields.has('pipelineStage')) setOriginRevalidate(n => n + 1)
       setPauseToast('Contexto atualizado com sucesso!')
       setTimeout(() => setPauseToast(null), 3000)
       return true
@@ -1173,6 +1187,25 @@ export function ChatWindow({
               </select>
               {savingOrigin && <Loader2 size={11} className="animate-spin" />}
               {originError && <span className="font-medium text-red-500">{originError}</span>}
+            </label>
+            {/* Fatia 3: etapa do funil também aqui (antes só na aba Contexto). Mesmo
+                estado e mesma gravação versionada do seletor da aba Contexto
+                (PATCH /api/inbox/:id), que grava o evento de etapa no Histórico. */}
+            <label className="flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] text-fg-subtle">
+              <span className="font-semibold uppercase tracking-wider text-fg-faint">Etapa do funil:</span>
+              <select
+                aria-label="Etapa do funil"
+                data-testid="lead-stage-select"
+                value={pipelineStage}
+                disabled={!pipelineColumns || savingContext}
+                onChange={event => void changeSavedContext('pipelineStage', event.target.value)}
+                className="h-11 min-w-0 max-w-full rounded-md border border-line-subtle bg-surface-inset px-1.5 py-0.5 text-[11px] text-fg disabled:opacity-60"
+              >
+                {(!pipelineColumns || !pipelineColumns.some(column => column.id === pipelineStage)) && <option value={pipelineStage}>{pipelineStage}</option>}
+                {pipelineColumns?.map(column => <option key={column.id} value={column.id}>{column.label}</option>)}
+              </select>
+              {savingContext && <Loader2 size={11} className="animate-spin" />}
+              {contextError && <span className="font-medium text-red-500">{contextError}</span>}
             </label>
             {availableThreadChannels.length > 1 && (
               <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="Conversas por canal">

@@ -104,6 +104,7 @@
  */
 
 import { getInheritedPauseFields } from '@/lib/bot-pause'
+import { contextVersionBumpOnStageChange } from '@/lib/pipeline-stage-audit'
 import { NextRequest, NextResponse, after } from 'next/server'
 import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
@@ -376,6 +377,12 @@ export async function POST(
         pipelineStage: action === 'cancelled' ? 'perdido' : 'agendado',
         status: action === 'cancelled' ? 'cancelled' : 'completed',
         updatedAt: new Date(),
+        // Fatia 3.2: card do Kanban aberto antes da reserva recebe 409 em vez de
+        // sobrescrever "Agendado". Só sobe quando etapa ou status mudam de fato.
+        contextVersion: contextVersionBumpOnStageChange({
+          pipelineStage: action === 'cancelled' ? 'perdido' : 'agendado',
+          status: action === 'cancelled' ? 'cancelled' : 'completed',
+        }),
       })
       .where(
         and(

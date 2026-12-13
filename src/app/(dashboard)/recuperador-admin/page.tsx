@@ -30,6 +30,7 @@ import {
 import { Suspense } from 'react'
 import { MobileRowCard } from '@/components/ui/mobile-row-card'
 import { KanbanBoard, KanbanLead } from '@/components/pipeline/kanban-board'
+import { kanbanLeadFromRow } from '@/components/pipeline/kanban-card-save'
 import PeriodBar from '@/components/shared/PeriodBar'
 import { resolvePeriod } from '@/lib/period'
 
@@ -179,40 +180,9 @@ export default async function DashboardPage({ searchParams }: PageProps) {
   const recoveryTotal = (leadStats?.boleto ?? 0) + (leadStats?.pix ?? 0) + (leadStats?.carrinho ?? 0) + (leadStats?.cartao ?? 0)
   const conversionRate = recoveryTotal > 0 ? ((recoveredCount / recoveryTotal) * 100).toFixed(1) : '0.0'
 
-  const kanbanLeads: KanbanLead[] = recentLeads.map((l) => {
-    let stage = l.pipelineStage || 'novo_contato'
-    if (!l.pipelineStage) {
-      if (l.status === 'converted' || l.eventType === 'compra_aprovada') {
-        stage = 'fechado'
-      } else if (l.status === 'in_progress') {
-        stage = 'em_atendimento'
-      } else if (l.eventType === 'pix' || l.eventType === 'boleto') {
-        stage = 'qualificado'
-      } else if (l.priority && l.priority > 1) {
-        stage = 'agendado'
-      }
-    }
-
-    return {
-      id: l.id,
-      name: l.name,
-      phone: l.phone,
-      email: l.email,
-      productName: l.productName,
-      productValue: l.productValue,
-      eventType: l.eventType,
-      platform: l.platform,
-      status: l.status,
-      stage,
-      channel: (l.rawPayload as any)?.channel || (l.channel as any) || 'whatsapp',
-      trackingSource: l.trackingSource,
-      utmCampaign: l.utmCampaign,
-      utmContent: l.utmContent,
-      followUpDate: l.followUpDate ? l.followUpDate.toISOString() : null,
-      followUpNote: l.followUpNote,
-      updatedAt: l.updatedAt,
-    }
-  })
+  // Mesmo mapa do Pipeline, com contextVersion: sem ela o primeiro arraste ou
+  // salvamento do card daria 428/409 (fatia 3.2).
+  const kanbanLeads: KanbanLead[] = recentLeads.map(kanbanLeadFromRow)
 
   const recoveredCents = Number(leadStats?.recoveredValueCents ?? 0)
   const prevCents = Number(prevStats?.recoveredValueCents ?? 0)

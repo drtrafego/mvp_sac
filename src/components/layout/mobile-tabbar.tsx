@@ -23,6 +23,16 @@ interface MobileTabBarProps {
   sidebarConfig?: SidebarMenuConfig | null
 }
 
+/** Clique que navega dentro da gaveta (link interno, botão principal, sem tecla de nova aba). */
+export function shouldCloseDrawerOnClick(event: { target: EventTarget | null; button?: number; metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean; defaultPrevented?: boolean }): boolean {
+  if (event.defaultPrevented || (event.button ?? 0) !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false
+  const target = event.target as { closest?: (selector: string) => Element | null } | null
+  const anchor = target?.closest?.('a[href]')
+  if (!anchor) return false
+  const targetAttr = anchor.getAttribute('target')
+  return !targetAttr || targetAttr === '_self'
+}
+
 export function MobileTabBar(props: MobileTabBarProps) {
   const pathname = usePathname()
   // O estado pertence à rota: navegar desmonta o menu e libera seu foco/scroll.
@@ -81,14 +91,19 @@ function MobileTabBarForRoute({ isAdmin, activeConnections, sidebarConfig, pathn
       </nav>
 
       <Sheet open={open} onOpenChange={setOpen} side="right" title="Menu">
-        <SidebarNavContent
-          isAdmin={isAdmin}
-          activeConnections={activeConnections}
-          sidebarConfig={sidebarConfig}
-        />
-        <ErrorBoundary fallback={null}>
-          <SidebarFooter isAdmin={isAdmin} />
-        </ErrorBoundary>
+        {/* Trocar de rota desmonta a gaveta (key=pathname), mas tocar na rota
+            atual (ou em outro filtro da mesma rota) não muda o pathname: fecha
+            no clique em qualquer link da gaveta. */}
+        <div className="contents" onClickCapture={event => { if (shouldCloseDrawerOnClick(event)) setOpen(false) }}>
+          <SidebarNavContent
+            isAdmin={isAdmin}
+            activeConnections={activeConnections}
+            sidebarConfig={sidebarConfig}
+          />
+          <ErrorBoundary fallback={null}>
+            <SidebarFooter isAdmin={isAdmin} />
+          </ErrorBoundary>
+        </div>
       </Sheet>
     </>
   )

@@ -3,6 +3,7 @@ import { requireSacActor, ForbiddenError, AuthError } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { recoveryLeads } from '@/lib/db/schema'
 import { eq, and, sql, type SQL } from 'drizzle-orm'
+import { updateLeadWithStageAudit } from '@/lib/pipeline-stage-audit'
 import { parseSacObject, parsePositiveId, parseExpectedVersion, validateSacContextFields, sacEpisodeForState, SacInputError } from '@/lib/sac-access'
 
 export const dynamic = 'force-dynamic'
@@ -10,19 +11,20 @@ export const dynamic = 'force-dynamic'
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ leadId: string }> }) {
   try {
     const id = parsePositiveId((await params).leadId, 'Lead')
-    const { company, actorName } = await requireSacActor()
+    const { company, actorId, actorName } = await requireSacActor()
     const body = parseSacObject(await req.json().catch(() => null))
     const [lead] = await db.select().from(recoveryLeads).where(and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, company.id)))
     if (!lead) return NextResponse.json({ error: 'Lead não encontrado.' }, { status: 404 })
-    const newContextFields = ['humanOwnerMemberId', 'nextActionDueAt', 'requestSummary', 'requestMessageId', 'commitment', 'nextAction', 'sacCaseState']
-    const needsVersion = newContextFields.some((key) => body[key] !== undefined)
-    const expected = body.expectedContextVersion !== undefined || needsVersion ? parseExpectedVersion(body.expectedContextVersion) : null
+    // Fatia 3.1: toda gravação do Kanban (arrastar e editar) leva a versão do
+    // card. Sem ela, um card desatualizado sobrescrevia a etapa salva na conversa.
+    const expected = parseExpectedVersion(body.expectedContextVersion)
     const contextBody = { ...body, ...(body.stage !== undefined ? { pipelineStage: body.stage || 'novo_contato' } : {}) }
     const updateData: Partial<{ [K in keyof typeof recoveryLeads.$inferInsert]: typeof recoveryLeads.$inferInsert[K] | SQL }> = await validateSacContextFields(contextBody, lead)
     if (typeof updateData.sacCaseState === 'string') updateData.sacCaseEpisode = sacEpisodeForState(updateData.sacCaseState)
-    for (const key of ['name', 'phone', 'email', 'productName', 'trackingSource'] as const) {
+    for (const key of ['name', 'phone', 'email', 'productName', 'trackingSource', 'company'] as const) {
       if (body[key] !== undefined) {
         if (body[key] !== null && typeof body[key] !== 'string') throw new SacInputError(`${key} deve ser texto.`)
+        if (key === 'company' && typeof body[key] === 'string' && body[key].trim().length > 200) throw new SacInputError('Empresa excede 200 caracteres.')
         if (key === 'phone') {
           if (typeof body[key] !== 'string' || !body[key].trim()) throw new SacInputError('Telefone obrigatório.')
           updateData.phone = body[key].trim()
@@ -38,11 +40,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ le
     updateData.lastActionBy = actorName
     updateData.lastActionAt = new Date()
     updateData.contextVersion = sql`coalesce(${recoveryLeads.contextVersion}, 1) + 1`
-    const [updated] = await db.update(recoveryLeads).set(updateData).where(and(
-      eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, company.id),
-      expected !== null ? sql`coalesce(${recoveryLeads.contextVersion}, 1) = ${expected}` : undefined,
-    )).returning()
-    if (!updated) return NextResponse.json({ error: 'Este atendimento foi alterado. Atualize antes de salvar.', code: 'CONTEXT_CONFLICT' }, { status: 409 })
+    const { lead: updated } = await updateLeadWithStageAudit({ companyId: company.id, leadId: id, before: lead, set: updateData, expectedVersion: expected, actorId, actorName, via: 'kanban' })
+    if (!updated) return NextResponse.json({ error: 'Este card foi alterado em outro lugar. Atualize antes de salvar.', code: 'CONTEXT_CONFLICT' }, { status: 409 })
     return NextResponse.json({ success: true, lead: updated })
   } catch (error: unknown) {
     if (error instanceof SacInputError || error instanceof ForbiddenError || error instanceof AuthError) return NextResponse.json({ error: error.message }, { status: error.status })

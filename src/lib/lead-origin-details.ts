@@ -663,13 +663,22 @@ const AUDIT_TITLES: Record<string, [LeadTimelineKind, string]> = {
 function auditToItem(event: LeadTimelineSources['auditEvents'][number]): LeadTimelineItem | null {
   if (!event.occurredAt) return null
   const payload = obj(event.payload)
-  const actor = cleanText(event.actorName, 60)
+  const rawActor = cleanText(event.actorName, 60)
+  // Evento antigo gravado com o e-mail da conta (autor sem nome): exibe "Atendente".
+  const actor = rawActor?.includes('@') ? 'Atendente' : rawActor
   const by = actor && event.actorType !== 'system' ? ` (por ${actor})` : ''
   const base = { key: `audit-${event.id}`, at: event.occurredAt }
   if (event.type === 'whatsapp_inbound_referral_check') {
     if (payload.accepted) return { ...base, kind: 'anuncio', title: 'Clique em anúncio Click-to-WhatsApp registrado', detail: 'A Meta mandou o referral do anúncio junto da mensagem.' }
     if (payload.present) return { ...base, kind: 'anuncio', title: 'Referral recebido sem anúncio válido' }
     return { ...base, kind: 'entrada', title: 'Primeira mensagem chegou sem marca de anúncio' }
+  }
+  if (event.type === 'pipeline_stage_changed') {
+    // Fatia 3: de/para gravado pelo Kanban ou pela conversa (pipeline-stage-audit.ts).
+    const from = cleanText(payload.fromLabel, 60) ?? cleanText(payload.from, 60)
+    const to = cleanText(payload.toLabel, 60) ?? cleanText(payload.to, 60)
+    const via = payload.via === 'kanban' ? 'Pelo Kanban' : payload.via === 'inbox' ? 'Pela conversa (Inbox)' : undefined
+    return { ...base, kind: 'etapa', title: from && to ? `Etapa: ${from} → ${to}${by}` : `Etapa do funil alterada${by}`, detail: via }
   }
   const known = AUDIT_TITLES[event.type]
   if (known) return { ...base, kind: known[0], title: `${known[1]}${by}` }
@@ -701,6 +710,11 @@ function activityToItem(row: LeadTimelineSources['activity'][number]): LeadTimel
   return { ...base, kind: 'outro', title: `Ação registrada (${cleanText(row.action, 60) ?? 'sem tipo'})${suffix}` }
 }
 
+function isOnlyStageUpdate(payload: unknown): boolean {
+  const fields = obj(payload).updatedFields
+  return Array.isArray(fields) && fields.length === 1 && fields[0] === 'pipelineStage'
+}
+
 export const TIMELINE_LIMIT = 80
 const DEDUP_WINDOW_MS = 5_000
 
@@ -724,7 +738,12 @@ export function buildLeadTimeline(sources: LeadTimelineSources): { items: LeadTi
     items.push({ key: 'first-outbound', at: sources.messages.firstOutbound.at, kind: 'mensagem', title })
   }
   const auditItems: Array<{ type: string; at: number }> = []
+  // Mudar só a etapa pela conversa grava context_updated E pipeline_stage_changed
+  // com a MESMA versão gravada (contextVersion): mostra o de/para uma vez. Sem
+  // janela de tempo, que podia esconder o evento de outra gravação.
+  const stageVersions = new Set(sources.auditEvents.filter(e => e.type === 'pipeline_stage_changed').map(e => obj(e.payload).contextVersion).filter(v => Number.isInteger(v)))
   for (const event of sources.auditEvents) {
+    if (event.type === 'context_updated' && isOnlyStageUpdate(event.payload) && stageVersions.has(obj(event.payload).contextVersion)) continue
     const item = auditToItem(event)
     if (!item) continue
     items.push(item)
@@ -763,11 +782,17 @@ export function formatTimelineDate(iso: string): string {
 // refreshKey sobe no 'saved', nunca no 'start'.
 
 export interface OriginEditState { value: string | null; previous: string | null; saving: boolean; refreshKey: number }
-export type OriginEditEvent = { type: 'start'; next: string } | { type: 'saved' } | { type: 'failed' }
+export type OriginEditEvent = { type: 'start'; next: string } | { type: 'saved' } | { type: 'failed' } | { type: 'server'; value: string | null }
 
 export function originEditReducer(state: OriginEditState, event: OriginEditEvent): OriginEditState {
   if (event.type === 'start') return { ...state, previous: state.value, value: event.next, saving: true }
   if (event.type === 'saved') return { ...state, previous: null, saving: false, refreshKey: state.refreshKey + 1 }
+  if (event.type === 'server') {
+    // Origem que o servidor devolveu (polling; outra aba pode ter salvo). Edição
+    // local pendente vence; mudou de fato: troca o selo e rebusca o Detalhes.
+    if (state.saving || state.previous !== null || state.value === event.value) return state
+    return { ...state, value: event.value, refreshKey: state.refreshKey + 1 }
+  }
   return { ...state, value: state.previous, previous: null, saving: false }
 }
 
@@ -775,6 +800,26 @@ export function originEditReducer(state: OriginEditState, event: OriginEditEvent
 // Chegou mensagem RECEBIDA nova (id maior que a maior já vista)? A primeira
 // observação só registra a marca (não rebusca: a origem acabou de ser buscada
 // ao abrir a conversa). Carregar mensagens antigas não muda a maior.
+
+/**
+ * Marca inicial a partir das mensagens com que a conversa abriu (1.3a). Sem
+ * nenhuma recebida, a marca é 0: a PRIMEIRA resposta do contato (0 → 1) já
+ * rebusca a origem, e o painel deixa de dizer que ele ainda não respondeu.
+ */
+export function initialInboundMark(messages: ReadonlyArray<{ id: number; direction: string }>): number {
+  return nextInboundMark(null, messages).mark ?? 0
+}
+
+/** A versão gravada AVANÇOU (qualquer gravação versionada, inclusive mover e devolver a etapa)? */
+export function contextVersionAdvanced(previous: number | null, incoming: { contextVersion?: number | null }): boolean {
+  const next = incoming.contextVersion
+  return typeof next === 'number' && Number.isInteger(next) && (previous === null || next > previous)
+}
+
+/** A etapa GRAVADA mudou (polling ou resposta do servidor)? Então o Histórico tem evento novo. */
+export function persistedStageChanged(previous: string | null, incoming: { pipelineStage?: string | null }): boolean {
+  return 'pipelineStage' in incoming && (incoming.pipelineStage ?? null) !== previous
+}
 
 export function nextInboundMark(previous: number | null, messages: ReadonlyArray<{ id: number; direction: string }>): { mark: number | null; revalidate: boolean } {
   let max: number | null = null

@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic'
 
 import { getBlockingPauseSwitch } from '@/lib/bot-pause'
+import { contextVersionBumpOnStageChange } from '@/lib/pipeline-stage-audit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { recoveryLeads, whatsappMessages } from '@/lib/db/schema'
@@ -136,6 +137,10 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
         }
       }
     }
+
+    // Fatia 3.2: mudar etapa ou status sobe a versão na mesma gravação (card velho do Kanban dá 409).
+    const versionBump = contextVersionBumpOnStageChange({ pipelineStage: updateData.pipelineStage, status: updateData.status })
+    if (versionBump) updateData.contextVersion = versionBump
 
     const [updated] = await db
       .update(recoveryLeads)

@@ -39,6 +39,7 @@ import {
 } from 'lucide-react'
 import { Suspense } from 'react'
 import { KanbanBoard, KanbanLead } from '@/components/pipeline/kanban-board'
+import { kanbanLeadFromRow } from '@/components/pipeline/kanban-card-save'
 import PeriodBar from '@/components/shared/PeriodBar'
 import { resolvePeriod } from '@/lib/period'
 import { cn } from '@/lib/utils'
@@ -47,7 +48,6 @@ import { GRAMADO_VALID_RESERVATION_STATUSES } from '@/lib/dashboard/gramado-rese
 import { calculateConversionRate } from '@/lib/dashboard/conversion-rate'
 import { gramadoInboundConversationInPeriodSql, gramadoMessageCountSql, gramadoReservationInPeriodSql } from '@/lib/dashboard/gramado-conversion'
 import { hasDashboardOrigin, loadDashboardOriginPills } from '@/lib/dashboard/origin-pills'
-import { inferPipelineStage } from '@/lib/pipeline-stage'
 import { loadAgentMetrics } from '@/lib/agent-metrics'
 import { HomeStart } from '@/components/dashboard/home/HomeStart'
 import { loadHomeLayout, loadHomeStart } from '@/lib/dashboard/home-data'
@@ -362,29 +362,9 @@ async function renderFullDashboard(company: Awaited<ReturnType<typeof requireCom
   const directValueCents = Number(checkoutStats?.directValueCents ?? 0)
   const totalApprovedValueCents = recoveredValueCents + directValueCents
 
-  const kanbanLeads: KanbanLead[] = recentLeads.map((l) => {
-    const stage = inferPipelineStage(l)
-
-    return {
-      id: l.id,
-      name: l.name,
-      phone: l.phone,
-      email: l.email,
-      productName: l.productName,
-      productValue: l.productValue,
-      eventType: l.eventType,
-      platform: l.platform,
-      status: l.status,
-      stage,
-      channel: (l.rawPayload as any)?.channel || (l.channel as any) || 'whatsapp',
-      trackingSource: l.trackingSource,
-      utmCampaign: l.utmCampaign,
-      utmContent: l.utmContent,
-      followUpDate: l.followUpDate ? l.followUpDate.toISOString() : null,
-      followUpNote: l.followUpNote,
-      updatedAt: l.updatedAt,
-    }
-  })
+  // Mesmo mapa do Pipeline, com contextVersion: sem ela o primeiro arraste ou
+  // salvamento do card daria 428/409 (fatia 3.2).
+  const kanbanLeads: KanbanLead[] = recentLeads.map(kanbanLeadFromRow)
 
   // 2. Definir conteúdo do HERO CARD adaptativo conforme a empresa
   let heroTag = 'SaaS Ativo'

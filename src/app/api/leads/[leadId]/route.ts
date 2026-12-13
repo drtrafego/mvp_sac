@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { contextVersionBumpOnStageChange } from '@/lib/pipeline-stage-audit'
 import { db } from '@/lib/db'
 import { recoveryLeads } from '@/lib/db/schema'
 import { eq, and, ne } from 'drizzle-orm'
@@ -119,6 +120,10 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
   if (body.sacCaseState !== undefined) {
     updateData.sacCaseState = body.sacCaseState ? String(body.sacCaseState) : 'aberto'
   }
+
+  // Fatia 3.2: mudar etapa ou status sobe a versão na mesma gravação (card velho do Kanban dá 409).
+  const versionBump = contextVersionBumpOnStageChange({ pipelineStage: updateData.pipelineStage, status: updateData.status })
+  if (versionBump) updateData.contextVersion = versionBump
 
   const [updated] = await db
     .update(recoveryLeads)

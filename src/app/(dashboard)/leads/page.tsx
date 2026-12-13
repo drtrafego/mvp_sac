@@ -1,7 +1,7 @@
 'use client'
 
 import { PageHeader } from '@/components/ui/page-header'
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useSearchParams } from 'next/navigation'
 import {
   AlertCircle,
@@ -24,7 +24,12 @@ import {
   Minus,
   Plus,
   Trash2,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
 } from 'lucide-react'
+import { CopyButton, phoneForCopy } from '@/components/shared/copy-button'
+import { DEFAULT_LEAD_SORT, LEAD_SORT_FIELDS, LIST_AS_OF_HEADER, nextLeadSort, type LeadSort, type LeadSortField } from '@/lib/lead-list-sort'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { ImportLeadsModal } from '@/components/leads/ImportLeadsModal'
@@ -54,6 +59,7 @@ interface Lead extends LeadForEdit {
   platform: string | null
   transactionId?: string | null
   createdAt: string | null
+  lastContactAt?: string | null
   tags?: string[]
 }
 
@@ -144,18 +150,29 @@ function filterOptions(values: string[], labels?: Record<string, string>): LeadF
 const CONTROL_HEIGHT = 'h-[var(--control-lg)] lg:h-[var(--control-md)]'
 const FIELD_SKIN = 'bg-surface-inset dark:bg-surface-inset border-line-subtle focus-visible:ring-0 focus-visible:border-line-default'
 
-const COLUMNS: { label: string; className?: string }[] = [
+const COLUMNS: { label: string; className?: string; sort?: LeadSortField }[] = [
   { label: 'Selecionar', className: 'w-12' },
-  { label: 'Nome / Cliente', className: 'w-[260px]' },
+  { label: 'Nome / Cliente', className: 'w-[260px]', sort: 'name' },
   { label: 'Tags', className: 'w-[180px]' },
   { label: 'Telefone / WhatsApp' },
   { label: 'Produto / Oferta', className: 'w-[220px]' },
-  { label: 'Valor' },
+  { label: 'Valor', sort: 'value' },
   { label: 'Evento' },
-  { label: 'Status' },
-  { label: 'Data' },
+  { label: 'Status', sort: 'status' },
+  { label: 'Data de criação', sort: 'created' },
+  { label: 'Último contato', sort: 'last_contact' },
   { label: 'Ações', className: 'text-right w-24' },
 ]
+
+const SORT_LABELS: Record<LeadSortField, string> = {
+  created: 'Data de criação', name: 'Nome', value: 'Valor', status: 'Status', last_contact: 'Último contato',
+}
+
+function fmtDateTime(value: string | null | undefined): string {
+  if (!value) return '-'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '-' : date.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+}
 
 function getStatusLabel(status: string | null, eventType: string, convertedFrom?: string | null): string {
   const isRecovery = ['boleto', 'pix', 'carrinho_abandonado', 'cartao_recusado'].includes(eventType)
@@ -233,8 +250,13 @@ export default function LeadsPage() {
   // Listas Dinâmicas para os Selects
   const [filterOptionsData, setFilterOptionsData] = useState<LeadFilterOptions>(EMPTY_FILTER_OPTIONS)
 
-  // Paginação
+  // Paginação e ordenação (no servidor: a ordem vale para todas as páginas)
   const [page, setPage] = useState(0)
+  const listSeq = useRef(0)
+  const listAbort = useRef<AbortController | null>(null)
+  const listAsOf = useRef<string | null>(null)
+  const [sort, setSort] = useState<LeadSort>(DEFAULT_LEAD_SORT)
+  const changeSort = (field: LeadSortField) => { setSort(current => nextLeadSort(current, field)); setPage(0) }
   const [hasMore, setHasMore] = useState(false)
 
   // Modais
@@ -311,11 +333,19 @@ export default function LeadsPage() {
 
   // Busca de Leads Global no Banco de Dados
   const fetchLeads = useCallback(async (pg: number) => {
+    // Só a resposta do ÚLTIMO pedido vale: clique rápido na ordenação cancela o
+    // anterior, e uma resposta atrasada não troca a lista do cabeçalho atual.
+    listAbort.current?.abort()
+    const controller = new AbortController()
+    listAbort.current = controller
+    const seq = ++listSeq.current
     setLoading(true)
     const params = new URLSearchParams({
       limit: String(PAGE_SIZE + 1),
       offset: String(pg * PAGE_SIZE),
     })
+    // Página 1 abre uma listagem nova; as seguintes usam o mesmo instante.
+    if (pg > 0 && listAsOf.current) params.set('asOf', listAsOf.current)
 
     // A busca textual é global por contrato. O período padrão da tela é
     // enviado apenas para a listagem; se ele acompanhasse a busca, um lead
@@ -334,16 +364,24 @@ export default function LeadsPage() {
     if (selectedPlatforms.length) params.set('platform', selectedPlatforms.join(','))
     if (selectedChannels.length) params.set('channel', selectedChannels.join(','))
     if (selectedTags.length) params.set('tag', selectedTags.join(','))
+    if (sort.field !== DEFAULT_LEAD_SORT.field || sort.dir !== DEFAULT_LEAD_SORT.dir) {
+      params.set('sort', sort.field)
+      params.set('dir', sort.dir)
+    }
 
     try {
-      const data = await fetch(`/api/leads?${params}`).then(r => r.json())
+      const res = await fetch(`/api/leads?${params}`, { signal: controller.signal })
+      const data = await res.json()
+      if (seq !== listSeq.current) return
+      if (pg === 0) listAsOf.current = res.headers.get(LIST_AS_OF_HEADER)
       const rows: Lead[] = Array.isArray(data) ? data : []
       setHasMore(rows.length > PAGE_SIZE)
       setLeads(rows.slice(0, PAGE_SIZE))
     } catch {
+      if (seq !== listSeq.current) return
       setLeads([])
     } finally {
-      setLoading(false)
+      if (seq === listSeq.current) setLoading(false)
     }
   }, [
     debouncedSearch,
@@ -356,6 +394,7 @@ export default function LeadsPage() {
     selectedTags,
     from,
     to,
+    sort,
   ])
 
   const dispatchFilter = useMemo(() => ({
@@ -844,6 +883,23 @@ export default function LeadsPage() {
 
       {/* Lista Mobile */}
       <div className="space-y-2 lg:hidden">
+        <label className="flex items-center gap-2 text-micro text-fg-subtle">
+          <ArrowUpDown size={13} className="shrink-0" />
+          <span className="shrink-0">Ordenar por</span>
+          <select
+            aria-label="Ordenar leads"
+            data-testid="sort-mobile"
+            value={`${sort.field}:${sort.dir}`}
+            onChange={event => { const [field, dir] = event.target.value.split(':'); setSort({ field: field as LeadSortField, dir: dir === 'asc' ? 'asc' : 'desc' }); setPage(0) }}
+            className="min-h-11 flex-1 rounded-lg border border-line-subtle bg-surface-panel px-2 text-micro text-fg"
+          >
+            {LEAD_SORT_FIELDS.flatMap(field => (['desc', 'asc'] as const).map(dir => (
+              <option key={`${field}:${dir}`} value={`${field}:${dir}`}>
+                {SORT_LABELS[field]} {field === 'name' || field === 'status' ? (dir === 'asc' ? '(A a Z)' : '(Z a A)') : dir === 'desc' ? '(maior/mais recente)' : '(menor/mais antigo)'}
+              </option>
+            )))}
+          </select>
+        </label>
         {loading ? (
           <div className="panel flex items-center justify-center p-8 text-fg-muted">
             <RefreshCw size={16} className="animate-spin mr-2" /> Carregando leads no banco...
@@ -891,7 +947,8 @@ export default function LeadsPage() {
                   <span className="text-[10px] text-fg-subtle font-mono">
                     ID #{lead.id}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <CopyButton value={phoneForCopy(lead.phone)} label="Copiar telefone" />
                     <Button
                       variant="outline"
                       size="sm"
@@ -926,20 +983,35 @@ export default function LeadsPage() {
           </div>
         )}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1120px] text-left text-body">
+          <table className="w-full min-w-[1240px] text-left text-body">
             <thead>
               <tr className="border-b border-line-subtle">
-                {COLUMNS.map(col => (
+                {COLUMNS.map(col => {
+                  const active = col.sort && sort.field === col.sort
+                  return (
                   <th
                     key={col.label}
+                    aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : col.sort ? 'none' : undefined}
                     className={cn(
                       'px-4 py-3 text-label uppercase text-fg-subtle font-semibold whitespace-nowrap',
                       col.className
                     )}
                   >
-                    {col.label === 'Selecionar' ? <input type="checkbox" aria-label="Selecionar todos os leads desta página" checked={leads.length > 0 && leads.every(lead => selectedLeadIds.includes(lead.id)) && !selectAllFilter} onChange={togglePage} className="accent-cyan-500" /> : col.label}
+                    {col.label === 'Selecionar' ? <input type="checkbox" aria-label="Selecionar todos os leads desta página" checked={leads.length > 0 && leads.every(lead => selectedLeadIds.includes(lead.id)) && !selectAllFilter} onChange={togglePage} className="accent-cyan-500" /> : col.sort ? (
+                      <button
+                        type="button"
+                        data-testid={`sort-${col.sort}`}
+                        onClick={() => changeSort(col.sort as LeadSortField)}
+                        title={`Ordenar por ${SORT_LABELS[col.sort]}`}
+                        className={cn('focus-ring inline-flex items-center gap-1 rounded uppercase cursor-pointer hover:text-fg', active && 'text-brand-ink')}
+                      >
+                        {col.label}
+                        {active ? (sort.dir === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />) : <ArrowUpDown size={12} className="opacity-50" />}
+                      </button>
+                    ) : col.label}
                   </th>
-                ))}
+                  )
+                })}
               </tr>
             </thead>
             <tbody>
@@ -986,6 +1058,7 @@ export default function LeadsPage() {
                           </span>
                           {lead.phone}
                         </Link>
+                        <CopyButton compact value={phoneForCopy(lead.phone)} label="Copiar telefone" className="ml-1.5 align-middle" />
                       </td>
                       <td className="px-4 py-3 text-fg-subtle max-w-[220px] truncate">
                         {lead.productName ?? '-'}
@@ -1007,6 +1080,9 @@ export default function LeadsPage() {
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap text-micro text-fg-subtle">
                         {lead.createdAt ? new Date(lead.createdAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '-'}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap text-micro text-fg-subtle">
+                        {fmtDateTime(lead.lastContactAt)}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-1.5">

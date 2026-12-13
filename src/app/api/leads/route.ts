@@ -2,7 +2,9 @@ import { getInheritedPauseFields } from '@/lib/bot-pause'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { leadTags, recoveryLeads, recoverySequences, sacAuditEvents, sequenceMessages, messageJobs } from '@/lib/db/schema'
-import { eq, desc, and, gte, lte, inArray, or, sql } from 'drizzle-orm'
+import { eq, desc, and, gte, lte, inArray, or, sql, getTableColumns } from 'drizzle-orm'
+import { LIST_AS_OF_HEADER, parseLeadSort, parseListAsOf } from '@/lib/lead-list-sort'
+import { LAST_CONTACT_ALIAS, lastContactAtSql, leadOrderBy } from '@/lib/lead-list-sort-sql'
 import { requireCompany } from '@/lib/auth'
 import { getDateRange } from '@/lib/date-utils'
 import { channelWhereCondition } from '@/lib/inbox-channel-filter'
@@ -276,11 +278,14 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     })
   }
 
+  const sort = parseLeadSort(searchParams)
+  if (!sort.ok) return NextResponse.json({ error: sort.error }, { status: 400 })
+  const asOf = parseListAsOf(searchParams.get('asOf'))
   let query = db
-    .select()
+    .select({ ...getTableColumns(recoveryLeads), lastContactAt: lastContactAtSql(asOf).as(LAST_CONTACT_ALIAS) })
     .from(recoveryLeads)
     .where(and(...conditions))
-    .orderBy(desc(recoveryLeads.createdAt))
+    .orderBy(...leadOrderBy(sort.value))
 
   // @ts-expect-error Drizzle preserva o tipo sem limit(), mas a query continua compatível em runtime.
   query = query.limit(limit)
@@ -303,7 +308,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     }
   }
 
-  return NextResponse.json(leads.map(lead => ({ ...lead, tags: tagsByLead.get(lead.id) ?? [] })))
+  return NextResponse.json(leads.map(lead => ({ ...lead, tags: tagsByLead.get(lead.id) ?? [] })), { headers: { [LIST_AS_OF_HEADER]: asOf.toISOString() } })
 }
 
 /**

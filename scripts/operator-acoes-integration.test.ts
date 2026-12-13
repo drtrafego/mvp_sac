@@ -326,13 +326,13 @@ test('equivalência de etapa: PATCH pipeline/leads reais e catálogo válido, se
   const leadRoute = await import('../src/app/api/leads/[leadId]/route')
   const [pId, lId] = await Promise.all([h.lead(h.A.id, 'Pipeline Teste'), h.lead(h.A.id, 'Legado Teste')])
   const before = await h.protectedState()
-  assert.equal((await pipeline.PATCH(operatorRequest(`/api/pipeline/${pId}`, { stage: 'agendado' }), { params: Promise.resolve({ leadId: String(pId) }) })).status, 200)
+  assert.equal((await pipeline.PATCH(operatorRequest(`/api/pipeline/${pId}`, { stage: 'agendado', expectedContextVersion: 1 }), { params: Promise.resolve({ leadId: String(pId) }) })).status, 200)
   assert.equal((await leadRoute.PATCH(operatorRequest(`/api/leads/${lId}`, { stage: 'agendado' }), { params: Promise.resolve({ leadId: String(lId) }) })).status, 200)
   plan([move()]); assert.equal((await h.post()).body.job.status, 'concluido')
   const rows = await h.sql`SELECT id,pipeline_stage,context_version FROM recovery_leads WHERE id IN (${h.leadA},${pId},${lId})`
   assert.ok(rows.every(r => r.pipeline_stage === 'agendado'))
   assert.equal(rows.find(r => r.id === pId)!.context_version, rows.find(r => r.id === h.leadA)!.context_version)
-  assert.equal((await pipeline.PATCH(operatorRequest(`/api/pipeline/${pId}`, { stage: 'inexistente' }), { params: Promise.resolve({ leadId: String(pId) }) })).status, 400)
+  assert.equal((await pipeline.PATCH(operatorRequest(`/api/pipeline/${pId}`, { stage: 'inexistente', expectedContextVersion: 2 }), { params: Promise.resolve({ leadId: String(pId) }) })).status, 400)
   assert.equal(await h.protectedState(), before)
 })
 

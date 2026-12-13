@@ -23,10 +23,13 @@ import {
   User,
   Phone,
   ShoppingBag,
+  Building2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { followupDayKey, followupDayToIso } from '@/lib/sac-followup-date'
+import { followupDayKey } from '@/lib/sac-followup-date'
 import { savePipelineColumns } from './pipeline-column-save'
+import { CopyButton, LeadDialogOrigin, LeadOriginBadgeButton, OpenConversationLink, phoneForCopy } from './lead-card-tools'
+import { KANBAN_CONFLICT_MESSAGE, applyKanbanEdits, kanbanDirtyFields, kanbanFormFromLead, kanbanLeadFromRow, kanbanPatchBody, rebaseKanbanForm, type KanbanForm } from './kanban-card-save'
 
 const subscribeHydration = () => () => {}
 
@@ -45,6 +48,8 @@ export interface KanbanLead {
   name: string | null
   phone: string
   email?: string | null
+  company?: string | null
+  notes?: string | null
   productName?: string | null
   productValue?: number | null
   eventType: string
@@ -61,7 +66,11 @@ export interface KanbanLead {
   lastActionBy?: string | null
   lastActionAt?: string | Date | null
   updatedAt?: string | Date | null
+  /** Versão do card (recovery_leads.context_version) enviada em toda gravação. */
+  contextVersion?: number | null
 }
+
+type LeadDialogTab = 'dados' | 'rastreio' | 'historico'
 
 export interface KanbanStage {
   id: string
@@ -249,13 +258,24 @@ export function KanbanBoard({
   const [modalEmail, setModalEmail] = useState<string>('')
   const [modalProductName, setModalProductName] = useState<string>('')
   const [modalProductValue, setModalProductValue] = useState<string>('')
-  const [modalTrackingSource, setModalTrackingSource] = useState<string>('Meta Ads')
+  const [modalTrackingSource, setModalTrackingSource] = useState<string>('')
   const [modalStage, setModalStage] = useState<string>('novo_contato')
   const [modalFollowUpDate, setModalFollowUpDate] = useState<string>('')
   const [modalFollowUpNote, setModalFollowUpNote] = useState<string>('')
   const [modalResponsibleAgent, setModalResponsibleAgent] = useState<string>('')
+  const [modalCompany, setModalCompany] = useState<string>('')
+  const [modalNotes, setModalNotes] = useState<string>('')
+  // Abas do diálogo. Rastreio e Histórico buscam a origem (fatia 1) só quando
+  // uma delas é aberta pela primeira vez, uma vez por abertura do diálogo.
+  const [dialogTab, setDialogTab] = useState<LeadDialogTab>('dados')
+  const [originRequested, setOriginRequested] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [savedToast, setSavedToast] = useState<string | null>(null)
+  // Formulário como estava ao abrir o card: só o que mudar em relação a ele é enviado.
+  const [modalOriginal, setModalOriginal] = useState<KanbanForm | null>(null)
+  const [conflictNotice, setConflictNotice] = useState<string | null>(null)
+  // 409 com o card aberto: aviso fica no formulário até salvar de novo ou reabrir.
+  const [dialogConflict, setDialogConflict] = useState(false)
 
   // Estados de Edição Inline de Coluna
   const [inlineEditingStageId, setInlineEditingStageId] = useState<string | null>(null)
@@ -435,12 +455,23 @@ export function KanbanBoard({
       const res = await fetch(`/api/pipeline/${draggedId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stage: newStage }),
+        body: JSON.stringify({ stage: newStage, expectedContextVersion: targetLead.contextVersion ?? 1 }),
       })
+      if (res.status === 409) {
+        // Card desatualizado (outra tela gravou antes): não sobrescreve, recarrega.
+        setLeads(previousLeads)
+        await reloadLead(targetLead.id)
+        showConflict()
+        return
+      }
       if (!res.ok) {
         setLeads(previousLeads)
         alert('Erro ao atualizar etapa do lead. Alteração revertida.')
+        return
       }
+      const data = await res.json().catch(() => null) as { lead?: { contextVersion?: number | null } } | null
+      const version = data?.lead?.contextVersion
+      if (typeof version === 'number') setLeads(prev => prev.map(l => (l.id === targetLead.id ? { ...l, contextVersion: version } : l)))
     } catch (err) {
       console.error('Erro ao mover lead:', err)
       setLeads(previousLeads)
@@ -450,52 +481,80 @@ export function KanbanBoard({
     }
   }
 
-  const openEditModal = (lead: KanbanLead) => {
-    setSelectedLead(lead)
-    setModalName(lead.name || '')
-    setModalPhone(lead.phone || '')
-    setModalEmail(lead.email || '')
-    setModalProductName(lead.productName || '')
-    setModalProductValue(lead.productValue ? (lead.productValue / 100).toFixed(2).replace('.', ',') : '')
-    setModalTrackingSource(lead.trackingSource || 'Meta Ads')
-    setModalStage(lead.stage || 'novo_contato')
-    setModalResponsibleAgent(lead.responsibleAgent || '')
-    if (lead.followUpDate) {
-      try {
-        const d = new Date(lead.followUpDate)
-        setModalFollowUpDate(followupDayKey(d) ?? '')
-      } catch {
-        setModalFollowUpDate('')
-      }
-    } else {
-      setModalFollowUpDate('')
+  function showConflict() {
+    setConflictNotice(KANBAN_CONFLICT_MESSAGE)
+    setTimeout(() => setConflictNotice(null), 6000)
+  }
+
+  /** Busca o lead atual no servidor, troca o card no quadro e pede o quadro novo. */
+  async function reloadLead(leadId: number): Promise<KanbanLead | null> {
+    let fresh: KanbanLead | null = null
+    try {
+      const res = await fetch(`/api/leads/${leadId}`, { cache: 'no-store' })
+      if (res.ok) fresh = kanbanLeadFromRow(await res.json())
+    } catch {
+      fresh = null
     }
-    setModalFollowUpNote(lead.followUpNote || '')
+    if (fresh) {
+      const card = fresh
+      setLeads(prev => prev.map(l => (l.id === card.id ? card : l)))
+    }
+    router.refresh()
+    return fresh
+  }
+
+  function fillModal(form: KanbanForm) {
+    setModalName(form.name)
+    setModalPhone(form.phone)
+    setModalEmail(form.email)
+    setModalCompany(form.company)
+    setModalNotes(form.notes)
+    setModalProductName(form.productName)
+    setModalProductValue(form.productValue)
+    setModalTrackingSource(form.trackingSource)
+    setModalStage(form.stage)
+    setModalFollowUpDate(form.followUpDate)
+    setModalFollowUpNote(form.followUpNote)
+    setModalResponsibleAgent(form.responsibleAgent)
+  }
+
+  const currentModalForm = (): KanbanForm => ({
+    name: modalName, phone: modalPhone, email: modalEmail, company: modalCompany, notes: modalNotes,
+    productName: modalProductName, productValue: modalProductValue, trackingSource: modalTrackingSource,
+    stage: modalStage, followUpDate: modalFollowUpDate, followUpNote: modalFollowUpNote, responsibleAgent: modalResponsibleAgent,
+  })
+
+  const openEditModal = (lead: KanbanLead, tab: LeadDialogTab = 'dados') => {
+    setSelectedLead(lead)
+    setDialogTab(tab)
+    setOriginRequested(tab !== 'dados')
+    const form = kanbanFormFromLead(lead)
+    setDialogConflict(false)
+    setModalOriginal(form)
+    fillModal(form)
   }
 
   const handleSaveModal = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!selectedLead) return
 
-    setIsSaving(true)
-    const valCentavos = modalProductValue
-      ? Math.round(parseFloat(modalProductValue.replace(/\./g, '').replace(',', '.')) * 100)
-      : null
-
-    const updatedLead: KanbanLead = {
-      ...selectedLead,
-      name: modalName.trim() || null,
-      phone: modalPhone.trim(),
-      email: modalEmail.trim() || null,
-      productName: modalProductName.trim() || null,
-      productValue: valCentavos !== null && Number.isNaN(valCentavos) ? null : valCentavos,
-      trackingSource: modalTrackingSource.trim() || null,
-      stage: modalStage,
-      followUpDate: followupDayToIso(modalFollowUpDate),
-      followUpNote: modalFollowUpNote.trim() || null,
-      responsibleAgent: modalResponsibleAgent.trim() || null,
+    const original = modalOriginal ?? kanbanFormFromLead(selectedLead)
+    const edited = currentModalForm()
+    const dirty = kanbanDirtyFields(original, edited)
+    if (!dirty.length) {
+      setSelectedLead(null)
+      return
+    }
+    let body: Record<string, unknown>
+    try {
+      body = kanbanPatchBody(edited, dirty, selectedLead.contextVersion ?? 1)
+    } catch {
+      alert('Data de retorno inválida.')
+      return
     }
 
+    setIsSaving(true)
+    const updatedLead = applyKanbanEdits(selectedLead, edited, dirty)
     const previousLeads = leads
     setLeads((prev) => prev.map((l) => (l.id === selectedLead.id ? updatedLead : l)))
 
@@ -503,20 +562,26 @@ export function KanbanBoard({
       const res = await fetch(`/api/pipeline/${selectedLead.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: updatedLead.name,
-          phone: updatedLead.phone,
-          email: updatedLead.email,
-          productName: updatedLead.productName,
-          productValue: updatedLead.productValue,
-          trackingSource: updatedLead.trackingSource,
-          stage: updatedLead.stage,
-          followUpDate: updatedLead.followUpDate,
-          followUpNote: updatedLead.followUpNote,
-          responsibleAgent: updatedLead.responsibleAgent,
-        }),
+        body: JSON.stringify(body),
       })
 
+      if (res.status === 409) {
+        // Outra tela gravou antes: recarrega o card, mantém o que a pessoa
+        // editou no formulário e pede para conferir antes de salvar de novo.
+        setLeads(previousLeads)
+        const fresh = await reloadLead(selectedLead.id)
+        if (fresh) {
+          const freshForm = kanbanFormFromLead(fresh)
+          setSelectedLead(fresh)
+          setModalOriginal(freshForm)
+          fillModal(rebaseKanbanForm(freshForm, edited, dirty))
+        }
+        setDialogConflict(true)
+        // O aviso fica no topo do formulário: traz ele para a vista (o botão Salvar está no fim).
+        requestAnimationFrame(() => document.querySelector('[data-testid="kanban-conflict"]')?.scrollIntoView({ block: 'nearest' }))
+        setIsSaving(false)
+        return
+      }
       if (!res.ok) {
         setLeads(previousLeads)
         const errData = await res.json().catch(() => ({}))
@@ -524,6 +589,10 @@ export function KanbanBoard({
         setIsSaving(false)
         return
       }
+      setDialogConflict(false)
+      const data = await res.json().catch(() => null) as { lead?: { contextVersion?: number | null } } | null
+      const version = data?.lead?.contextVersion
+      if (typeof version === 'number') setLeads(prev => prev.map(l => (l.id === updatedLead.id ? { ...l, contextVersion: version } : l)))
     } catch (err) {
       console.error('Erro ao salvar lead:', err)
       setLeads(previousLeads)
@@ -548,6 +617,12 @@ export function KanbanBoard({
         <div className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom)+8px)] right-6 lg:bottom-6 z-[10000] bg-surface-panel border border-brand-solid/40 text-brand-ink px-4 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 text-body font-medium animate-in fade-in slide-in-from-bottom-3">
           <Sparkles size={16} />
           {savedToast}
+        </div>
+      )}
+
+      {conflictNotice && (
+        <div role="alert" data-testid="kanban-conflict" className="fixed top-4 left-1/2 z-[10000] w-[min(92vw,30rem)] -translate-x-1/2 rounded-xl border border-amber-500/30 bg-surface-panel px-4 py-3 text-body font-medium text-amber-800 shadow-2xl dark:text-amber-200">
+          {conflictNotice}
         </div>
       )}
 
@@ -746,7 +821,9 @@ export function KanbanBoard({
                       {/* Selos de Origem, Canal e Agente */}
                       <div className="flex items-center justify-between gap-1 flex-wrap">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          {getLeadOriginBadge(lead)}
+                          <LeadOriginBadgeButton leadId={lead.id} onOpenHistory={() => openEditModal(lead, 'rastreio')}>
+                            {getLeadOriginBadge(lead)}
+                          </LeadOriginBadgeButton>
                           {lead.responsibleAgent && (
                             <span
                               title={`Agente: ${lead.responsibleAgent} (${lead.responsibleAgent === 'Bia' ? 'Amanda' : lead.responsibleAgent === 'Luana' ? 'Gastão' : 'Operação'})`}
@@ -776,13 +853,19 @@ export function KanbanBoard({
                           {lead.name || 'Contato sem nome'}
                         </h4>
                         <div className="flex items-center justify-between gap-2 text-micro text-fg-subtle">
-                          <span className="truncate">{lead.productName || 'Interesse Comercial'}</span>
-                          {lead.lastActionBy && (
-                            <span title={lead.lastActionBy} className="text-[10px] text-fg-faint truncate shrink-0 max-w-[120px]">
-                              {lead.lastActionBy}
-                            </span>
-                          )}
+                          <span className="min-w-0 truncate">{lead.productName || 'Interesse Comercial'}</span>
+                          {/* Botões de 36 px (toque) na linha do produto, para o nome não ser cortado; "Copiar WhatsApp" só com telefone válido. */}
+                          <span className="-my-1 flex shrink-0 items-center gap-0.5" data-testid="card-copy-actions">
+                            <CopyButton compact value={lead.name} label="Copiar nome" />
+                            <CopyButton compact value={phoneForCopy(lead.phone)} label="Copiar WhatsApp" />
+                            <CopyButton compact value={lead.email} label="Copiar e-mail" />
+                          </span>
                         </div>
+                        {lead.lastActionBy && (
+                          <p title={lead.lastActionBy} className="text-[10px] text-fg-faint truncate">
+                            {lead.lastActionBy}
+                          </p>
+                        )}
                       </div>
 
                       {/* Follow-up / Lembrete (se configurado) */}
@@ -820,15 +903,17 @@ export function KanbanBoard({
                       })()}
 
                       {/* Valor e Ações Rápidas */}
-                      <div className="flex items-center justify-between text-micro pt-1 border-t border-line-subtle">
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 text-micro pt-1 border-t border-line-subtle">
                         <span className="num font-bold text-brand-ink flex items-center">
                           {formatBRL(lead.productValue)}
                         </span>
 
-                        <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                          {lead.phone && (
+                        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          <OpenConversationLink compact leadId={lead.id} />
+                          {/* ig_<IGSID> e outros identificadores de canal não viram link de WhatsApp. */}
+                          {phoneForCopy(lead.phone) && (
                             <a
-                              href={`https://wa.me/${lead.phone.replace(/\D/g, '')}`}
+                              href={`https://wa.me/${phoneForCopy(lead.phone)}`}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 text-[11px] text-emerald-400 hover:text-emerald-300 font-medium px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20"
@@ -890,20 +975,48 @@ export function KanbanBoard({
                 <button
                   type="button"
                   onClick={() => setSelectedLead(null)}
+                  aria-label="Fechar"
                   className="p-1.5 text-fg-subtle hover:text-fg hover:bg-surface-inset rounded-lg transition-colors cursor-pointer"
                 >
                   <X size={18} />
                 </button>
               </div>
 
+              {/* Abas do diálogo (CRM antigo): Dados do contato, Rastreio e Histórico */}
+              <div role="tablist" aria-label="Seções do lead" className="flex shrink-0 gap-1 border-b border-line-subtle bg-surface-raised/30 px-3 py-2">
+                {([['dados', 'Dados do contato'], ['rastreio', 'Rastreio'], ['historico', 'Histórico']] as const).map(([tab, label]) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={dialogTab === tab}
+                    data-testid={`lead-dialog-tab-${tab}`}
+                    onClick={() => { setDialogTab(tab); if (tab !== 'dados') setOriginRequested(true) }}
+                    className={cn(
+                      'min-h-9 flex-1 rounded-lg px-2 text-[12px] font-bold transition-colors cursor-pointer',
+                      dialogTab === tab ? 'bg-brand-glow text-brand-ink border border-brand-solid/30' : 'text-fg-subtle hover:text-fg hover:bg-surface-inset'
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
               {/* Formulário com todos os campos 100% editáveis */}
               <form onSubmit={handleSaveModal} className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 scroll-thin">
+                {dialogConflict && (
+                  <div role="alert" data-testid="kanban-conflict" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] font-medium text-amber-800 dark:text-amber-200">
+                    {KANBAN_CONFLICT_MESSAGE}
+                  </div>
+                )}
+                {dialogTab === 'dados' && (<>
                 {/* Linha 1: Nome e Telefone */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
                       <User size={12} className="text-fg-subtle" />
                       Nome do Contato
+                      <CopyButton compact value={modalName} label="Copiar nome" className="ml-auto -my-2" />
                     </label>
                     <input
                       type="text"
@@ -918,6 +1031,7 @@ export function KanbanBoard({
                     <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
                       <Phone size={12} className="text-fg-subtle" />
                       Telefone / WhatsApp
+                      <CopyButton compact value={phoneForCopy(modalPhone)} label="Copiar WhatsApp" className="ml-auto -my-2" />
                     </label>
                     <input
                       type="text"
@@ -930,18 +1044,20 @@ export function KanbanBoard({
                   </div>
                 </div>
 
-                {/* Linha 2: Origem e E-mail */}
+                {/* Linha 2: Empresa e E-mail (a Origem foi para a aba Rastreio) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
-                      <Megaphone size={12} className="text-fg-subtle" />
-                      Origem / Campanha
+                    <label htmlFor="kanban-lead-company" className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
+                      <Building2 size={12} className="text-fg-subtle" />
+                      Empresa
                     </label>
                     <input
+                      id="kanban-lead-company"
                       type="text"
-                      value={modalTrackingSource}
-                      onChange={(e) => setModalTrackingSource(e.target.value)}
-                      placeholder="Ex: Meta Ads Dr. Lucas, Google, Instagram..."
+                      maxLength={200}
+                      value={modalCompany}
+                      onChange={(e) => setModalCompany(e.target.value)}
+                      placeholder="Empresa do contato"
                       className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
                     />
                   </div>
@@ -950,6 +1066,7 @@ export function KanbanBoard({
                     <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
                       <Mail size={12} className="text-fg-subtle" />
                       E-mail (opcional)
+                      <CopyButton compact value={modalEmail} label="Copiar e-mail" className="ml-auto -my-2" />
                     </label>
                     <input
                       type="email"
@@ -1096,12 +1213,51 @@ export function KanbanBoard({
                   </div>
                 </div>
 
-                {/* Rodapé com Ações: Abrir WhatsApp, Cancelar, Salvar */}
-                <div className="pt-3 border-t border-line-subtle flex items-center justify-between gap-2 flex-wrap">
+                {/* Observações */}
+                <div>
+                  <label htmlFor="kanban-lead-notes" className="block text-micro font-bold text-fg mb-1">Observações</label>
+                  <textarea
+                    id="kanban-lead-notes"
+                    rows={3}
+                    maxLength={5000}
+                    value={modalNotes}
+                    onChange={(e) => setModalNotes(e.target.value)}
+                    placeholder="Anotações sobre o contato..."
+                    className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid placeholder:text-fg-faint"
+                  />
+                </div>
+                </>)}
+
+                {dialogTab === 'rastreio' && (
                   <div>
-                    {modalPhone && (
+                    <label htmlFor="kanban-lead-source" className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
+                      <Megaphone size={12} className="text-fg-subtle" />
+                      Fonte (origem gravada, editável)
+                    </label>
+                    <input
+                      id="kanban-lead-source"
+                      type="text"
+                      value={modalTrackingSource}
+                      onChange={(e) => setModalTrackingSource(e.target.value)}
+                      placeholder="Ex: meta_ads, google_ads, instagram..."
+                      className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
+                    />
+                  </div>
+                )}
+                {/* Montado na primeira abertura de Rastreio/Histórico e mantido até fechar o diálogo: uma busca só. */}
+                {originRequested && (
+                  <div className={dialogTab === 'dados' ? 'hidden' : undefined}>
+                    <LeadDialogOrigin leadId={selectedLead.id} tab={dialogTab === 'historico' ? 'historico' : 'rastreio'} />
+                  </div>
+                )}
+
+                {/* Rodapé com Ações: Abrir conversa, Abrir WhatsApp, Cancelar, Salvar */}
+                <div className="pt-3 border-t border-line-subtle flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <OpenConversationLink leadId={selectedLead.id} />
+                    {phoneForCopy(modalPhone) && (
                       <a
-                        href={`https://wa.me/${modalPhone.replace(/\D/g, '')}`}
+                        href={`https://wa.me/${phoneForCopy(modalPhone)}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 text-[12px] text-emerald-400 hover:text-emerald-300 font-bold px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 transition-colors"

@@ -6,10 +6,10 @@ import { recoveryLeads } from '@/lib/db/schema'
 import { eq, desc, and, gte, lte } from 'drizzle-orm'
 import { requireCompany } from '@/lib/auth'
 import { KanbanBoard, KanbanLead } from '@/components/pipeline/kanban-board'
-import { GitCommit, Bot, Sparkles, Columns3, Target } from 'lucide-react'
+import { Columns3, Target } from 'lucide-react'
 import PeriodBar from '@/components/shared/PeriodBar'
 import { resolvePeriod } from '@/lib/period'
-import { inferPipelineStage } from '@/lib/pipeline-stage'
+import { kanbanLeadFromRow } from '@/components/pipeline/kanban-card-save'
 import { Suspense } from 'react'
 import Link from 'next/link'
 import { channelWhereCondition } from '@/lib/inbox-channel-filter'
@@ -56,38 +56,9 @@ export default async function PipelinePage({ searchParams }: PageProps) {
     )
     .orderBy(desc(recoveryLeads.createdAt))
 
-  // Mapear eventos e status para as etapas do Pipeline
-  const leads: KanbanLead[] = rawLeads.map((l) => {
-    const stage = inferPipelineStage(l)
-
-    return {
-      id: l.id,
-      name: l.name,
-      phone: l.phone,
-      email: l.email,
-      productName: l.productName,
-      productValue: l.productValue,
-      eventType: l.eventType,
-      platform: l.platform,
-      status: l.status,
-      stage,
-      channel: (l.rawPayload as any)?.channel || (l.channel as any) || 'whatsapp',
-      trackingSource: l.trackingSource,
-      utmCampaign: l.utmCampaign,
-      utmContent: l.utmContent,
-      followUpDate: l.followUpDate ? l.followUpDate.toISOString() : null,
-      followUpNote: l.followUpNote,
-      responsibleAgent: l.responsibleAgent ?? null,
-      lastActionBy: l.lastActionBy ?? null,
-      lastActionAt: l.lastActionAt ? l.lastActionAt.toISOString() : null,
-      humanOwnerMemberId: l.humanOwnerMemberId ?? null,
-      nextActionDueAt: l.nextActionDueAt ? l.nextActionDueAt.toISOString() : null,
-      requestSummary: l.requestSummary ?? null,
-      commitment: l.commitment ?? null,
-      nextAction: l.nextAction ?? null,
-      updatedAt: l.updatedAt,
-    }
-  })
+  // Mapear eventos e status para as etapas do Pipeline (mesmo mapa do card
+  // recarregado depois de um 409; inclui a versão usada nas gravações).
+  const leads: KanbanLead[] = rawLeads.map(kanbanLeadFromRow)
 
   return (
     <div className="flex flex-col gap-[var(--space-gutter)] pb-1 lg:min-h-0 lg:flex-1">
