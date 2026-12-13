@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic'
 
 import { NextRequest, NextResponse } from 'next/server'
+import { stripSensitiveLeadFields } from '@/lib/whatsapp/ad-referral'
 import { db } from '@/lib/db'
 import { recoveryLeads, sacAuditEvents } from '@/lib/db/schema'
 import { eq, and, sql, or, isNull } from 'drizzle-orm'
@@ -77,7 +78,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
 
     return noStoreJson({
       success: true,
-      lead: { ...updatedLead, humanOwnerName: actorName, humanOwnerUserId: actorId },
+      lead: { ...stripSensitiveLeadFields(updatedLead), humanOwnerName: actorName, humanOwnerUserId: actorId },
       botControlVersion: nextBotVersion,
       ...(gabi.skipped ? {} : { gabi }),
     })

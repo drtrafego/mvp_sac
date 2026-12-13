@@ -12,6 +12,7 @@
 
 import { sql, type SQL } from 'drizzle-orm'
 import { OUTBOUND_EVIDENCE_STATES } from './email/brevo-history'
+import { storedAdReferral } from './whatsapp/ad-referral-sql'
 import {
   buildLeadOriginSummary,
   buildLeadTimeline,
@@ -81,9 +82,11 @@ function firstMessage(link: SQL, direction: SQL, extra: SQL, legacy = false): SQ
 export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: number, leadId: number): Promise<LeadOriginDetails | null> {
   if (!Number.isSafeInteger(companyId) || companyId <= 0 || !Number.isSafeInteger(leadId) || leadId <= 0 || leadId > MAX_PG_INT) return null
 
+  const referralFromPayload = storedAdReferral(sql`r.raw_payload`)
   const [leadRow] = await run(sql`
-    select to_jsonb(r) - 'raw_payload' - 'pix_code' - 'boleto_code' - 'cpf_cnpj' - 'ai_schedule_state' - 'phone' - 'email' as lead,
-           case when jsonb_typeof(r.raw_payload -> 'referral') = 'object' then r.raw_payload -> 'referral' end as referral,
+    select to_jsonb(r) - 'raw_payload' - 'pix_code' - 'boleto_code' - 'cpf_cnpj' - 'ai_schedule_state' - 'phone' - 'email' - 'ctwa_clid' as lead,
+           r.raw_payload ->> 'source' = 'ctwa_referrals' as from_ctwa_sync,
+           case when jsonb_typeof(${referralFromPayload}) = 'object' then ${referralFromPayload} end as referral,
            case when jsonb_typeof(r.raw_payload -> 'attribution') = 'object' then r.raw_payload -> 'attribution' end as site_attribution,
            (select s.meta_ads_account_id from settings s where s.company_id = r.company_id limit 1) as ad_account,
            (select json_build_object('payload', e.payload, 'at', e.occurred_at)
@@ -94,14 +97,11 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
               from sac_audit_events e
              where e.company_id = r.company_id and e.lead_id = r.id and e.type = 'whatsapp_inbound_referral_check'
                and e.payload ->> 'accepted' = 'true') as accepted_referral_at,
-           -- Prova de inserção: leadIsNew (cadastro < 20 s) E a auditoria até 2 s
-           -- do created_at (o webhook audita logo depois do upsert que criou o
-           -- lead). A auditoria não guarda o ID do anúncio, então a
-           -- correspondência por ID não é possível com os dados atuais.
-           (select bool_or(e.payload ->> 'leadIsNew' = 'true' and abs(extract(epoch from (e.occurred_at - r.created_at))) <= 2)
+           exists (select 1
               from sac_audit_events e
              where e.company_id = r.company_id and e.lead_id = r.id and e.type = 'whatsapp_inbound_referral_check'
-               and e.payload ->> 'accepted' = 'true') as accepted_referral_created_lead,
+               and e.payload ->> 'accepted' = 'true' and e.payload ->> 'createdLead' = 'true'
+               and e.payload ->> 'metaAdId' = nullif(btrim(r.meta_ad_id), '')) as accepted_referral_created_lead,
            (select json_build_object('at', x.created_at, 'type', x.message_type, 'legacy', x.legacy) from (
               ${firstMessage(sql`m.lead_id = r.id`, sql`m.direction = 'inbound'`, sql`m.message_type`)}
               union all ${firstMessage(BY_PHONE, sql`m.direction = 'inbound'`, sql`m.message_type`, true)}
@@ -121,6 +121,11 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
   if (!leadRow) return null
   const lead = obj(leadRow.lead) ?? {}
   const referral = obj(leadRow.referral)
+  const sourceId = str(referral?.source_id)
+  const legacyAdId = str(referral?.anuncio_id)
+  const referralAdId = (referral && 'source_type' in referral && str(referral.source_type) !== 'ad')
+    || (sourceId && legacyAdId && sourceId !== legacyAdId) ? null : sourceId ?? legacyAdId
+  const matchingReferral = referralAdId && referralAdId === str(lead.meta_ad_id) ? referral : null
   const site = obj(leadRow.site_attribution)
   const firstReferral = obj(leadRow.first_referral)
   const firstReferralPayload = firstReferral ? obj(firstReferral.payload) ?? {} : null
@@ -173,8 +178,8 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
     utmPlacement: str(lead.utm_placement),
     adsetName: str(lead.adset_name),
     adName: str(lead.ad_name),
-    metaCampaignId: str(lead.meta_campaign_id) ?? str(referral?.campaign_id),
-    metaAdsetId: str(lead.meta_adset_id) ?? str(referral?.adset_id),
+    metaCampaignId: str(lead.meta_campaign_id) ?? str(matchingReferral?.campaign_id),
+    metaAdsetId: str(lead.meta_adset_id) ?? str(matchingReferral?.adset_id),
     metaAdId: str(lead.meta_ad_id),
     metaFormId: str(lead.meta_form_id),
     metaLeadgenId: str(lead.meta_leadgen_id),
@@ -198,8 +203,9 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
       adName: str(referral.ad_name) ?? str(referral.titulo),
       headline: str(referral.headline),
       body: str(referral.body) ?? str(referral.texto),
-      sourceUrl: str(referral.source_url) ?? str(referral.url),
-      sourceId: str(referral.source_id) ?? str(referral.anuncio_id),
+      sourceUrl: str(referral.url) ?? str(referral.source_url),
+      sourceId: referralAdId,
+      fromWebhookOrEnrichment: Boolean(referral.captured_at || referral.resolved_at) && leadRow.from_ctwa_sync !== true,
     } : null,
     referralEvent: firstReferralPayload ? {
       present: typeof firstReferralPayload.present === 'boolean' ? firstReferralPayload.present : null,

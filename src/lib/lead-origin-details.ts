@@ -12,13 +12,9 @@
 // - Mostrar origem errada é pior que não mostrar. Por isso:
 //   * clique em anúncio só vale com auditoria do webhook DESTA empresa
 //     (referral accepted=true). O CRIATIVO (nome, ID, link, texto) só aparece
-//     com evidência amarrada à empresa e ao criativo: (a) o clique aceito
-//     CRIOU o lead (leadIsNew), ou (b) o anúncio está gravado no lead e a
-//     conversa deste lead NESTA empresa começou junto com o cadastro (até
-//     10 min), sem referral de outro ID. Quem grava anúncio junto com a
-//     primeira mensagem é o webhook/sync da própria empresa; uma cópia de
-//     outra empresa nasce sem conversa, e mensagem que chega depois não
-//     amarra o criativo.
+//     com evidência do mesmo anúncio e da própria empresa: o clique aceito
+//     criou o lead com o mesmo ID, ou há um referral da integração com o
+//     mesmo ID e a conversa começou junto com o cadastro (até 10 min).
 //     Com só o clique, mostra só o clique. O selo do chat lê o mesmo
 //     resultado do painel (confirmedAdName);
 //   * a assinatura dos leads copiados com anúncio alheio (event_type
@@ -37,6 +33,8 @@
 //   com ids numéricos. URL de atribuição (landing, referrer) mostra só o host.
 //   Texto livre perde caracteres de controle, bidi e largura zero.
 // - O texto das mensagens do lead nunca sai daqui: só o tipo e o horário.
+
+import { sanitizeReferralUrl } from './whatsapp/ad-referral'
 
 export type LeadOriginKind =
   | 'ctwa'
@@ -74,6 +72,7 @@ export interface LeadOriginStoredReferral {
   body: string | null
   sourceUrl: string | null
   sourceId: string | null
+  fromWebhookOrEnrichment?: boolean
 }
 
 export interface LeadOriginInput {
@@ -108,7 +107,7 @@ export interface LeadOriginInput {
   referralEvent: LeadOriginReferralEvent | null
   /** Primeiro referral ACEITO (clique em anúncio comprovado), se houver. */
   acceptedReferralAt: string | null
-  /** Algum clique aceito criou o lead (leadIsNew): os campos de anúncio vieram desse clique. */
+  /** A auditoria tem prova de inserção pelo clique e o ID coincide com metaAdId. */
   acceptedReferralCreatedLead?: boolean
   /** Primeira mensagem recebida do contato (vínculo do Inbox), para amarrar o referral do sync à conversa. */
   firstInboundAt?: string | null
@@ -232,19 +231,21 @@ function hostIs(host: string, domain: string): boolean {
  * fb.watch) e qualquer outro caminho não viram link.
  */
 export function safeMetaUrl(value: unknown): string | null {
-  const url = parseHttpUrl(value)
-  if (!url || url.protocol !== 'https:') return null
+  const safe = sanitizeReferralUrl(value, 500)
+  if (!safe) return null
+  const url = new URL(safe)
+  if (url.protocol !== 'https:') return null
   const host = url.hostname.toLowerCase()
   const path = url.pathname
   if (hostIs(host, 'instagram.com')) {
     const m = /^\/(p|reel|reels|tv)\/([A-Za-z0-9_-]{5,40})\/?$/.exec(path)
-    return m ? `https://www.instagram.com/${m[1] === 'reels' ? 'reel' : m[1]}/${m[2]}/` : null
+    return m ? `https://www.instagram.com/${m[1] === 'reels' ? 'reel' : m[1]}/${m[2]}/${url.search}` : null
   }
   if (hostIs(host, 'facebook.com')) {
     const post = /^\/([A-Za-z0-9.]{1,80})\/(posts|videos)\/(\d{5,30}|pfbid[A-Za-z0-9]{10,80})\/?$/.exec(path)
-    if (post) return `https://www.facebook.com/${post[1]}/${post[2]}/${post[3]}/`
+    if (post) return `https://www.facebook.com/${post[1]}/${post[2]}/${post[3]}/${url.search}`
     const reel = /^\/reel\/(\d{5,30})\/?$/.exec(path)
-    if (reel) return `https://www.facebook.com/reel/${reel[1]}/`
+    if (reel) return `https://www.facebook.com/reel/${reel[1]}/${url.search}`
   }
   return null
 }
@@ -323,9 +324,8 @@ type Classification = { kind: LeadOriginKind; title: string; paid: boolean }
  * Regra única de anúncio, usada pelo painel (e pelo selo do chat, que lê o
  * resultado do painel):
  * - clique: auditoria do webhook desta empresa com referral aceito;
- * - criativo: anúncio gravado no próprio lead (ID ou nome) E um clique aceito
- *   que CRIOU o lead. Mensagem recebida, referral do sync ou clique posterior
- *   sozinhos não confirmam o criativo.
+ * - criativo: o ID do lead está no clique que criou o cadastro ou no referral
+ *   da integração quando a conversa começou junto com o cadastro.
  */
 export function hasConfirmedAdEvidence(e: { acceptedReferral: boolean; acceptedReferralCreatedLead: boolean; adIdentity: boolean; conversationAtCreation?: boolean }): boolean {
   if (!e.adIdentity) return false
@@ -342,13 +342,9 @@ export const AD_AT_CREATION_EARLY_MS = 5_000
 
 function conversationAtCreation(input: LeadOriginInput): boolean {
   const adId = numericId(input.metaAdId)
-  const referralId = numericId(input.storedReferral?.sourceId)
-  // Referral gravado de OUTRO anúncio que o do lead: não amarra.
-  if (adId && referralId && referralId !== adId) return false
-  // Clique aceito que NÃO criou o lead: o anúncio clicado pode ser outro que o
-  // gravado (o upsert preserva o antigo e a auditoria não guarda o ID), então
-  // a janela não confirma. Medido em 13/12/2026: 0 dos 505 confirmados.
-  if (input.acceptedReferralAt && !input.acceptedReferralCreatedLead) return false
+  // A janela só vincula a conversa quando a integração registrou o mesmo anúncio.
+  if (!adId || numericId(input.storedReferral?.sourceId) !== adId || input.storedReferral?.fromWebhookOrEnrichment) return false
+  if (input.acceptedReferralAt) return false
   if (!input.firstInboundAt || !input.createdAt) return false
   const delta = new Date(input.firstInboundAt).getTime() - new Date(input.createdAt).getTime()
   if (!Number.isFinite(delta)) return false
@@ -365,7 +361,14 @@ export function adEvidence(input: LeadOriginInput) {
   const acceptedReferral = Boolean(input.acceptedReferralAt)
   const adIdentity = Boolean(numericId(input.metaAdId) || cleanText(input.adName))
   const synced = adIdentity && conversationAtCreation(input)
-  const creative = hasConfirmedAdEvidence({ acceptedReferral, acceptedReferralCreatedLead: Boolean(input.acceptedReferralCreatedLead), adIdentity, conversationAtCreation: synced })
+  const adId = numericId(input.metaAdId)
+  const storedMatches = !input.storedReferral || numericId(input.storedReferral.sourceId) === adId
+  const creative = hasConfirmedAdEvidence({
+    acceptedReferral,
+    acceptedReferralCreatedLead: Boolean(adId && storedMatches && input.acceptedReferralCreatedLead),
+    adIdentity,
+    conversationAtCreation: synced,
+  })
   return { acceptedReferral, adIdentity, synced, creative, clickOnly: acceptedReferral && !creative }
 }
 
@@ -511,7 +514,7 @@ export function buildLeadOriginSummary(input: LeadOriginInput): LeadOriginSummar
   // O referral do sync só entra se é do MESMO anúncio gravado no lead.
   const storedMatches = Boolean(stored && adId && numericId(stored.sourceId) === adId)
   const sourceUrl = storedMatches ? safeMetaUrl(stored?.sourceUrl) : null
-  const sourceHost = storedMatches && !sourceUrl ? attributionUrlText(stored?.sourceUrl) : null
+  const sourceHost = storedMatches && !sourceUrl ? attributionUrlText(sanitizeReferralUrl(stored?.sourceUrl)) : null
 
   if (showAd) {
     push('campaign', 'Campanha', idLabel(campaign, numericId(input.metaCampaignId)))
@@ -577,8 +580,8 @@ export function buildLeadOriginSummary(input: LeadOriginInput): LeadOriginSummar
   }
   if (evidence.clickOnly) {
     notes.push(evidence.adIdentity
-      ? 'O clique foi registrado pelo WhatsApp desta empresa, mas o anúncio gravado no lead é anterior ao clique (pode ter vindo de cópia ou sincronização). Por isso nome, ID e criativo não são mostrados.'
-      : 'O clique foi registrado pelo WhatsApp desta empresa, mas a Meta não mandou o título nem o ID do anúncio.')
+      ? 'O WhatsApp desta empresa registrou um clique. Falta evidência que vincule esse clique ao anúncio gravado no cadastro.'
+      : 'O WhatsApp desta empresa registrou um clique sem um ID de anúncio que possa ser confirmado.')
   }
   if (kind === 'ad_mark' && input.hasAnyMessage && (evidence.adIdentity || hasStoredReferral(input))) {
     notes.push('Há anúncio gravado no cadastro, mas nenhum clique registrado pelo WhatsApp desta empresa que o confirme. Por segurança o criativo não é mostrado.')

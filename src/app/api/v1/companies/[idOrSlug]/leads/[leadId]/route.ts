@@ -5,10 +5,11 @@ import { contextVersionBumpOnStageChange } from '@/lib/pipeline-stage-audit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { recoveryLeads, whatsappMessages } from '@/lib/db/schema'
-import { authenticateAgentRequest } from '@/lib/agent-auth'
+import { authenticateAgentRequest, logAgentActivity } from '@/lib/agent-auth'
 import { propagateCentralBotPause } from '@/lib/central-bot-pause'
 import { eq, and, asc, or, sql, ne } from 'drizzle-orm'
 import { formatBrazilianPhone } from '@/lib/phone'
+import { stripSensitiveLeadFields } from '@/lib/whatsapp/ad-referral'
 
 type Params = { params: Promise<{ idOrSlug: string; leadId: string }> }
 
@@ -46,7 +47,7 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
     .orderBy(asc(whatsappMessages.createdAt))
     .limit(300)
 
-  return NextResponse.json({ ok: true, lead, messages })
+  return NextResponse.json({ ok: true, lead: stripSensitiveLeadFields(lead), messages })
 }
 
 export async function PATCH(req: NextRequest, { params }: Params): Promise<NextResponse> {
@@ -151,7 +152,6 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
     if (!updated) return NextResponse.json({ error: 'Lead não encontrado' }, { status: 404 })
 
     // Log de auditoria da alteração
-    const { logAgentActivity } = await import('@/lib/agent-auth')
     await logAgentActivity({
       companyId: context.company.id,
       agentName: context.agentName,
@@ -182,7 +182,7 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
 
     return NextResponse.json({
       ok: true,
-      lead: updated,
+      lead: stripSensitiveLeadFields(updated),
       ...(central?.warning ? { warning: central.warning } : {}),
     })
   } catch (err: unknown) {

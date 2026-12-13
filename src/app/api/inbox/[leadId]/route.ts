@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic'
 
 import { NextRequest, NextResponse } from 'next/server'
+import { stripSensitiveLeadFields } from '@/lib/whatsapp/ad-referral'
 import { auditActorName, updateLeadWithStageAudit } from '@/lib/pipeline-stage-audit'
 
 import { db } from '@/lib/db'
@@ -351,7 +352,7 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
     })
     if (!updatedLead) return noStoreJson({ error: 'Outra pessoa alterou este atendimento. Atualize os dados antes de salvar.', code: 'CONTEXT_CONFLICT' }, { status: 409 })
     await db.insert(sacAuditEvents).values({ companyId: company.id, leadId: id, type: 'context_updated', actorType: 'human', actorId, actorName: auditActorName(actorName), payload: { updatedFields: Object.keys(fields), contextVersion: updatedLead.contextVersion } }).catch(() => { console.error('[SAC audit] context_updated not recorded', { companyId: company.id, leadId: id }) })
-    return noStoreJson({ success: true, lead: updatedLead })
+    return noStoreJson({ success: true, lead: stripSensitiveLeadFields(updatedLead) })
   } catch (err: unknown) {
     if (err instanceof SacInputError || err instanceof ForbiddenError || err instanceof AuthError) return noStoreJson({ error: err.message }, { status: err.status })
     return noStoreJson({ error: 'Erro ao atualizar atendimento.' }, { status: 500 })

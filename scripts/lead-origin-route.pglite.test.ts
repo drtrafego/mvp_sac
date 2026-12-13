@@ -78,7 +78,7 @@ before(async () => {
   await db.insert(settings).values({ companyId: 1, metaAdsAccountId: 'act_111222333', metaAdsAccessToken: SECRET_TOKEN })
   await db.insert(settings).values({ companyId: 2, metaAdsAccountId: 'act_999888777', metaAdsAccessToken: SECRET_TOKEN })
   // Empresa 1: lead de anúncio CTWA (como o caso real) e lead direto.
-  await db.insert(recoveryLeads).values({ id: 101, companyId: 1, phone: '5500000000101', name: 'Katia', platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'meta_ads', utmMedium: 'whatsapp', adName: 'Marketing sem contratar mais gente', metaAdId: '120249560963960686', createdAt: new Date('2026-12-12T22:16:36.584Z'), firstHumanMessageAt: new Date('2026-12-12T22:16:36.594Z'), firstHumanMessageChannel: 'whatsapp', rawPayload: { pix: 'nao-deve-sair', referral: { campaign_name: 'Campanha X', adset_name: 'Conjunto Y', ad_name: 'Criativo Z', headline: 'Título', body: 'Corpo', source_url: 'https://www.instagram.com/p/AbCdE12/?igsh=x', source_id: '120249560963960686', ctwa_clid: 'clid-secreto' } } })
+  await db.insert(recoveryLeads).values({ id: 101, companyId: 1, phone: '5500000000101', name: 'Katia', platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'meta_ads', utmMedium: 'whatsapp', adName: 'Marketing sem contratar mais gente', metaAdId: '120249560963960686', createdAt: new Date('2026-12-12T22:16:36.584Z'), firstHumanMessageAt: new Date('2026-12-12T22:16:36.594Z'), firstHumanMessageChannel: 'whatsapp', rawPayload: { pix: 'nao-deve-sair', referral: { campaign_name: 'Campanha X', adset_name: 'Conjunto Y', ad_name: 'Criativo Z', headline: 'Título', body: 'Corpo', source_url: 'https://user:pass@www.instagram.com/p/AbCdE12/?ctwa_clid=clid-url-ficticio&access_token=token-url-ficticio&fbclid=x&utm_campaign=campanha#fragmento-ficticio', source_id: '120249560963960686', ctwa_clid: 'clid-secreto' } } })
   await db.insert(recoveryLeads).values({ id: 102, companyId: 1, phone: '5500000000102', name: 'Direto', platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'whatsapp_direto', createdAt: new Date('2026-12-10T10:00:00Z') })
   // Lead fantasma: marca de anúncio com referral de outra conta, sem mensagem e sem clique.
   await db.insert(recoveryLeads).values({ id: 104, companyId: 1, phone: '5500000000104', platform: 'sac', channel: 'whatsapp', eventType: 'nina_anuncio', trackingSource: 'meta_ads', metaAdId: '120250239095140691', createdAt: new Date('2026-11-20T22:32:31Z'), rawPayload: { source: 'ctwa_referrals', referral: { headline: 'Reserve sua mesa', body: 'Gramado Plazza', source_url: 'https://fb.me/x', source_id: '120250239095140691' } } })
@@ -129,9 +129,9 @@ before(async () => {
   for (let i = 0; i < 61; i++) await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 107, type: 'pending_rule_triggered', actorType: 'system', payload: {}, occurredAt: new Date(Date.UTC(2026, 9, 2, 0, i)) })
   // Empresa 2: lead com o mesmo telefone e eventos próprios.
   await db.insert(recoveryLeads).values({ id: 201, companyId: 2, phone: '5500000000101', name: 'Outra empresa', platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'meta_ads', adName: 'Anúncio da empresa 2', metaAdId: '555555555', createdAt: new Date('2026-12-11T10:00:00Z') })
-  await db.insert(sacAuditEvents).values({ companyId: 2, leadId: 201, type: 'whatsapp_inbound_referral_check', actorType: 'system', payload: { present: true, accepted: true, leadIsNew: true }, occurredAt: new Date('2026-12-11T10:00:00.004Z') })
+  await db.insert(sacAuditEvents).values({ companyId: 2, leadId: 201, type: 'whatsapp_inbound_referral_check', actorType: 'system', payload: { present: true, accepted: true, leadIsNew: true, createdLead: true, metaAdId: '555555555' }, occurredAt: new Date('2026-12-11T10:00:00.004Z') })
 
-  await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 101, type: 'whatsapp_inbound_referral_check', actorType: 'system', actorName: 'Webhook WhatsApp', payload: { present: true, accepted: true, keys: ['source_id'], sourceType: 'ad', hasSourceId: true, hasClid: true, leadIsNew: true }, occurredAt: new Date('2026-12-12T22:16:36.589Z') })
+  await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 101, type: 'whatsapp_inbound_referral_check', actorType: 'system', actorName: 'Webhook WhatsApp', payload: { present: true, accepted: true, keys: ['source_id'], sourceType: 'ad', hasSourceId: true, hasClid: true, leadIsNew: true, createdLead: true, metaAdId: '120249560963960686' }, occurredAt: new Date('2026-12-12T22:16:36.589Z') })
   await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 101, type: 'ai_reply_sent', actorType: 'bot', payload: {}, occurredAt: new Date('2026-12-12T22:17:00Z') })
   // Linha forjada: evento da empresa 2 apontando para o lead 101 não pode aparecer.
   await db.insert(sacAuditEvents).values({ companyId: 2, leadId: 101, type: 'pause_bot', actorType: 'human', actorName: 'INTRUSO-EMPRESA-2', payload: {}, occurredAt: new Date('2026-12-12T23:00:00Z') })
@@ -164,7 +164,8 @@ describe('GET /api/inbox/:leadId/origin', () => {
     assert.equal(rows.adset.value, 'Conjunto Y')
     assert.equal(rows.ad.value, 'Marketing sem contratar mais gente · ID 120249560963960686')
     assert.equal(rows.ad.href, 'https://adsmanager.facebook.com/adsmanager/manage/ads?act=111222333&selected_ad_ids=120249560963960686')
-    assert.equal(rows.source_url.href, 'https://www.instagram.com/p/AbCdE12/')
+    assert.equal(rows.source_url.href, 'https://www.instagram.com/p/AbCdE12/?utm_campaign=campanha')
+    assert.equal(rows.source_url.value, rows.source_url.href)
     const titles = details.timeline.map((i: { title: string }) => i.title)
     assert.ok(titles.includes('Etapa alterada para Qualificado (por Administrador)'))
     assert.ok(titles.includes('Clique em anúncio Click-to-WhatsApp registrado'))
@@ -174,7 +175,7 @@ describe('GET /api/inbox/:leadId/origin', () => {
     assert.ok(titles.includes('Conversão Lead para a Meta: sent'))
     assert.ok(!titles.some((t: string) => /ai_reply_sent/.test(t)), 'respostas do bot uma a uma não poluem o histórico')
     const body = JSON.stringify(details)
-    for (const forbidden of ['INTRUSO-EMPRESA-2', 'MENSAGEM-EMPRESA-2', 'tag-da-empresa-2', 'Anúncio da empresa 2', 'act_999888777', '999888777', SECRET_TOKEN, 'nao-deve-sair', 'clid-secreto', '5500000000101', '5511987654321', 'Meu amigo', 'Oi Katia', 'falhou']) {
+    for (const forbidden of ['INTRUSO-EMPRESA-2', 'MENSAGEM-EMPRESA-2', 'tag-da-empresa-2', 'Anúncio da empresa 2', 'act_999888777', '999888777', SECRET_TOKEN, 'nao-deve-sair', 'clid-secreto', 'clid-url-ficticio', 'token-url-ficticio', 'user:pass@', 'fragmento-ficticio', '5500000000101', '5511987654321', 'Meu amigo', 'Oi Katia', 'falhou']) {
       assert.ok(!body.includes(forbidden), `não pode vazar: ${forbidden}`)
     }
     assert.equal(details.timeline.find((i: { key: string }) => i.key === 'first-human').detail, 'Tipo: texto')
@@ -189,9 +190,73 @@ describe('GET /api/inbox/:leadId/origin', () => {
     assert.ok(!text.includes('Outra empresa') && !text.includes('555555555'))
     currentCompanyId = 2
     const own = await (await get('201')).json()
-    assert.equal(own.details.origin.rows.find((r: { key: string }) => r.key === 'ad').href, 'https://adsmanager.facebook.com/adsmanager/manage/ads?act=999888777&selected_ad_ids=555555555')
+    assert.equal(own.details.origin.rows.find((r: { key: string }) => r.key === 'ad')?.href, 'https://adsmanager.facebook.com/adsmanager/manage/ads?act=999888777&selected_ad_ids=555555555')
     assert.equal((await get('101')).status, 404)
     currentCompanyId = 1
+  })
+
+  test('Origem mostra o título do referral em um raw_payload array', async () => {
+    const createdAt = new Date('2026-12-12T22:17:00Z')
+    await harness.db.insert(recoveryLeads).values({
+      id: 119,
+      companyId: 1,
+      phone: '5500000000119',
+      platform: 'sac',
+      channel: 'whatsapp',
+      eventType: 'atendimento',
+      trackingSource: 'meta_ads',
+      metaAdId: '120000000000000119',
+      adName: 'Nome validado na Meta',
+      rawPayload: [
+        { attribution: { gclid: 'gclid-ficticio-119' } },
+        { referral: { source_id: '120000000000000119', headline: 'Título histórico do array' } },
+        'item legado',
+      ],
+      createdAt,
+    })
+    await harness.db.insert(whatsappMessages).values({
+      companyId: 1, leadId: 119, phone: '5500000000119', direction: 'inbound', content: 'Olá', createdAt,
+    })
+
+    const response = await get('119')
+    assert.equal(response.status, 200)
+    const body = await response.text()
+    const { details } = JSON.parse(body)
+    const rows = Object.fromEntries(details.origin.rows.map((row: { key: string; value: string }) => [row.key, row.value]))
+    assert.equal(rows.headline, 'Título histórico do array')
+    assert.equal(rows.ad, 'Nome validado na Meta · ID 120000000000000119')
+    assert.equal(body.includes('gclid-ficticio-119'), false)
+    assert.equal(body.includes('item legado'), false)
+  })
+
+  test('prova de criação pelo anúncio A não confirma B nem aceita auditoria legada sem ID', async () => {
+    const db = harness.db
+    for (const [id, proof] of [
+      [120, { createdLead: true, metaAdId: '120000000000000119' }],
+      [121, {}],
+      [122, { createdLead: false, metaAdId: '120000000000000120' }],
+    ] as const) {
+      const createdAt = new Date('2026-12-12T22:17:00Z')
+      const phone = `5500000000${id}`
+      await db.insert(recoveryLeads).values({
+        id, companyId: 1, phone, platform: 'sac', channel: 'whatsapp', eventType: 'atendimento',
+        trackingSource: 'meta_ads', metaAdId: '120000000000000120', adName: 'Título B',
+        rawPayload: { referral: { source_id: '120000000000000120', headline: 'Título B' } },
+        createdAt,
+      })
+      await db.insert(whatsappMessages).values({
+        companyId: 1, leadId: id, phone, channel: 'whatsapp', direction: 'inbound', content: 'Olá', createdAt,
+      })
+      await db.insert(sacAuditEvents).values({
+        companyId: 1, leadId: id, type: 'whatsapp_inbound_referral_check', actorType: 'system',
+        payload: { accepted: true, sourceType: 'ad', leadIsNew: true, ...proof }, occurredAt: createdAt,
+      })
+      const response = await get(String(id))
+      assert.equal(response.status, 200)
+      const { details } = await response.json()
+      assert.equal(details.origin.confirmedAdName, null)
+      assert.doesNotMatch(JSON.stringify(details.origin), /Título B|adsmanager/)
+    }
   })
 
   test('lead direto mostra "Sem marca de origem (entrou direto)"', async () => {

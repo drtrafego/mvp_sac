@@ -2,10 +2,11 @@ export const dynamic = 'force-dynamic'
 
 import { getInheritedPauseFields } from '@/lib/bot-pause'
 import { NextRequest, NextResponse } from 'next/server'
+import { stripSensitiveLeadFields } from '@/lib/whatsapp/ad-referral'
 import { db } from '@/lib/db'
 import { recoveryLeads } from '@/lib/db/schema'
-import { authenticateAgentRequest } from '@/lib/agent-auth'
-import { eq, and, desc, gte, lte, sql, ilike, or } from 'drizzle-orm'
+import { authenticateAgentRequest, logAgentActivity } from '@/lib/agent-auth'
+import { eq, and, desc, ilike, or } from 'drizzle-orm'
 
 type Params = { params: Promise<{ idOrSlug: string }> }
 
@@ -52,7 +53,7 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
     ok: true,
     company: { id: context.company.id, slug: context.company.slug },
     count: leads.length,
-    leads,
+    leads: leads.map(stripSensitiveLeadFields),
   })
 }
 
@@ -115,7 +116,6 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
       .returning()
 
     // Registra log de auditoria do Agente (Luana / Renato)
-    const { logAgentActivity } = await import('@/lib/agent-auth')
     await logAgentActivity({
       companyId: context.company.id,
       agentName: context.agentName,
@@ -132,8 +132,8 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
       },
     })
 
-    return NextResponse.json({ ok: true, lead }, { status: 201 })
-  } catch (err: any) {
-    return NextResponse.json({ error: err?.message || 'Erro ao criar lead' }, { status: 500 })
+    return NextResponse.json({ ok: true, lead: stripSensitiveLeadFields(lead) }, { status: 201 })
+  } catch (err: unknown) {
+    return NextResponse.json({ error: err instanceof Error && err.message ? err.message : 'Erro ao criar lead' }, { status: 500 })
   }
 }

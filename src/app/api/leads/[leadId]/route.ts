@@ -8,6 +8,7 @@ import { nullableDate, SacInputError } from '@/lib/sac-access'
 import { followupDayToIso } from '@/lib/sac-followup-date'
 import { EDITABLE_LEAD_SOURCES } from '@/lib/lead-origins'
 import { formatBrazilianPhone } from '@/lib/phone'
+import { stripSensitiveLeadFields } from '@/lib/whatsapp/ad-referral'
 
 type Params = { params: Promise<{ leadId: string }> }
 
@@ -33,7 +34,7 @@ export async function GET(_req: NextRequest, { params }: Params): Promise<NextRe
 
   if (!lead) return NextResponse.json({ error: 'Lead não encontrado' }, { status: 404 })
 
-  return NextResponse.json(lead)
+  return NextResponse.json(stripSensitiveLeadFields(lead))
 }
 
 export async function PATCH(req: NextRequest, { params }: Params): Promise<NextResponse> {
@@ -135,7 +136,7 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
     return NextResponse.json({ error: 'Lead não encontrado ou não pertence a esta empresa' }, { status: 404 })
   }
 
-  return NextResponse.json({ ok: true, lead: updated })
+  return NextResponse.json({ ok: true, lead: stripSensitiveLeadFields(updated) })
 }
 
 /** DELETE - somente administrador da empresa; o frontend exige confirmação em dois cliques. */

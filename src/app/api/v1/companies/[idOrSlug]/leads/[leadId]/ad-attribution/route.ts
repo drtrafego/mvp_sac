@@ -5,21 +5,15 @@ import { db } from '@/lib/db'
 import { recoveryLeads, settings } from '@/lib/db/schema'
 import { authenticateAgentRequest } from '@/lib/agent-auth'
 import { eq, and } from 'drizzle-orm'
-import { fetchAdAttribution } from '@/lib/ads-attribution'
+import { fetchAdAttribution, utmFromClickUrl } from '@/lib/ads-attribution'
+import { CHECKOUT_PLATFORMS } from '@/lib/checkout-products'
+import { referralClickUrl, storedAdReferral } from '@/lib/whatsapp/ad-referral-sql'
 
 type Params = { params: Promise<{ idOrSlug: string; leadId: string }> }
 
 /**
- * Atribuição de anúncio de UM lead: qual campanha/conjunto/anúncio trouxe
- * esse contato, resolvida via Graph API (Marketing API) a partir do
- * meta_ad_id salvo no lead. Porta de utm_do_anuncio()/origem_da_conversa()
- * do painel antigo (agente_painel/app.py), adaptada ao dado que o SAC
- * guarda hoje.
- *
- * Prioridade igual à do painel antigo: UTM que já veio salvo com o lead no
- * momento do evento (webhook do checkout/formulário) vale mais que consultar
- * a Graph API de novo, porque é o estado no clique, não o de hoje. A Graph
- * API só é chamada quando falta UTM e existe um meta_ad_id numérico.
+ * Devolve as UTMs da URL do clique CTWA ou as capturadas junto com o evento
+ * de checkout/formulário. A Graph API pode complementar os dados do anúncio.
  */
 export async function GET(req: NextRequest, { params }: Params): Promise<NextResponse> {
   const { idOrSlug, leadId } = await params
@@ -29,9 +23,12 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
   const id = parseInt(leadId)
   if (isNaN(id)) return NextResponse.json({ error: 'ID inválido' }, { status: 400 })
 
+  const referral = storedAdReferral(recoveryLeads.rawPayload)
   const [lead] = await db
     .select({
       id: recoveryLeads.id,
+      platform: recoveryLeads.platform,
+      clickUrl: referralClickUrl(referral),
       trackingSource: recoveryLeads.trackingSource,
       utmMedium: recoveryLeads.utmMedium,
       utmCampaign: recoveryLeads.utmCampaign,
@@ -47,14 +44,16 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
 
   if (!lead) return NextResponse.json({ error: 'Lead não encontrado' }, { status: 404 })
 
-  const utmSalvo: Record<string, string> = {}
-  if (lead.trackingSource) utmSalvo.utm_source = lead.trackingSource
-  if (lead.utmMedium) utmSalvo.utm_medium = lead.utmMedium
-  if (lead.utmCampaign) utmSalvo.utm_campaign = lead.utmCampaign
-  if (lead.utmContent) utmSalvo.utm_content = lead.utmContent
-  if (lead.utmTerm) utmSalvo.utm_term = lead.utmTerm
-  if (lead.utmPlacement) utmSalvo.utm_placement = lead.utmPlacement
-  const temUtmSalvo = Object.keys(utmSalvo).length > 0
+  const savedUtm: Record<string, string> = {}
+  if (lead.trackingSource) savedUtm.utm_source = lead.trackingSource
+  if (lead.utmMedium) savedUtm.utm_medium = lead.utmMedium
+  if (lead.utmCampaign) savedUtm.utm_campaign = lead.utmCampaign
+  if (lead.utmContent) savedUtm.utm_content = lead.utmContent
+  if (lead.utmTerm) savedUtm.utm_term = lead.utmTerm
+  if (lead.utmPlacement) savedUtm.utm_placement = lead.utmPlacement
+  const isCheckout = CHECKOUT_PLATFORMS.some(platform => platform === lead.platform)
+  const utm = lead.clickUrl && !isCheckout ? utmFromClickUrl(lead.clickUrl) : savedUtm
+  const hasUtm = Object.keys(utm).length > 0
 
   const meta = {
     campaignId: lead.metaCampaignId || null,
@@ -64,7 +63,7 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
 
   // Sem UTM salvo e sem ad_id: não tem o que atribuir (lead orgânico, ou a
   // origem não chegou a capturar rastreamento nenhum).
-  if (!temUtmSalvo && !meta.adId) {
+  if (!hasUtm && !meta.adId) {
     return NextResponse.json({
       ok: true,
       leadId: id,
@@ -78,13 +77,13 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
   }
 
   // UTM já salvo com o lead: essa é a atribuição, sem precisar da Graph API.
-  if (temUtmSalvo) {
+  if (hasUtm) {
     return NextResponse.json({
       ok: true,
       leadId: id,
       atribuido: true,
-      origem: 'lead', // veio junto do evento (checkout/formulário)
-      utm: utmSalvo,
+      origem: 'lead',
+      utm,
       meta,
       anuncio: null,
       erro: null,
@@ -115,9 +114,9 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
   return NextResponse.json({
     ok: true,
     leadId: id,
-    atribuido: Object.keys(resultado.utm).length > 0 || Boolean(resultado.campaignName),
+    atribuido: true,
     origem: 'campanha', // resolvido agora via Graph API, a partir do ad_id
-    utm: resultado.utm,
+    utm,
     meta,
     anuncio: {
       adId: resultado.adId,
@@ -126,9 +125,9 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
       adsetName: resultado.adsetName,
       campaignId: resultado.campaignId,
       campaignName: resultado.campaignName,
-      urlTags: resultado.urlTags,
-      urlTagsResolvido: resultado.urlTagsResolved,
-      dinamico: resultado.dinamico,
+      urlTags: null,
+      urlTagsResolvido: null,
+      dinamico: false,
     },
     erro: null,
   })

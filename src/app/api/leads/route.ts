@@ -1,5 +1,6 @@
 import { getInheritedPauseFields } from '@/lib/bot-pause'
 import { NextRequest, NextResponse } from 'next/server'
+import { stripSensitiveLeadFields } from '@/lib/whatsapp/ad-referral'
 import { db } from '@/lib/db'
 import { leadTags, recoveryLeads, recoverySequences, sacAuditEvents, sequenceMessages, messageJobs } from '@/lib/db/schema'
 import { eq, desc, and, gte, lte, inArray, or, sql, getTableColumns } from 'drizzle-orm'
@@ -308,7 +309,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     }
   }
 
-  return NextResponse.json(leads.map(lead => ({ ...lead, tags: tagsByLead.get(lead.id) ?? [] })), { headers: { [LIST_AS_OF_HEADER]: asOf.toISOString() } })
+  return NextResponse.json(leads.map(lead => ({ ...stripSensitiveLeadFields(lead), tags: tagsByLead.get(lead.id) ?? [] })), { headers: { [LIST_AS_OF_HEADER]: asOf.toISOString() } })
 }
 
 /**
@@ -556,5 +557,5 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       leadId: leadRecord.id,
     }, { status: 500 })
   }
-  return NextResponse.json({ success: true, ...(auditWarning ? { warning: auditWarning } : {}), lead: { ...leadRecord, tags: currentTags.map(row => row.tag) } })
+  return NextResponse.json({ success: true, ...(auditWarning ? { warning: auditWarning } : {}), lead: { ...stripSensitiveLeadFields(leadRecord), tags: currentTags.map(row => row.tag) } })
 }

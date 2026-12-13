@@ -5,14 +5,19 @@
 export const maxDuration = 180
 
 import { ensureLeadPausedBySwitch, getInheritedPauseFields } from '@/lib/bot-pause'
-import { extractAdReferral, summarizeReferralForAudit } from '@/lib/whatsapp/ad-referral'
+import { buildStoredReferralPayload, extractAdReferral, summarizeReferralForAudit } from '@/lib/whatsapp/ad-referral'
+import {
+  blankReferral, fillAdReferralBlanks, fillBlankText, legacyReferralAdId, nonBlankText,
+  referralClickUrl, referralSourceId, storedAdReferral, storedPayloadField, storedReferralAdId,
+  withReferralHistory, withStoredAdReferral,
+} from '@/lib/whatsapp/ad-referral-sql'
 import { extractAudioMedia } from '@/lib/whatsapp/audio-media'
 import { describeNonMediaMessage, extractMetaFileMedia, fileMediaMarker, isInboundFileType, isInboundInfoType } from '@/lib/whatsapp/inbound-media'
 import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
 import { db } from '@/lib/db'
 import { whatsappMessages, recoveryLeads, settings, messageJobs, sacAuditEvents, companies, leadTags } from '@/lib/db/schema'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, getTableColumns, inArray, sql, type SQLWrapper } from 'drizzle-orm'
 import { checkWebhookToken } from '@/lib/webhook-auth'
 import { markLeadContacted } from '@/lib/leads'
 import { verifyMetaSignature } from '@/lib/meta-signature'
@@ -24,6 +29,121 @@ import { extractUazapi, readUazapiInstanceToken } from '@/lib/whatsapp/uazapi-we
 import { phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
 import { stopAutomationEnrollmentsForPhone } from '@/lib/automations/enroll'
 import { applyOptOutForLead, OPT_OUT_TAG } from '@/lib/opt-out-tag'
+
+// O erro do Drizzle pode incluir os parâmetros da consulta, inclusive o CLID.
+function safeLeadUpsertError(err: unknown): Error {
+  for (let depth = 0; depth < 4 && err && typeof err === 'object'; depth++) {
+    const { code, cause } = err as { code?: unknown; cause?: unknown }
+    if (typeof code === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(code)) {
+      return new Error(`Falha no upsert do lead WhatsApp (${code})`)
+    }
+    err = cause
+  }
+  return new Error('Falha no upsert do lead WhatsApp')
+}
+
+// A compatibilidade e o preenchimento usam a linha bloqueada pelo upsert.
+function referralOnLeadConflict(messageId: string | null) {
+  const payload = recoveryLeads.rawPayload
+  const saved = storedAdReferral(payload)
+  const incoming = sql`(excluded.raw_payload->'referral')`
+  const incomingAdId = sql`excluded.meta_ad_id`
+  const columnAdId = nonBlankText(recoveryLeads.metaAdId)
+  const savedAdId = storedReferralAdId(saved)
+  const savedClids = sql.join([
+    nonBlankText(recoveryLeads.ctwaClid),
+    nonBlankText(sql`${saved}->>'ctwa_clid'`),
+    nonBlankText(sql`${saved}->>'ctwaClid'`),
+    nonBlankText(sql`${storedPayloadField(payload, 'ctwa_clid')} #>> '{}'`),
+    nonBlankText(sql`${storedPayloadField(payload, 'ctwaClid')} #>> '{}'`),
+  ], sql`, `)
+  const incomingClid = nonBlankText(sql`excluded.ctwa_clid`)
+  const savedType = sql`CASE WHEN ${saved} ? 'source_type' THEN ${saved}->>'source_type' ELSE 'ad' END`
+  const incomingType = sql`(${incoming}->>'source_type')`
+
+  // Origem própria pode receber dados do clique. O valor gravado em
+  // tracking_source continua valendo, inclusive para leads diretos.
+  const source = nonBlankText(recoveryLeads.trackingSource)
+  const genericSource = sql`${source} IN ('whatsapp_direto', 'meta_messaging_unattributed', 'agente_ia')`
+  const sourceAllowsFill = sql`(${source} IS NULL OR ${genericSource} OR ${source} = 'meta_ads')`
+  const utmColumns = [
+    recoveryLeads.utmMedium, recoveryLeads.utmCampaign, recoveryLeads.utmContent,
+    recoveryLeads.utmTerm, recoveryLeads.utmPlacement,
+  ]
+  const attributionColumns = [
+    recoveryLeads.adName, recoveryLeads.adsetName, recoveryLeads.metaCampaignId, recoveryLeads.metaAdsetId,
+    recoveryLeads.metaFormId, recoveryLeads.metaLeadgenId, recoveryLeads.metaFormName,
+    recoveryLeads.trackingSourceSck, recoveryLeads.trackingExternalCode,
+    ...utmColumns,
+    recoveryLeads.googleClickId, recoveryLeads.googleGbraid, recoveryLeads.googleWbraid,
+  ]
+  const savedHistory = storedPayloadField(payload, 'referral_history')
+  const hasAttribution = sql`(
+    (${source} IS NOT NULL AND NOT (${genericSource}))
+    OR ${columnAdId} IS NOT NULL
+    OR num_nonnulls(${savedClids}, ${sql.join(attributionColumns.map(nonBlankText), sql`, `)}) > 0
+    OR NOT ${blankReferral(saved)}
+    OR NOT ${blankReferral(storedPayloadField(payload, 'attribution'))}
+    OR coalesce(${savedHistory} <> '[]'::jsonb AND NOT ${blankReferral(savedHistory)}, false)
+  )`
+  // Um bloco anônimo não pode ganhar a identidade de um clique posterior.
+  const matchesBlock = sql`(${blankReferral(saved)} OR (
+    jsonb_typeof(${saved}) = 'object'
+    AND ${savedAdId} IS NOT DISTINCT FROM ${incomingAdId}
+    AND (${legacyReferralAdId(saved)} IS NULL OR ${legacyReferralAdId(saved)} = ${incomingAdId})
+    AND (${incomingAdId} IS NOT NULL OR (
+      ${savedType} IS NOT DISTINCT FROM ${incomingType}
+      AND ${referralSourceId(saved)} IS NOT DISTINCT FROM ${referralSourceId(incoming)}
+    ))
+  ))`
+  const hasSavedClickAttribution = sql`(
+    ${referralClickUrl(saved)} IS NOT NULL
+    OR num_nonnulls(${sql.join(utmColumns.map(nonBlankText), sql`, `)}) > 0
+    OR (COALESCE(${columnAdId}, ${savedAdId}) IS NOT NULL AND NOT ${sourceAllowsFill})
+  )`
+  const matchesSavedClids = sql`${incomingClid} = ALL (array_remove(ARRAY[${savedClids}], NULL))`
+  // Uma atribuição já capturada só aceita detalhes adicionais do mesmo clique.
+  const matchesClick = sql`(
+    CASE
+      WHEN ${hasSavedClickAttribution} THEN num_nonnulls(${savedClids}) > 0 AND ${matchesSavedClids}
+      WHEN ${incomingClid} IS NULL THEN ${incomingAdId} IS NOT NULL OR NOT ${hasAttribution}
+      ELSE ${matchesSavedClids}
+    END
+  )`
+  const compatible = sql`COALESCE((
+    (${columnAdId} IS NULL OR ${columnAdId} = ${incomingAdId}) AND ${matchesBlock} AND ${matchesClick}
+  ), false)`
+  const canFill = sql`(${sourceAllowsFill} AND ${compatible})`
+  const fill = (column: SQLWrapper, value: SQLWrapper) =>
+    sql`CASE WHEN ${canFill} THEN ${fillBlankText(column, value)} ELSE ${column} END`
+  const incomingDetails = sql`CASE WHEN ${hasSavedClickAttribution} THEN ${incoming} - 'source_url' ELSE ${incoming} END`
+
+  const historyEntry = sql`jsonb_build_object(
+    'source_id', ${incoming}->'source_id',
+    'source_type', ${incoming}->'source_type',
+    'headline', ${incoming}->'headline',
+    'image_url', ${incoming}->'image_url',
+    'has_clid', ${incoming}->'has_clid',
+    'captured_at', ${incoming}->'captured_at',
+    'message_id', CAST(${messageId} AS text)
+  ) || jsonb_strip_nulls(jsonb_build_object(
+    'source_url', ${incoming}->'source_url',
+    'video_url', ${incoming}->'video_url',
+    'thumbnail_url', ${incoming}->'thumbnail_url'
+  ))`
+  return {
+    trackingSource: fill(recoveryLeads.trackingSource, sql`excluded.tracking_source`),
+    utmMedium: fill(recoveryLeads.utmMedium, sql`excluded.utm_medium`),
+    metaAdId: fill(recoveryLeads.metaAdId, incomingAdId),
+    adName: fill(recoveryLeads.adName, sql`excluded.ad_name`),
+    ctwaClid: fill(recoveryLeads.ctwaClid, sql`excluded.ctwa_clid`),
+    rawPayload: sql`CASE
+      WHEN ${canFill} THEN ${withStoredAdReferral(payload, fillAdReferralBlanks(saved, incomingDetails))}
+      WHEN NOT ${compatible} THEN ${withReferralHistory(payload, historyEntry, messageId)}
+      ELSE ${payload}
+    END`,
+  }
+}
 
 // Extrai o phone_number_id cedo, só pra resolver qual empresa validar o
 // segredo, ANTES de qualquer outro processamento do payload.
@@ -276,7 +396,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // essa corrida no banco. Nome só é sobrescrito se o lead ainda não tinha
     // um (mesma regra de antes: NULLIF trata string vazia como "sem nome").
     const inheritedPause = await getInheritedPauseFields(companyId, 'whatsapp')
-    const [upsertedLead] = await db
+    // Os campos sanitizados entram no mesmo INSERT/ON CONFLICT do lead,
+    // antes que outra entrega ou o cron possam ver sua atribuição.
+    const storedReferral = adReferral && buildStoredReferralPayload(adReferral)
+    const [leadResult] = await db
       .insert(recoveryLeads)
       .values({
         ...inheritedPause,
@@ -288,7 +411,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         eventType: 'atendimento',
         status: 'in_conversation',
         trackingSource: adReferral ? 'meta_ads' : 'whatsapp_direto',
-        ...(adReferral ? { metaAdId: adReferral.metaAdId, adName: adReferral.adName, utmMedium: 'whatsapp' } : {}),
+        ...(adReferral && storedReferral ? {
+          metaAdId: adReferral.metaAdId,
+          adName: adReferral.adName,
+          ctwaClid: adReferral.ctwaClid,
+          utmMedium: 'whatsapp',
+          rawPayload: { referral: storedReferral },
+        } : {}),
       })
       .onConflictDoUpdate({
         target: [recoveryLeads.companyId, recoveryLeads.phone],
@@ -303,19 +432,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           lastActionAt: new Date(),
           status: 'in_conversation',
           ...(name ? { name: sql`COALESCE(NULLIF(${recoveryLeads.name}, ''), ${name})` } : {}),
-          // Anúncio Click-to-WhatsApp só marca origem quando o lead ainda era
-          // "direto"/sem origem: não apaga mineração nem outra origem real.
-          ...(adReferral ? {
-            trackingSource: sql`CASE WHEN ${recoveryLeads.trackingSource} IS NULL OR ${recoveryLeads.trackingSource} IN ('whatsapp_direto', 'meta_messaging_unattributed', 'agente_ia') THEN 'meta_ads' ELSE ${recoveryLeads.trackingSource} END`,
-            metaAdId: sql`CASE WHEN ${recoveryLeads.trackingSource} IS NULL OR ${recoveryLeads.trackingSource} IN ('whatsapp_direto', 'meta_messaging_unattributed', 'agente_ia', 'meta_ads') THEN COALESCE(${recoveryLeads.metaAdId}, ${adReferral.metaAdId}) ELSE ${recoveryLeads.metaAdId} END`,
-            adName: sql`CASE WHEN ${recoveryLeads.trackingSource} IS NULL OR ${recoveryLeads.trackingSource} IN ('whatsapp_direto', 'meta_messaging_unattributed', 'agente_ia', 'meta_ads') THEN COALESCE(NULLIF(${recoveryLeads.adName}, ''), ${adReferral.adName}) ELSE ${recoveryLeads.adName} END`,
-          } : {}),
+          ...(adReferral ? referralOnLeadConflict(externalId) : {}),
         },
       })
-      .returning()
+      .returning({ ...getTableColumns(recoveryLeads), inserted: sql<boolean>`xmax = 0` })
+      .catch((err: unknown) => {
+        throw adReferral ? safeLeadUpsertError(err) : err
+      })
 
     // Lead que já existia despausado e foi tocado com a chave da empresa
     // ligada passa a constar como pausado (o UPDATE só pega bot_paused = false).
+    const { inserted, ...upsertedLead } = leadResult
     const lead = await ensureLeadPausedBySwitch(upsertedLead)
     const leadId = lead.id
 
@@ -335,7 +462,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           actorName: 'Webhook WhatsApp',
           referenceType: 'lead',
           referenceId: String(leadId),
-          payload: { ...referralAudit, messageType, leadIsNew, trackingSource: lead.trackingSource ?? null },
+          payload: {
+            ...referralAudit, messageType, leadIsNew, trackingSource: lead.trackingSource ?? null,
+            ...(adReferral?.metaAdId ? { metaAdId: adReferral.metaAdId, createdLead: inserted } : {}),
+          },
         }).catch(() => {})
       }
     }

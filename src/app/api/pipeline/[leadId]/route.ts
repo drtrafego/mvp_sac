@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { stripSensitiveLeadFields } from '@/lib/whatsapp/ad-referral'
 import { requireSacActor, ForbiddenError, AuthError } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { recoveryLeads } from '@/lib/db/schema'
@@ -42,7 +43,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ le
     updateData.contextVersion = sql`coalesce(${recoveryLeads.contextVersion}, 1) + 1`
     const { lead: updated } = await updateLeadWithStageAudit({ companyId: company.id, leadId: id, before: lead, set: updateData, expectedVersion: expected, actorId, actorName, via: 'kanban' })
     if (!updated) return NextResponse.json({ error: 'Este card foi alterado em outro lugar. Atualize antes de salvar.', code: 'CONTEXT_CONFLICT' }, { status: 409 })
-    return NextResponse.json({ success: true, lead: updated })
+    return NextResponse.json({ success: true, lead: stripSensitiveLeadFields(updated) })
   } catch (error: unknown) {
     if (error instanceof SacInputError || error instanceof ForbiddenError || error instanceof AuthError) return NextResponse.json({ error: error.message }, { status: error.status })
     return NextResponse.json({ error: 'Erro ao atualizar lead.' }, { status: 500 })

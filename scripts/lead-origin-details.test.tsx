@@ -268,7 +268,7 @@ test('links: só https de domínio do Meta; Gerenciador só com ids numéricos',
   assert.equal(safeMetaUrl('https://www.facebook.com/ads/x'), null)
   assert.equal(safeMetaUrl('http://www.instagram.com/p/AbCdE1/'), null)
   assert.equal(safeMetaUrl('https://fb.me.evil.com/x'), null)
-  assert.equal(safeMetaUrl('https://user:pw@facebook.com/a/posts/123456'), null)
+  assert.equal(safeMetaUrl('https://user:pw@facebook.com/a/posts/123456?access_token=ficticio&utm_source=fb#fragmento'), 'https://www.facebook.com/a/posts/123456/?utm_source=fb')
   assert.equal(safeMetaUrl('https://wa.me/5511999999999'), null)
   assert.equal(safeMetaUrl('javascript:alert(1)'), null)
   assert.equal(adsManagerUrl('act_42', '120249560963960686'), 'https://adsmanager.facebook.com/adsmanager/manage/ads?act=42&selected_ad_ids=120249560963960686')
@@ -440,7 +440,7 @@ test('[R3 item 5 / F1.1 item 1] criativo só com clique desta empresa que criou 
   // Só o clique (sem título/ID): mostra o clique, sem criativo.
   const onlyClick = buildLeadOriginSummary(input({ trackingSource: 'whatsapp_direto', referralEvent: { ...ACCEPTED, leadIsNew: false }, acceptedReferralAt: ACCEPTED.occurredAt }))
   assert.equal(onlyClick.kind, 'ctwa')
-  assert.ok(onlyClick.notes.some(n => /não mandou o título nem o ID/.test(n)))
+  assert.ok(onlyClick.notes.some(n => /sem um ID de anúncio que possa ser confirmado/.test(n)))
 })
 
 test('[F1.1 item 1] anúncio gravado só amarra o criativo quando a conversa começou junto com o cadastro', () => {
@@ -456,10 +456,12 @@ test('[F1.1 item 1] anúncio gravado só amarra o criativo quando a conversa com
   assert.equal(late.kind, 'ad_mark')
   assert.equal(late.confirmedAdName, null)
   // Referral de OUTRO anúncio que o gravado no lead: não amarra.
-  assert.equal(buildLeadOriginSummary({ ...gramado, storedReferral: { ...gramado.storedReferral!, sourceId: '999' } }).confirmedAdName, null)  // Instagram: o webhook do Instagram grava o anúncio na criação, junto da DM.
+  assert.equal(buildLeadOriginSummary({ ...gramado, storedReferral: { ...gramado.storedReferral!, sourceId: '999' } }).confirmedAdName, null)
+  // Instagram sem dado que vincule o anúncio à mensagem continua como marca de origem.
   const ig = buildLeadOriginSummary(input({ platform: 'instagram', channel: 'instagram', trackingSource: 'instagram_ad', adName: 'Reel depoimento', metaAdId: '120000000000000009', createdAt: '2026-12-01T10:00:00Z', firstInboundAt: '2026-12-01T10:00:02Z' }))
-  assert.equal(ig.kind, 'instagram_ad')
-  assert.equal(ig.paid, true)
+  assert.equal(ig.kind, 'ad_mark')
+  assert.equal(ig.paid, false)
+  assert.equal(ig.confirmedAdName, null)
 })
 
 test('[F1.1 item 4] facebook/cpc sem conversa sai como UTM declarada, não "marca no cadastro"', () => {
@@ -560,18 +562,15 @@ test('[F1.2 item 2] selo só para título de anúncio: origem editada para googl
   assert.equal(buildLeadOriginSummary(KATIA).confirmedAdName, 'Marketing sem contratar mais gente')
 })
 
-test('[F1.2 item 3] sem clique aceito: nada de "enviado pela Meta no clique" nem "não vieram no clique"', () => {
+test('[F1.2 item 3] referral do mesmo ID da integração é exibido com conversa na criação', () => {
   const base = { trackingSource: 'meta_ads', adName: 'Reserve sua mesa', metaAdId: '120250239095140691', createdAt: '2026-11-20T22:32:31Z', firstInboundAt: '2026-11-20T22:32:50Z' }
-  for (const viaB of [
-    buildLeadOriginSummary(input(base)),
-    buildLeadOriginSummary(input({ ...base, storedReferral: { campaignName: null, adsetName: null, adName: null, headline: null, body: 'Texto', sourceUrl: null, sourceId: '120250239095140691' } })),
-  ]) {
-    assert.ok(viaB.confirmedAdName)
-    const text = JSON.stringify(viaB)
-    assert.doesNotMatch(text, /no clique/)
-    assert.match(text, /gravad[oa]s? pela integração/)
-  }
-  assert.equal(buildLeadOriginSummary(input(base)).rows.find(r => r.key === 'ad')!.hint, 'Nome gravado pela integração junto com a primeira mensagem')
+  const storedReferral = { campaignName: null, adsetName: null, adName: null, headline: null, body: 'Texto', sourceUrl: null, sourceId: base.metaAdId }
+  assert.equal(buildLeadOriginSummary(input(base)).confirmedAdName, null)
+  const viaSync = buildLeadOriginSummary(input({ ...base, storedReferral }))
+  assert.ok(viaSync.confirmedAdName)
+  assert.doesNotMatch(JSON.stringify(viaSync), /no clique/)
+  assert.match(JSON.stringify(viaSync), /gravad[oa]s? pela integração/)
+  assert.equal(buildLeadOriginSummary(input({ ...base, storedReferral: { ...storedReferral, fromWebhookOrEnrichment: true } })).confirmedAdName, null)
   assert.match(buildLeadOriginSummary(KATIA).rows.find(r => r.key === 'ad')!.hint!, /enviado pela Meta no clique/)
 })
 
@@ -583,7 +582,10 @@ test('[F1.2 item 5] só gbraid ou wbraid: nunca "gclid recebido"', () => {
 })
 
 test('[F1.2 item 6] 2ª via: legado antes do cadastro e clique sem prova de inserção não confirmam', () => {
-  const base = { trackingSource: 'meta_ads', adName: 'Anúncio A', metaAdId: '120000000000000001', createdAt: '2026-12-01T10:00:00Z' }
+  const base = {
+    trackingSource: 'meta_ads', adName: 'Anúncio A', metaAdId: '120000000000000001', createdAt: '2026-12-01T10:00:00Z',
+    storedReferral: { campaignName: null, adsetName: null, adName: null, headline: null, body: null, sourceUrl: null, sourceId: '120000000000000001' },
+  }
   // mensagem vinculada ao lead 7 min antes (reserva do Hermes): mantém
   assert.ok(buildLeadOriginSummary(input({ ...base, firstInboundAt: '2026-12-01T09:53:00Z' })).confirmedAdName)
   // mensagem LEGADA (só pelo telefone) 1 min antes: não confirma; 3 s antes e 5 min depois: confirma

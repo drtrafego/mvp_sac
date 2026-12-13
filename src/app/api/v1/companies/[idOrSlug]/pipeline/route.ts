@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic'
 
 import { NextRequest, NextResponse } from 'next/server'
+import { stripSensitiveLeadFields } from '@/lib/whatsapp/ad-referral'
 import { db } from '@/lib/db'
 import { recoveryLeads } from '@/lib/db/schema'
 import { authenticateAgentRequest } from '@/lib/agent-auth'
@@ -30,7 +31,12 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
     .limit(300)
 
   // Agrupar por etapa
-  const columns: Record<string, { stage: string; totalValue: number; count: number; leads: any[] }> = {}
+  const columns: Record<string, {
+    stage: string
+    totalValue: number
+    count: number
+    leads: ReturnType<typeof stripSensitiveLeadFields<(typeof leads)[number]>>[]
+  }> = {}
   for (const s of DEFAULT_STAGES) {
     columns[s.id] = { stage: s.label, totalValue: 0, count: 0, leads: [] }
   }
@@ -44,7 +50,7 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
     if (!columns[stageKey]) {
       columns[stageKey] = { stage: stageKey, totalValue: 0, count: 0, leads: [] }
     }
-    columns[stageKey].leads.push(l)
+    columns[stageKey].leads.push(stripSensitiveLeadFields(l))
     columns[stageKey].count++
     columns[stageKey].totalValue += (l.productValue || 0)
   }
