@@ -10,6 +10,7 @@ import {
   AD_MARK_NO_CONVERSATION_TITLE,
   COMPANY_INITIATED_TITLE,
   hasConfirmedAdEvidence,
+  nextInboundMark,
   originEditReducer,
   NO_ORIGIN_TITLE,
   UNCONFIRMED_AD_TITLE,
@@ -470,7 +471,7 @@ test('[F1.1 item 4] facebook/cpc sem conversa sai como UTM declarada, não "marc
 test('[F1.1 item 3 / qa O1] gclid do quiz: só presença, sem valor e sem Pago; LP continua LP', () => {
   const s = buildLeadOriginSummary(input({ platform: 'quiz', trackingSource: 'google_ads', hasGoogleClickId: true, googleClickIdTypes: ['gclid', 'wbraid'] }))
   assert.equal(s.kind, 'landing_page')
-  assert.equal(s.title, 'Landing page / site · gclid recebido (Google Ads declarado)')
+  assert.equal(s.title, 'Landing page / site · gclid, wbraid recebido (Google Ads declarado)')
   assert.equal(s.paid, false)
   assert.equal(s.rows.find(r => r.key === 'gclid')?.value, 'gclid, wbraid recebido (valor não exibido)')
 })
@@ -501,8 +502,16 @@ test('[R3 item 7] primeiro envio sem mensagem do contato antes não é "resposta
 })
 
 test('[F1.1 coordenação] busca da origem nunca derruba o chat: erro HTTP ou de rede vira erro silencioso', async () => {
-  const ok = await fetchLeadOrigin(7, (async () => new Response(JSON.stringify({ details: { leadId: 7 } }), { status: 200 })) as typeof fetch)
-  assert.deepEqual(ok, { details: { leadId: 7 }, error: null })
+  const valid = details(KATIA)
+  const ok = await fetchLeadOrigin(7, (async () => new Response(JSON.stringify({ details: valid }), { status: 200 })) as typeof fetch)
+  assert.equal(ok.error, null)
+  assert.equal(ok.details?.origin.title, valid.origin.title)
+  // [F1.2 item 1] 200 fora do contrato (proxy/CDN): vira erro, sem lançar.
+  for (const bad of [{}, { details: {} }, { details: 'x' }, { details: { origin: 'x', timeline: [] } }, { details: { origin: { kind: 'ctwa', title: 't', paid: true, rows: 'x', notes: [] }, timeline: [] } }, { details: { ...valid, timeline: [{ at: 1 }] } }]) {
+    const res = await fetchLeadOrigin(7, (async () => new Response(JSON.stringify(bad), { status: 200 })) as typeof fetch)
+    assert.equal(res.details, null, JSON.stringify(bad))
+    assert.ok(res.error)
+  }
   const http = await fetchLeadOrigin(7, (async () => new Response('{"error":"Sem sessão."}', { status: 401 })) as typeof fetch)
   assert.deepEqual(http, { details: null, error: 'Sem sessão.' })
   const html = await fetchLeadOrigin(7, (async () => new Response('<html>', { status: 502 })) as typeof fetch)
@@ -516,9 +525,70 @@ test('[F1.1 coordenação] selo ao abrir a conversa e aba Detalhes usam UMA busc
   const chat = readFileSync(new URL('../src/components/inbox/ChatWindow.tsx', import.meta.url), 'utf8')
   const origin = readFileSync(new URL('../src/components/inbox/LeadOrigin.tsx', import.meta.url), 'utf8')
   assert.equal(chat.match(/useLeadOrigin\(/g)?.length, 1, 'o chat chama o hook uma vez')
+  // [F1.2 item 4] revalidação só por handler de clique da aba e pelo retorno das mensagens (sem effect, sem lista).
+  assert.equal(chat.match(/setOriginRevalidate\(n => n \+ 1\)/g)?.length, 3)
+  assert.match(chat, /if \(sidePanelTab !== 'info'\) setOriginRevalidate\(n => n \+ 1\)/)
   assert.doesNotMatch(chat, /<LeadOrigin[\s>]/, 'a aba Detalhes não monta o componente que busca sozinho')
   assert.match(chat, /<LeadOriginView details=\{leadOrigin\.details\}/)
-  assert.match(chat, /const adSummary = leadOrigin\.details\?\.origin\.confirmedAdName/)
+  // [F1.2 itens 1 e 2] acesso seguro e guarda de origem de anúncio.
+  assert.match(chat, /const adSummary = isAdTrackingSource\(originValue\) \? \(leadOrigin\.details\?\.origin\?\.confirmedAdName \?\? null\) : null/)
   assert.doesNotMatch(chat, /\/origin`/, 'o chat não faz fetch próprio da rota')
   assert.equal(origin.match(/\/api\/inbox\/\$\{leadId\}\/origin/g)?.length, 1, 'um único ponto de fetch')
+})
+
+test('[F1.2 item 4] mensagem recebida nova revalida a origem; a primeira observação e mensagens antigas não', () => {
+  const first = nextInboundMark(null, [{ id: 10, direction: 'outbound' }, { id: 12, direction: 'inbound' }])
+  assert.deepEqual(first, { mark: 12, revalidate: false })
+  assert.deepEqual(nextInboundMark(12, [{ id: 5, direction: 'inbound' }, { id: 12, direction: 'inbound' }]), { mark: 12, revalidate: false }, 'página antiga')
+  assert.deepEqual(nextInboundMark(12, [{ id: 13, direction: 'outbound' }]), { mark: 12, revalidate: false }, 'só envio')
+  assert.deepEqual(nextInboundMark(12, [{ id: 14, direction: 'inbound' }]), { mark: 14, revalidate: true })
+  assert.deepEqual(nextInboundMark(null, []), { mark: null, revalidate: false })
+  // Sem mensagem recebida ao abrir: a primeira que chegar é observação inicial (a busca ao abrir já trouxe o estado sem conversa)...
+  assert.deepEqual(nextInboundMark(null, [{ id: 20, direction: 'inbound' }]).revalidate, false)
+})
+
+test('[F1.2 item 2] selo só para título de anúncio: origem editada para google_ads/manual não vira selo', () => {
+  const edited = buildLeadOriginSummary({ ...KATIA, trackingSource: 'google_ads' })
+  assert.equal(edited.kind, 'other')
+  assert.equal(edited.confirmedAdName, null)
+  assert.ok(edited.rows.some(r => r.key === 'ad'), 'o anúncio confirmado continua nas linhas próprias')
+  assert.ok(!/anúncio não identificado/.test(edited.title))
+  assert.equal(buildLeadOriginSummary({ ...KATIA, trackingSource: 'outro_manual' }).confirmedAdName, null)
+  assert.equal(buildLeadOriginSummary(KATIA).confirmedAdName, 'Marketing sem contratar mais gente')
+})
+
+test('[F1.2 item 3] sem clique aceito: nada de "enviado pela Meta no clique" nem "não vieram no clique"', () => {
+  const base = { trackingSource: 'meta_ads', adName: 'Reserve sua mesa', metaAdId: '120250239095140691', createdAt: '2026-11-20T22:32:31Z', firstInboundAt: '2026-11-20T22:32:50Z' }
+  for (const viaB of [
+    buildLeadOriginSummary(input(base)),
+    buildLeadOriginSummary(input({ ...base, storedReferral: { campaignName: null, adsetName: null, adName: null, headline: null, body: 'Texto', sourceUrl: null, sourceId: '120250239095140691' } })),
+  ]) {
+    assert.ok(viaB.confirmedAdName)
+    const text = JSON.stringify(viaB)
+    assert.doesNotMatch(text, /no clique/)
+    assert.match(text, /gravad[oa]s? pela integração/)
+  }
+  assert.equal(buildLeadOriginSummary(input(base)).rows.find(r => r.key === 'ad')!.hint, 'Nome gravado pela integração junto com a primeira mensagem')
+  assert.match(buildLeadOriginSummary(KATIA).rows.find(r => r.key === 'ad')!.hint!, /enviado pela Meta no clique/)
+})
+
+test('[F1.2 item 5] só gbraid ou wbraid: nunca "gclid recebido"', () => {
+  const s = buildLeadOriginSummary(input({ hasGoogleClickId: true, googleClickIdTypes: ['wbraid'] }))
+  assert.equal(s.title, 'Google Ads declarado (wbraid recebido no link)')
+  assert.doesNotMatch(JSON.stringify(s), /gclid recebido/)
+  assert.equal(buildLeadOriginSummary(input({ hasGoogleClickId: true, googleClickIdTypes: [] })).title, 'Google Ads declarado (identificador de clique do Google recebido no link)')
+})
+
+test('[F1.2 item 6] 2ª via: legado antes do cadastro e clique sem prova de inserção não confirmam', () => {
+  const base = { trackingSource: 'meta_ads', adName: 'Anúncio A', metaAdId: '120000000000000001', createdAt: '2026-12-01T10:00:00Z' }
+  // mensagem vinculada ao lead 7 min antes (reserva do Hermes): mantém
+  assert.ok(buildLeadOriginSummary(input({ ...base, firstInboundAt: '2026-12-01T09:53:00Z' })).confirmedAdName)
+  // mensagem LEGADA (só pelo telefone) 1 min antes: não confirma; 3 s antes e 5 min depois: confirma
+  assert.equal(buildLeadOriginSummary(input({ ...base, firstInboundAt: '2026-12-01T09:59:00Z', firstInboundLegacy: true })).confirmedAdName, null)
+  assert.ok(buildLeadOriginSummary(input({ ...base, firstInboundAt: '2026-12-01T09:59:57Z', firstInboundLegacy: true })).confirmedAdName)
+  assert.ok(buildLeadOriginSummary(input({ ...base, firstInboundAt: '2026-12-01T10:05:00Z', firstInboundLegacy: true })).confirmedAdName)
+  // clique aceito 15 s depois que não criou o lead: o anúncio clicado pode ser outro
+  const copied = buildLeadOriginSummary(input({ ...base, firstInboundAt: '2026-12-01T10:00:15Z', acceptedReferralAt: '2026-12-01T10:00:15Z', acceptedReferralCreatedLead: false }))
+  assert.equal(copied.confirmedAdName, null)
+  assert.ok(!copied.rows.some(r => r.key === 'ad'))
 })

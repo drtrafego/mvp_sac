@@ -33,7 +33,7 @@ import { MessageList, type InboxMessage } from './MessageBubble'
 import { ConversationAiPanel } from './ConversationAiPanel'
 import { LeadTags } from './LeadTags'
 import { LeadOriginView, useLeadOrigin } from './LeadOrigin'
-import { originEditReducer } from '@/lib/lead-origin-details'
+import { isAdTrackingSource, nextInboundMark, originEditReducer } from '@/lib/lead-origin-details'
 import { TemplateVariableMapping } from '@/components/leads/TemplateVariableMapping'
 import { ChannelIcon, ChannelBadge, PlatformBadge, BotStatusPill, EmailEngagementBadge } from './ChannelBadge'
 import { SOURCE_OPTIONS } from '@/components/leads/AddLeadModal'
@@ -178,7 +178,12 @@ export function ChatWindow({
   // Origem do lead buscada AO ABRIR a conversa (uma requisição por conversa,
   // nunca na lista) e compartilhada pelo selo do topo e pela aba Detalhes.
   // Falha é silenciosa para o chat: sem selo, e o erro só aparece em Detalhes.
-  const leadOrigin = useLeadOrigin(lead.id, originEdit.refreshKey)
+  // Revalida (mantendo o valor anterior na tela) ao abrir a aba Detalhes e ao
+  // chegar mensagem recebida nova do contato com a conversa aberta. O contador
+  // sobe só em handler de clique e no retorno do polling, nunca em effect.
+  const [originRevalidate, setOriginRevalidate] = useState(0)
+  const inboundMarkRef = useRef<number | null>(null)
+  const leadOrigin = useLeadOrigin(lead.id, `${originEdit.refreshKey}:${originRevalidate}`)
   const [savingOrigin, setSavingOrigin] = useState(false)
   const [originError, setOriginError] = useState<string | null>(null)
 
@@ -331,6 +336,9 @@ export function ChatWindow({
               && container.scrollHeight - container.scrollTop - container.clientHeight < 120
             setMessages(prev => upsertInboxMessages(prev, data.messages as InboxMessage[]))
             reconcileSendOutcome(data.messages as InboxMessage[])
+            const inbound = nextInboundMark(inboundMarkRef.current, data.messages as InboxMessage[])
+            inboundMarkRef.current = inbound.mark
+            if (inbound.revalidate) setOriginRevalidate(n => n + 1)
           }
           if (data.lead) hydrateContext(data.lead)
           if (data.lead && typeof data.lead.botPaused === 'boolean') {
@@ -728,6 +736,9 @@ export function ChatWindow({
       const data = await response.json()
       shouldScrollToBottomRef.current = true
       setMessages(data.messages || [])
+      const inbound = nextInboundMark(inboundMarkRef.current, (data.messages || []) as InboxMessage[])
+      inboundMarkRef.current = inbound.mark
+      if (inbound.revalidate) setOriginRevalidate(n => n + 1)
       setHasMoreHistory(Boolean(data.history?.hasMore))
       setHistoryCursor(data.history?.nextCursor ?? null)
       setHistoryMode(false)
@@ -939,8 +950,9 @@ export function ChatWindow({
   // Selo "Anúncio:" no topo: mesmo resultado da aba Detalhes
   // (origin.confirmedAdName: anúncio com evidência ligada a esta empresa).
   // Na rebusca após editar a origem o valor anterior fica até chegar o novo,
-  // sem piscar; em erro, sem selo.
-  const adSummary = leadOrigin.details?.origin.confirmedAdName ?? null
+  // sem piscar; em erro, sem selo. Guarda de origem: só com a origem ATUAL
+  // (inclusive editada) de anúncio.
+  const adSummary = isAdTrackingSource(originValue) ? (leadOrigin.details?.origin?.confirmedAdName ?? null) : null
   const initials = displayName.split(' ').slice(0, 2).map(n => n[0]).join('').toUpperCase()
   // Fallback genérico preservado quando a empresa ainda não tem nome de
   // agente resolvido (companies.agentDisplayName nulo), pra nunca quebrar a
@@ -1557,7 +1569,12 @@ export function ChatWindow({
             <button type="button" onClick={() => { setSidePanelTab('pending'); void loadPending() }} className={cn('flex-1 py-1.5 text-[11px] font-bold rounded-lg cursor-pointer', sidePanelTab === 'pending' ? 'bg-surface-raised text-brand-ink' : 'text-fg-subtle')}>Pendências</button>
             <button
               type="button"
-              onClick={() => setSidePanelTab('info')}
+              onClick={() => {
+                // Abrir Detalhes revalida a origem (o histórico pode ter mudado
+                // desde que a conversa abriu); clicar de novo na aba já aberta não.
+                if (sidePanelTab !== 'info') setOriginRevalidate(n => n + 1)
+                setSidePanelTab('info')
+              }}
               className={cn(
                 "flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-colors text-center cursor-pointer",
                 sidePanelTab === 'info'

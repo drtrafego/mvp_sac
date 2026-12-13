@@ -26,7 +26,8 @@
 //     leads sem conversa no SAC recebem texto neutro;
 //   * UTM e gclid são parâmetros de link que qualquer um edita: fonte+meio
 //     pagos (lista exata) viram "UTM indica anúncio (declarado)" e gclid vira
-//     "gclid recebido", sempre sem selo Pago; o valor do gclid nunca sai;
+//     "<identificador> recebido" (gclid, gbraid ou wbraid, o que veio),
+//     sempre sem selo Pago; o valor nunca sai;
 //   * origem explícita gravada (mineração, Instagram, LP, checkout...) fica no
 //     título, e o anúncio confirmado aparece em linhas próprias;
 //   * contato que só recebeu mensagem do bot é "iniciado pela empresa", não
@@ -111,6 +112,8 @@ export interface LeadOriginInput {
   acceptedReferralCreatedLead?: boolean
   /** Primeira mensagem recebida do contato (vínculo do Inbox), para amarrar o referral do sync à conversa. */
   firstInboundAt?: string | null
+  /** A primeira mensagem recebida veio do vínculo legado por telefone (sem lead_id). */
+  firstInboundLegacy?: boolean
   /** Existe alguma mensagem (qualquer direção) ligada ao lead ou ao telefone dele nesta empresa. */
   hasAnyMessage: boolean
   /** Mensagem recebida do contato, pelo mesmo vínculo do Inbox (lead_id ou telefone). */
@@ -335,15 +338,27 @@ export function hasConfirmedAdEvidence(e: { acceptedReferral: boolean; acceptedR
  * Instagram em até 1 min; as cópias das empresas 292 e 3 não têm conversa).
  */
 export const AD_AT_CREATION_WINDOW_MS = 10 * 60_000
+export const AD_AT_CREATION_EARLY_MS = 5_000
 
 function conversationAtCreation(input: LeadOriginInput): boolean {
   const adId = numericId(input.metaAdId)
   const referralId = numericId(input.storedReferral?.sourceId)
   // Referral gravado de OUTRO anúncio que o do lead: não amarra.
   if (adId && referralId && referralId !== adId) return false
+  // Clique aceito que NÃO criou o lead: o anúncio clicado pode ser outro que o
+  // gravado (o upsert preserva o antigo e a auditoria não guarda o ID), então
+  // a janela não confirma. Medido em 13/12/2026: 0 dos 505 confirmados.
+  if (input.acceptedReferralAt && !input.acceptedReferralCreatedLead) return false
   if (!input.firstInboundAt || !input.createdAt) return false
   const delta = new Date(input.firstInboundAt).getTime() - new Date(input.createdAt).getTime()
-  return Number.isFinite(delta) && Math.abs(delta) <= AD_AT_CREATION_WINDOW_MS
+  if (!Number.isFinite(delta)) return false
+  // Mensagem legada (vínculo por telefone, sem lead_id) só vale DEPOIS do
+  // cadastro: [cadastro - 5 s, cadastro + 10 min]. Medido: 0 dos 505 dependem
+  // dela. Mensagem já vinculada ao lead segue com a janela simétrica: 18 dos
+  // 505 (14 reservas do Hermes, 4 Nina da 292) têm a conversa até 7 min ANTES
+  // do cadastro, com o mesmo anúncio, e perderiam o criativo sem divergência.
+  if (input.firstInboundLegacy) return delta >= -AD_AT_CREATION_EARLY_MS && delta <= AD_AT_CREATION_WINDOW_MS
+  return Math.abs(delta) <= AD_AT_CREATION_WINDOW_MS
 }
 
 export function adEvidence(input: LeadOriginInput) {
@@ -366,11 +381,17 @@ function declaredAdNetwork(input: LeadOriginInput): 'Meta' | 'Google' | null {
 }
 
 /** Complemento do título de checkout/LP quando há anúncio declarado ou confirmado. */
+/** Nome do identificador do Google que veio (nunca o valor): "gbraid", "gclid, wbraid"... ou genérico. */
+export function googleIdLabel(input: Pick<LeadOriginInput, 'googleClickIdTypes'>): string {
+  const types = (input.googleClickIdTypes ?? []).filter(t => ['gclid', 'gbraid', 'wbraid'].includes(t))
+  return types.length ? types.join(', ') : 'identificador de clique do Google'
+}
+
 function entrySuffix(input: LeadOriginInput): { suffix: string; paid: boolean } {
   const ev = adEvidence(input)
   if (ev.creative) return { suffix: ' · anúncio do Meta confirmado', paid: true }
   if (ev.acceptedReferral) return { suffix: ' · clique em anúncio do Meta registrado', paid: true }
-  if (input.hasGoogleClickId) return { suffix: ' · gclid recebido (Google Ads declarado)', paid: false }
+  if (input.hasGoogleClickId) return { suffix: ` · ${googleIdLabel(input)} recebido (Google Ads declarado)`, paid: false }
   const network = declaredAdNetwork(input)
   if (network) return { suffix: ` · UTM indica anúncio do ${network} (declarado)`, paid: false }
   return { suffix: '', paid: false }
@@ -424,8 +445,11 @@ export function classifyLeadOrigin(input: LeadOriginInput): Classification {
     if (hasStoredReferral(input) || evidence.acceptedReferral) return { kind: 'ctwa', title: 'Anúncio Click-to-WhatsApp (Meta)', paid: true }
     return { kind: 'meta_ads', title: 'Anúncio do Meta', paid: true }
   }
+  // Anúncio confirmado, mas a origem gravada (ou editada à mão) é outra: o
+  // título mostra a origem gravada e o anúncio fica nas linhas próprias.
+  if (evidence.creative && source) return { kind: 'other', title: registeredOriginTitle(input), paid: false }
 
-  if (input.hasGoogleClickId) return { kind: 'google_ads', title: 'Google Ads declarado (gclid recebido no link)', paid: false }
+  if (input.hasGoogleClickId) return { kind: 'google_ads', title: `Google Ads declarado (${googleIdLabel(input)} recebido no link)`, paid: false }
 
   const network = declaredAdNetwork(input)
   const adNamedSource = META_AD_SOURCES.has(source) || INSTAGRAM_AD_SOURCES.has(source)
@@ -448,9 +472,13 @@ export function classifyLeadOrigin(input: LeadOriginInput): Classification {
     if (!input.hasInbound && input.hasOutbound) return { kind: 'company_initiated', title: COMPANY_INITIATED_TITLE, paid: false }
     return { kind: 'direct', title: NO_ORIGIN_TITLE, paid: false }
   }
+  return { kind: 'other', title: registeredOriginTitle(input), paid: false }
+}
+
+function registeredOriginTitle(input: LeadOriginInput): string {
   const sourceLabel = cleanText(input.trackingSource, 60)
   const channelLabel = cleanText(input.channel, 20)
-  return { kind: 'other', title: `Origem registrada: ${sourceLabel}${channelLabel ? ` (conversa no ${channelLabel === 'whatsapp' ? 'WhatsApp' : channelLabel})` : ''}`, paid: false }
+  return `Origem registrada: ${sourceLabel}${channelLabel ? ` (conversa no ${channelLabel === 'whatsapp' ? 'WhatsApp' : channelLabel})` : ''}`
 }
 
 function formatDate(iso: string | null): string | null {
@@ -490,7 +518,11 @@ export function buildLeadOriginSummary(input: LeadOriginInput): LeadOriginSummar
     push('adset', 'Conjunto', idLabel(adset, numericId(input.metaAdsetId)))
     // No Click-to-WhatsApp direto do webhook, ad_name recebe o TÍTULO do
     // anúncio (referral.headline): o nome interno só vem pelo sync do Hermes.
-    const adHint = evidence.creative && !fromStored && input.adName ? 'Título do anúncio enviado pela Meta no clique' : undefined
+    // "Enviado no clique" só quando há clique aceito; sem clique o nome foi
+    // gravado pela integração junto com a primeira mensagem.
+    const adHint = evidence.creative && !fromStored && input.adName
+      ? (evidence.acceptedReferral ? 'Título do anúncio enviado pela Meta no clique' : 'Nome gravado pela integração junto com a primeira mensagem')
+      : undefined
     push('ad', 'Anúncio / criativo', idLabel(adName, adId), { href: adsManagerUrl(input.adAccountId, adId) ?? undefined, hint: adHint })
     if (headline && headline !== adName) push('headline', 'Título do anúncio', headline)
     push('ad_body', 'Texto do anúncio', body)
@@ -514,10 +546,7 @@ export function buildLeadOriginSummary(input: LeadOriginInput): LeadOriginSummar
   push('channel', 'Canal da conversa', cleanText(input.channel, 40))
   push('landing', 'Landing page', attributionUrlText(input.landingPage))
   push('referrer', 'Veio de (referrer)', attributionUrlText(input.referrer))
-  if (input.hasGoogleClickId) {
-    const types = (input.googleClickIdTypes ?? []).filter(t => ['gclid', 'gbraid', 'wbraid'].includes(t))
-    push('gclid', 'Identificador do Google', `${types.length ? types.join(', ') : 'gclid'} recebido (valor não exibido)`)
-  }
+  if (input.hasGoogleClickId) push('gclid', 'Identificador do Google', `${googleIdLabel(input)} recebido (valor não exibido)`)
   push('created', 'Primeira entrada no SAC', formatDate(input.createdAt))
   const firstHuman = formatDate(input.firstHumanMessageAt)
   push('first_human', 'Primeira mensagem do contato', firstHuman ? `${firstHuman}${input.firstHumanMessageChannel ? ` · ${cleanText(input.firstHumanMessageChannel, 30)}` : ''}` : null)
@@ -557,19 +586,26 @@ export function buildLeadOriginSummary(input: LeadOriginInput): LeadOriginSummar
   const explicitKind = !['ctwa', 'meta_ads', 'instagram_ad', 'lead_form', 'google_ads', 'direct', 'company_initiated', 'unconfirmed_ad', 'ad_mark', 'declared_ad'].includes(kind)
   if (explicitKind && evidence.acceptedReferral) {
     notes.push(`Origem gravada mantida no título. O contato também clicou num anúncio (${formatDate(input.acceptedReferralAt)})${evidence.creative ? ', mostrado nas linhas acima' : ''}${input.acceptedReferralInTimeline ? '; o clique aparece no histórico' : '; o registro do clique ficou fora dos eventos mostrados no histórico'}.`)
+  } else if (explicitKind && evidence.creative) {
+    notes.push('Origem gravada mantida no título. O anúncio confirmado deste lead aparece nas linhas acima.')
   }
   if (evidence.creative && !campaign && !adset) {
     const onlyTitle = !sourceUrl && !sourceHost && !body
     notes.push(onlyTitle
-      ? 'Por enquanto só temos o título e o ID do anúncio. Campanha, conjunto, vídeo e criativo completo dependem da próxima etapa (gravar os dados do anúncio no clique). Use o link do Gerenciador para ver o criativo.'
-      : 'Campanha e conjunto não vieram no clique. O SAC não consulta a Meta ao abrir a tela; eles aparecem quando a sincronização do anúncio gravar esses nomes.')
+      ? 'Por enquanto só temos o título e o ID do anúncio. Campanha, conjunto, vídeo e criativo completo dependem da próxima etapa (gravar os dados completos do anúncio na entrada do contato). Use o link do Gerenciador para ver o criativo.'
+      : evidence.acceptedReferral
+        ? 'Campanha e conjunto não vieram no clique. O SAC não consulta a Meta ao abrir a tela; eles aparecem quando a sincronização do anúncio gravar esses nomes.'
+        : 'Campanha e conjunto não foram gravados pela integração. O SAC não consulta a Meta ao abrir a tela.')
   }
   if (kind === 'direct') notes.push('Nenhum anúncio, formulário, landing page ou Instagram registrado para este contato.')
   if (kind === 'company_initiated') notes.push('A conversa começou com mensagem da empresa ou do bot, e o contato ainda não respondeu. Não há marca de entrada.')
   const src = norm(input.trackingSource)
   if (INSTAGRAM_SOURCES.has(src) && kind !== 'instagram') notes.push('A marca de origem cita o Instagram, mas a conversa não é no Instagram.')
 
-  return { kind, title, paid, confirmedAdName: evidence.creative ? (adName || (adId ? `ID ${adId}` : null)) : null, rows, notes }
+  // O selo do chat só vale quando o TÍTULO é de anúncio (não para origem
+  // explícita, Google, Instagram orgânico ou valor manual editado).
+  const adKind = kind === 'ctwa' || kind === 'meta_ads' || kind === 'instagram_ad' || kind === 'lead_form'
+  return { kind, title, paid, confirmedAdName: evidence.creative && adKind ? (adName || (adId ? `ID ${adId}` : null)) : null, rows, notes }
 }
 
 // ─── Linha do tempo ──────────────────────────────────────────────────────────
@@ -733,4 +769,17 @@ export function originEditReducer(state: OriginEditState, event: OriginEditEvent
   if (event.type === 'start') return { ...state, previous: state.value, value: event.next, saving: true }
   if (event.type === 'saved') return { ...state, previous: null, saving: false, refreshKey: state.refreshKey + 1 }
   return { ...state, value: state.previous, previous: null, saving: false }
+}
+
+// ─── Revalidação da origem com a conversa aberta ─────────────────────────────
+// Chegou mensagem RECEBIDA nova (id maior que a maior já vista)? A primeira
+// observação só registra a marca (não rebusca: a origem acabou de ser buscada
+// ao abrir a conversa). Carregar mensagens antigas não muda a maior.
+
+export function nextInboundMark(previous: number | null, messages: ReadonlyArray<{ id: number; direction: string }>): { mark: number | null; revalidate: boolean } {
+  let max: number | null = null
+  for (const m of messages) if (m.direction === 'inbound' && Number.isInteger(m.id) && (max === null || m.id > max)) max = m.id
+  if (max === null) return { mark: previous, revalidate: false }
+  if (previous === null) return { mark: max, revalidate: false }
+  return max > previous ? { mark: max, revalidate: true } : { mark: previous, revalidate: false }
 }

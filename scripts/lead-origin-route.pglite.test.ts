@@ -99,6 +99,12 @@ before(async () => {
   await db.insert(recoveryLeads).values({ id: 111, companyId: 1, phone: '5500000000111', platform: 'sac', channel: 'whatsapp', eventType: 'nina_anuncio', trackingSource: 'meta_ads', adName: 'CRIATIVO-COPIADO', metaAdId: '120250239095140691', createdAt: new Date('2026-11-01T10:00:00Z'), rawPayload: { referral: { headline: 'CRIATIVO-COPIADO', body: 'TEXTO-COPIADO', source_id: '120250239095140691' } } })
   await db.insert(whatsappMessages).values({ companyId: 1, leadId: 111, phone: '5500000000111', direction: 'inbound', content: 'oi', sentBy: 'user', createdAt: new Date('2026-12-05T10:00:00Z') })
   await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 111, type: 'whatsapp_inbound_referral_check', actorType: 'system', payload: { present: true, accepted: true, leadIsNew: false }, occurredAt: new Date('2026-12-05T10:00:00Z') })
+  // [F1.2 item 6] Clique "leadIsNew" 15 s depois do cadastro (anúncio A já gravado): não é prova de inserção.
+  await db.insert(recoveryLeads).values({ id: 117, companyId: 1, phone: '5500000000117', platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'meta_ads', adName: 'ANUNCIO-A', metaAdId: '120000000000000117', createdAt: new Date('2026-12-03T10:00:00Z') })
+  await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 117, type: 'whatsapp_inbound_referral_check', actorType: 'system', payload: { present: true, accepted: true, leadIsNew: true }, occurredAt: new Date('2026-12-03T10:00:15Z') })
+  await db.insert(whatsappMessages).values({ companyId: 1, leadId: 117, phone: '5500000000117', direction: 'inbound', content: 'oi', sentBy: 'user', createdAt: new Date('2026-12-03T10:00:15Z') })
+  // [F1.2 item 5] Quiz só com gbraid.
+  await db.insert(recoveryLeads).values({ id: 118, companyId: 1, phone: '5500000000118', platform: 'quiz', channel: 'whatsapp', eventType: 'quiz', trackingSource: 'google_ads', createdAt: new Date('2026-12-02T10:00:00Z'), rawPayload: { attribution: { gbraid: 'GBRAID-SECRETO' } } })
   // [F1.1 item 2] Checkout com o mesmo telefone de um lead do SAC que já conversou: não herda a conversa.
   await db.insert(recoveryLeads).values({ id: 113, companyId: 1, phone: '5500000000113', platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'whatsapp_direto', createdAt: new Date('2026-12-01T10:00:00Z') })
   await db.insert(whatsappMessages).values({ companyId: 1, leadId: 113, phone: '5500000000113', direction: 'inbound', content: 'oi', sentBy: 'user', createdAt: new Date('2026-12-01T10:00:00Z') })
@@ -123,7 +129,7 @@ before(async () => {
   for (let i = 0; i < 61; i++) await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 107, type: 'pending_rule_triggered', actorType: 'system', payload: {}, occurredAt: new Date(Date.UTC(2026, 9, 2, 0, i)) })
   // Empresa 2: lead com o mesmo telefone e eventos próprios.
   await db.insert(recoveryLeads).values({ id: 201, companyId: 2, phone: '5500000000101', name: 'Outra empresa', platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'meta_ads', adName: 'Anúncio da empresa 2', metaAdId: '555555555', createdAt: new Date('2026-12-11T10:00:00Z') })
-  await db.insert(sacAuditEvents).values({ companyId: 2, leadId: 201, type: 'whatsapp_inbound_referral_check', actorType: 'system', payload: { present: true, accepted: true, leadIsNew: true }, occurredAt: new Date('2026-12-12T20:00:00Z') })
+  await db.insert(sacAuditEvents).values({ companyId: 2, leadId: 201, type: 'whatsapp_inbound_referral_check', actorType: 'system', payload: { present: true, accepted: true, leadIsNew: true }, occurredAt: new Date('2026-12-11T10:00:00.004Z') })
 
   await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 101, type: 'whatsapp_inbound_referral_check', actorType: 'system', actorName: 'Webhook WhatsApp', payload: { present: true, accepted: true, keys: ['source_id'], sourceType: 'ad', hasSourceId: true, hasClid: true, leadIsNew: true }, occurredAt: new Date('2026-12-12T22:16:36.589Z') })
   await db.insert(sacAuditEvents).values({ companyId: 1, leadId: 101, type: 'ai_reply_sent', actorType: 'bot', payload: {}, occurredAt: new Date('2026-12-12T22:17:00Z') })
@@ -271,6 +277,21 @@ describe('GET /api/inbox/:leadId/origin', () => {
     assert.equal(details.origin.paid, false)
     assert.equal(details.origin.rows.find((r: { key: string }) => r.key === 'gclid').value, 'gclid recebido (valor não exibido)')
     assert.ok(!JSON.stringify(details).includes('GCLID-SECRETO'))
+  })
+
+  test('[F1.2 item 6] clique "novo" 15 s depois do cadastro não confirma o anúncio já gravado', async () => {
+    const { details } = await (await get('117')).json()
+    assert.equal(details.origin.title, 'Clique em anúncio Click-to-WhatsApp (criativo não confirmado)')
+    assert.equal(details.origin.confirmedAdName, null)
+    assert.ok(!JSON.stringify(details.origin).includes('ANUNCIO-A'))
+  })
+
+  test('[F1.2 item 5] quiz só com gbraid: rótulo pelo identificador presente', async () => {
+    const { details } = await (await get('118')).json()
+    assert.equal(details.origin.title, 'Landing page / site · gbraid recebido (Google Ads declarado)')
+    assert.equal(details.origin.rows.find((r: { key: string }) => r.key === 'gclid').value, 'gbraid recebido (valor não exibido)')
+    assert.ok(!JSON.stringify(details).includes('gclid recebido'))
+    assert.ok(!JSON.stringify(details).includes('GBRAID-SECRETO'))
   })
 
   test('[F1.1 item 4] facebook/cpc sem conversa: UTM declarada', async () => {

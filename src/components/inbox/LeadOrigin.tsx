@@ -7,6 +7,20 @@ import { formatTimelineDate, type LeadOriginDetails, type LeadTimelineKind } fro
 
 const LOAD_ERROR = 'Não foi possível carregar a origem do lead.'
 
+/** Confere o formato mínimo que LeadOriginView e o selo do chat leem. */
+export function isLeadOriginDetails(value: unknown): value is LeadOriginDetails {
+  if (!value || typeof value !== 'object') return false
+  const d = value as Record<string, unknown>
+  const origin = d.origin as Record<string, unknown> | null | undefined
+  if (!origin || typeof origin !== 'object') return false
+  if (typeof origin.kind !== 'string' || typeof origin.title !== 'string' || typeof origin.paid !== 'boolean') return false
+  if (!Array.isArray(origin.rows) || !Array.isArray(origin.notes) || !Array.isArray(d.timeline)) return false
+  if (origin.confirmedAdName !== null && origin.confirmedAdName !== undefined && typeof origin.confirmedAdName !== 'string') return false
+  const rowsOk = origin.rows.every(r => r && typeof r === 'object' && typeof (r as Record<string, unknown>).label === 'string' && typeof (r as Record<string, unknown>).value === 'string')
+  const timelineOk = d.timeline.every(t => t && typeof t === 'object' && typeof (t as Record<string, unknown>).title === 'string' && typeof (t as Record<string, unknown>).at === 'string')
+  return rowsOk && timelineOk && origin.notes.every(n => typeof n === 'string')
+}
+
 /**
  * Busca /api/inbox/[leadId]/origin. Nunca lança: erro de rede ou HTTP vira
  * `error` (falha silenciosa para o selo do chat, mensagem só no painel).
@@ -16,7 +30,10 @@ export async function fetchLeadOrigin(leadId: number, fetchImpl: typeof fetch = 
     const response = await fetchImpl(`/api/inbox/${leadId}/origin`, { cache: 'no-store' })
     const data = await response.json().catch(() => ({}))
     if (!response.ok) return { details: null, error: typeof data?.error === 'string' ? data.error : LOAD_ERROR }
-    return { details: data?.details ?? null, error: null }
+    // 200 fora do contrato (proxy/CDN devolvendo outro JSON) não pode
+    // derrubar o chat: só aceita o formato que a tela usa.
+    if (!isLeadOriginDetails(data?.details)) return { details: null, error: LOAD_ERROR }
+    return { details: data.details, error: null }
   } catch {
     return { details: null, error: LOAD_ERROR }
   }
@@ -24,8 +41,8 @@ export async function fetchLeadOrigin(leadId: number, fetchImpl: typeof fetch = 
 
 /**
  * Origem do lead, buscada UMA vez por conversa aberta (ChatWindow chama ao
- * abrir) e de novo só quando refreshKey muda (origem editada e gravada) ou no
- * "Tentar de novo". O mesmo resultado alimenta o selo "Anúncio:" do topo e o
+ * abrir) e de novo só quando refreshKey muda (origem editada e gravada, aba
+ * Detalhes aberta, nova mensagem recebida do contato) ou no "Tentar de novo". O mesmo resultado alimenta o selo "Anúncio:" do topo e o
  * bloco da aba Detalhes: um fetch só. Durante a rebusca mantém o resultado
  * anterior do mesmo lead (o selo não pisca e o Histórico aberto não fecha).
  */

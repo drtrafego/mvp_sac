@@ -65,8 +65,8 @@ const LEGACY = sql`m.lead_id is null and ${PHONE_OK} and coalesce(m.channel, 'wh
 const BY_PHONE = sql`m.phone = r.phone and ${LEGACY}`
 const BY_DIGITS = sql`m.phone = regexp_replace(r.phone, '\\D', '', 'g') and ${LEGACY}`
 
-function firstMessage(link: SQL, direction: SQL, extra: SQL): SQL {
-  return sql`(select m.id, m.created_at, ${extra} from whatsapp_messages m
+function firstMessage(link: SQL, direction: SQL, extra: SQL, legacy = false): SQL {
+  return sql`(select m.id, m.created_at, ${extra}, ${sql.raw(legacy ? 'true' : 'false')} as legacy from whatsapp_messages m
                where m.company_id = r.company_id and ${link} and ${direction}
                order by m.created_at asc nulls last, m.id asc limit 1)`
 }
@@ -94,14 +94,18 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
               from sac_audit_events e
              where e.company_id = r.company_id and e.lead_id = r.id and e.type = 'whatsapp_inbound_referral_check'
                and e.payload ->> 'accepted' = 'true') as accepted_referral_at,
-           (select bool_or(e.payload ->> 'leadIsNew' = 'true')
+           -- Prova de inserção: leadIsNew (cadastro < 20 s) E a auditoria até 2 s
+           -- do created_at (o webhook audita logo depois do upsert que criou o
+           -- lead). A auditoria não guarda o ID do anúncio, então a
+           -- correspondência por ID não é possível com os dados atuais.
+           (select bool_or(e.payload ->> 'leadIsNew' = 'true' and abs(extract(epoch from (e.occurred_at - r.created_at))) <= 2)
               from sac_audit_events e
              where e.company_id = r.company_id and e.lead_id = r.id and e.type = 'whatsapp_inbound_referral_check'
                and e.payload ->> 'accepted' = 'true') as accepted_referral_created_lead,
-           (select json_build_object('at', x.created_at, 'type', x.message_type) from (
+           (select json_build_object('at', x.created_at, 'type', x.message_type, 'legacy', x.legacy) from (
               ${firstMessage(sql`m.lead_id = r.id`, sql`m.direction = 'inbound'`, sql`m.message_type`)}
-              union all ${firstMessage(BY_PHONE, sql`m.direction = 'inbound'`, sql`m.message_type`)}
-              union all ${firstMessage(BY_DIGITS, sql`m.direction = 'inbound'`, sql`m.message_type`)}
+              union all ${firstMessage(BY_PHONE, sql`m.direction = 'inbound'`, sql`m.message_type`, true)}
+              union all ${firstMessage(BY_DIGITS, sql`m.direction = 'inbound'`, sql`m.message_type`, true)}
             ) x order by x.created_at asc nulls last, x.id asc limit 1) as first_inbound,
            (select json_build_object('at', x.created_at, 'sentBy', x.sent_by) from (
               ${firstMessage(sql`m.lead_id = r.id`, OUTBOUND_SENT, sql`m.sent_by`)}
@@ -207,6 +211,7 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
     } : null,
     acceptedReferralAt: toIso(leadRow.accepted_referral_at),
     firstInboundAt: firstInbound ? toIso(firstInbound.at) : null,
+    firstInboundLegacy: firstInbound ? firstInbound.legacy === true : false,
     acceptedReferralCreatedLead: leadRow.accepted_referral_created_lead === true || leadRow.accepted_referral_created_lead === 't',
     hasAnyMessage: leadRow.has_any_message === true || leadRow.has_any_message === 't',
     hasInbound: Boolean(firstInbound),
