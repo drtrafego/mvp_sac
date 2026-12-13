@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
+import { GoogleSheetsSection } from '@/components/settings/GoogleSheetsSection'
 import { HealthFeaturesSection } from '@/components/settings/HealthFeaturesSection'
 import { HomeLayoutSection } from '@/components/settings/HomeLayoutSection'
 import { homeLayoutFromRow, type HomeLayout } from '@/lib/dashboard/home-layout'
@@ -1028,6 +1029,7 @@ function AparenciaSection() {
 export default function ConfiguracoesPage() {
   const router = useRouter()
   const [form, setForm] = useState<SettingsData>(defaults)
+  const [canManageIntegrations, setCanManageIntegrations] = useState(false)
   const [activeSettingsTab, setActiveSettingsTab] = useState<'geral' | 'saude'>('geral')
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -1055,6 +1057,7 @@ export default function ConfiguracoesPage() {
   const loadSettings = useCallback(async () => {
     const r = await fetch('/api/settings')
     const data = await r.json()
+    setCanManageIntegrations(r.ok && data.canManageIntegrations === true)
     setForm({
         companySlug: data.companySlug ?? '',
         webhookUrlToken: data.webhookUrlToken ?? null,
@@ -1783,6 +1786,9 @@ export default function ConfiguracoesPage() {
           <p className="text-micro text-fg-subtle max-w-[var(--w-form)]">No GA4: Administrador &gt; Fluxos de dados &gt; fluxo Web &gt; Measurement Protocol API secrets. O valor fica mascarado depois de salvo.</p>
         </div>
       </section>
+
+      {/* Planilhas Google (Meta Lead Ads) */}
+      {canManageIntegrations && <GoogleSheetsSection />}
 
       {form.whatsappProvider === 'uazapi' && (
         <section className="panel space-y-4 p-[var(--space-card)]">

@@ -10,6 +10,19 @@ import { parseSacObject, getCompanyPipelineStageIds, SacInputError } from '@/lib
 import { isInstagramInboxPlacement } from '@/lib/instagram-inbox-placement'
 import { homeLayoutFromRow, isHomeLayout } from '@/lib/dashboard/home-layout'
 
+async function canManageCompanyIntegrations(): Promise<boolean> {
+  const user = await getCurrentUser()
+  if (!user) return false
+  if (user.isAdmin) return true
+
+  try {
+    const { role } = await getCompanyAccess()
+    return roleSatisfies(role, 'admin')
+  } catch {
+    return false
+  }
+}
+
 /**
  * Token da barreira de webhooks, devolvido ao ADMIN DA EMPRESA (e ao admin da plataforma).
  *
@@ -22,19 +35,8 @@ import { homeLayoutFromRow, isHomeLayout } from '@/lib/dashboard/home-layout'
  * que o copiar consegue forjar webhook no slug de outra. Trocar por token por empresa
  * é a correção definitiva (não feita aqui). Membro comum NÃO recebe.
  */
-async function webhookTokenParaAdmin(): Promise<string | null> {
-  const user = await getCurrentUser()
-  if (!user) return null
-  let permitido = Boolean(user.isAdmin)
-  if (!permitido) {
-    try {
-      const access = await getCompanyAccess()
-      permitido = roleSatisfies(access.role, 'admin')
-    } catch {
-      permitido = false
-    }
-  }
-  if (!permitido) return null
+function webhookTokenParaAdmin(canManageIntegrations: boolean): string | null {
+  if (!canManageIntegrations) return null
   // Mesma resolução de checkWebhookToken (webhook-auth.ts): o segredo que o webhook de fato
   // aceita. Antes só lia RECUPERAVENDAS_WEBHOOK_SECRET e a URL exibida ao admin saía sem token
   // quando a variável em uso era SAC_WEBHOOK_SECRET.
@@ -112,7 +114,8 @@ function normalizeLegacyPageField(body: Record<string, unknown>): Record<string,
 
 export async function GET(): Promise<NextResponse> {
   const company = await requireCompany()
-  const webhookUrlToken = await webhookTokenParaAdmin()
+  const canManageIntegrations = await canManageCompanyIntegrations()
+  const webhookUrlToken = webhookTokenParaAdmin(canManageIntegrations)
   const [row] = await db.select().from(settings).where(eq(settings.companyId, company.id))
 
   if (!row) {
@@ -121,6 +124,7 @@ export async function GET(): Promise<NextResponse> {
       companySlug: company.slug,
       agentDisplayName: company.agentDisplayName ?? '',
       webhookUrlToken,
+      canManageIntegrations,
       sacFollowupStageIds: [],
       homeLayout: null,
       hotmartEnabled: true,
@@ -169,6 +173,7 @@ export async function GET(): Promise<NextResponse> {
     companySlug: company.slug,
     agentDisplayName: company.agentDisplayName ?? '',
     webhookUrlToken,
+    canManageIntegrations,
     metaWabaId: row.metaWabaId ?? '',
     metaAdsAccountId: row.metaAdsAccountId ?? '',
     metaPixelId: row.metaPixelId ?? '',

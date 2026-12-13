@@ -15,6 +15,14 @@
     {
       "path": "/api/cron",
       "schedule": "*/10 0-1,9-23 * * *"
+    },
+    {
+      "path": "/api/cron/resolve-ad-attribution",
+      "schedule": "*/10 0-1,9-23 * * *"
+    },
+    {
+      "path": "/api/cron/sync-sheets",
+      "schedule": "*/10 0-1,9-23 * * *"
     }
   ]
 }
