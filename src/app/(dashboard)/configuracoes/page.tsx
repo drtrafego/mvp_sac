@@ -1041,6 +1041,7 @@ export default function ConfiguracoesPage() {
   const [form, setForm] = useState<SettingsData>(defaults)
   const [loadedMetaLeadSettings, setLoadedMetaLeadSettings] = useState<MetaLeadSettings | null>(null)
   const [canManageIntegrations, setCanManageIntegrations] = useState(false)
+  const [sheetsCompanyId, setSheetsCompanyId] = useState<number | null>(null)
   const [activeSettingsTab, setActiveSettingsTab] = useState<'geral' | 'saude'>('geral')
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -1069,6 +1070,10 @@ export default function ConfiguracoesPage() {
     const r = await fetch('/api/settings')
     const data = await r.json()
     setCanManageIntegrations(r.ok && data.canManageIntegrations === true)
+    if (r.ok && typeof data.companyId === 'number') {
+      const companyId = data.companyId
+      setSheetsCompanyId(initialCompanyId => initialCompanyId ?? companyId)
+    }
     const metaLeadSettings = {
       metaLeadsPageId: data.metaLeadsPageId ?? '',
       metaLeadsPageAccessToken: data.metaLeadsPageAccessToken ?? '',
@@ -1812,7 +1817,7 @@ export default function ConfiguracoesPage() {
       </section>
 
       {/* Planilhas Google (Meta Lead Ads) */}
-      {canManageIntegrations && <GoogleSheetsSection />}
+      {canManageIntegrations && sheetsCompanyId !== null && <GoogleSheetsSection companyId={sheetsCompanyId} />}
 
       {form.whatsappProvider === 'uazapi' && (
         <section className="panel space-y-4 p-[var(--space-card)]">

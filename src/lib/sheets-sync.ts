@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import postgres from 'postgres'
-import { and, asc, eq, inArray, sql, type SQLWrapper } from 'drizzle-orm'
+import { and, asc, eq, inArray, ne, exists, sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import {
   companyPauseSwitches,
@@ -9,7 +9,8 @@ import {
   sheetsIntegrations,
   syncCursors,
 } from '@/lib/db/schema'
-import { extractSpreadsheetId, fetchSheetData, getSpreadsheetMeta } from '@/lib/google-sheets'
+import { extractSpreadsheetId, fetchSheetData, getSpreadsheetMeta, GoogleSheetsError } from '@/lib/google-sheets'
+import { SHEET_SHARING_REQUIRED } from '@/lib/sheets-messages'
 import { formatBrazilianPhone } from '@/lib/phone'
 import { canonicalUazapiPhone, phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
 import { pauseFieldsFromSwitch, pickBlockingSwitch, isPauseSwitchScope, type PauseSwitchState } from '@/lib/bot-pause'
@@ -19,9 +20,11 @@ export const CRON_SYNC_SHEETS_ADVISORY_LOCK_KEY = 77422003
 export const SHEETS_CRON_BUDGET_MS = 45_000
 export const SHEET_ACCESS_CONFLICT = 'Planilha indisponível para esta integração.'
 export const SHEET_ACCESS_DENIED = 'Planilha ainda não liberada pelo administrador do sistema.'
+export const SHEET_LINKED_TO_ANOTHER_COMPANY = 'Essa planilha já está vinculada a outra empresa'
 const ROWS_PER_BATCH = 100
 const CURSOR_SOURCE = 'google_sheets'
 const SHEET_RANGE_COLUMNS = 'A:ZZ'
+const SHEETS_REGISTRATION_LOCK_NAMESPACE = 77423
 
 export const META_TECHNICAL = new Set<string>([
   'id',
@@ -322,7 +325,9 @@ function normalizeSheetPhone(raw: string | null): string | null {
   return phone.length >= 7 ? phone : null
 }
 
-const SYNC_ERROR_CLASSES = ['erro de banco', 'planilha inacessível', 'linha inválida', SHEET_ACCESS_DENIED] as const
+const SYNC_ERROR_CLASSES = [
+  'erro de banco', 'planilha inacessível', 'linha inválida', SHEET_ACCESS_DENIED, SHEET_SHARING_REQUIRED,
+] as const
 type SyncErrorClass = typeof SYNC_ERROR_CLASSES[number]
 
 // Never propagate exception text or parameters, including legacy errors saved in the database.
@@ -331,31 +336,89 @@ export function sanitizeSyncError(value: unknown, fallback: SyncErrorClass = 'er
   return known ?? fallback
 }
 
-export function authorizedSpreadsheetIds(companyId: number): Set<string> {
-  const own = new Set<string>()
-  const foreign = new Set<string>()
+function spreadsheetVetoes(): ((companyId: number, spreadsheetId: string) => boolean) {
+  const companiesBySheet = new Map<string, Set<string>>()
   try {
-    const map: unknown = JSON.parse(process.env.GOOGLE_SHEETS_COMPANY_MAP ?? '{}')
-    if (!map || typeof map !== 'object' || Array.isArray(map)) return own
+    const map: unknown = JSON.parse(process.env.GOOGLE_SHEETS_COMPANY_MAP?.trim() || '{}')
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return () => true
 
     for (const [company, ids] of Object.entries(map)) {
-      if (!/^[1-9]\d*$/.test(company) || !Array.isArray(ids)) return new Set()
-      const target = company === String(companyId) ? own : foreign
+      if (!/^[1-9]\d*$/.test(company) || !Array.isArray(ids)) return () => true
       for (const id of ids) {
-        if (typeof id !== 'string' || extractSpreadsheetId(id) !== id) return new Set()
-        target.add(id)
+        if (typeof id !== 'string' || extractSpreadsheetId(id) !== id) return () => true
+        const companies = companiesBySheet.get(id) ?? new Set<string>()
+        companies.add(company)
+        companiesBySheet.set(id, companies)
       }
     }
   } catch {
-    return new Set()
+    return () => true
   }
-  // Um arquivo inteiro precisa ter um único dono, inclusive quando o mapa é editado.
-  for (const id of foreign) own.delete(id)
-  return own
+  return (companyId, spreadsheetId) => {
+    const companies = companiesBySheet.get(spreadsheetId)
+    return !!companies && (companies.size > 1 || !companies.has(String(companyId)))
+  }
 }
 
-export function isSpreadsheetAuthorized(companyId: number, spreadsheetId: string): boolean {
-  return authorizedSpreadsheetIds(companyId).has(spreadsheetId)
+export async function loadSheetIntegrations(
+  scope: SQL | undefined,
+  orderBy: SQL[] = [],
+  dbClient = db,
+) {
+  // Inclui vínculos pausados e abas de todas as empresas para determinar o dono do arquivo.
+  // A promoção pelo menor ID só vale para duplicatas entre empresas anteriores ao bloqueio com HTTP 409.
+  const owners = dbClient.selectDistinctOn([sheetsIntegrations.spreadsheetId], {
+    spreadsheetId: sheetsIntegrations.spreadsheetId,
+    companyId: sheetsIntegrations.companyId,
+  }).from(sheetsIntegrations).orderBy(sheetsIntegrations.spreadsheetId, sheetsIntegrations.id).as('sheet_owners')
+  const rows = await dbClient.select({ integration: sheetsIntegrations, ownerCompanyId: owners.companyId })
+    .from(sheetsIntegrations)
+    .innerJoin(owners, eq(owners.spreadsheetId, sheetsIntegrations.spreadsheetId))
+    .where(scope)
+    .orderBy(...orderBy)
+  const vetoes = spreadsheetVetoes()
+  return rows.map(({ integration, ownerCompanyId }) => ({
+    integration,
+    allowed: ownerCompanyId === integration.companyId && !vetoes(integration.companyId, integration.spreadsheetId),
+  }))
+}
+
+export async function isSpreadsheetAuthorized(companyId: number, spreadsheetId: string): Promise<boolean> {
+  const [link] = await loadSheetIntegrations(and(
+    eq(sheetsIntegrations.companyId, companyId), eq(sheetsIntegrations.spreadsheetId, spreadsheetId),
+  ))
+  return link?.allowed ?? false
+}
+
+export async function registerSheetIntegration(companyId: number, spreadsheetId: string, sheetName: string | null) {
+  const foreignLink = exists(db.select({ id: sheetsIntegrations.id }).from(sheetsIntegrations).where(and(
+    eq(sheetsIntegrations.spreadsheetId, spreadsheetId), ne(sheetsIntegrations.companyId, companyId),
+  )))
+  const vetoed = spreadsheetVetoes()(companyId, spreadsheetId)
+  // O segundo comando da transação lê o vínculo confirmado pelo cadastro anterior após obter o lock.
+  const [, result] = await db.batch([
+    db.execute(sql`select pg_advisory_xact_lock(${SHEETS_REGISTRATION_LOCK_NAMESPACE}, hashtext(${spreadsheetId}))`),
+    db.execute<{ conflict: boolean; id: number | null }>(sql`
+      with registered as (
+        insert into ${sheetsIntegrations} (company_id, spreadsheet_id, sheet_name)
+        select ${companyId}::integer, ${spreadsheetId}::text, ${sheetName}::text
+        where not ${foreignLink} and not ${vetoed}::boolean
+        on conflict do nothing
+        returning id
+      )
+      select ${foreignLink} as conflict, (select id from registered) as id
+    `),
+  ])
+  const { conflict, id } = result.rows[0]
+  if (conflict) return { error: SHEET_LINKED_TO_ANOTHER_COMPANY, status: 409 } as const
+  if (vetoed) return { error: SHEET_ACCESS_DENIED, status: 403 } as const
+  if (id === null) return { error: SHEET_ACCESS_CONFLICT, status: 409 } as const
+
+  const [link] = await db.select().from(sheetsIntegrations).where(and(
+    eq(sheetsIntegrations.id, id), eq(sheetsIntegrations.companyId, companyId),
+  ))
+  if (!link) return { error: SHEET_ACCESS_CONFLICT, status: 409 } as const
+  return { integration: link }
 }
 
 function conflictMessage(count: number): string {
@@ -364,7 +427,7 @@ function conflictMessage(count: number): string {
 
 export function publicSheetIntegration(
   integration: SheetsIntegrationRow,
-  allowed = isSpreadsheetAuthorized(integration.companyId, integration.spreadsheetId),
+  allowed: boolean,
 ) {
   if (!allowed) {
     return {
@@ -817,6 +880,7 @@ async function saveSyncError(
 export async function syncSingleIntegration(
   integration: SheetsIntegrationRow,
   deps: SyncDependencies = {},
+  allowed?: boolean,
 ): Promise<SheetSyncResult> {
   const dbClient = deps.dbClient ?? db
   const fetchFn = deps.fetchSheetDataFn ?? fetchSheetData
@@ -845,7 +909,10 @@ export async function syncSingleIntegration(
   }
 
   try {
-    if (!isSpreadsheetAuthorized(integration.companyId, integration.spreadsheetId)) {
+    const authorized = allowed ?? (await loadSheetIntegrations(and(
+      integrationScope(integration), eq(sheetsIntegrations.spreadsheetId, integration.spreadsheetId),
+    ), [], dbClient))[0]?.allowed
+    if (!authorized) {
       await saveSyncError(dbClient, integration, SHEET_ACCESS_DENIED, now())
       return { ...result(), ok: false, status: 403, error: SHEET_ACCESS_DENIED }
     }
@@ -910,7 +977,9 @@ export async function syncSingleIntegration(
         errorClass = 'erro de banco'
       }
     }
-    const safeError = sanitizeSyncError(error, errorClass)
+    const fallback = errorClass === 'planilha inacessível' && error instanceof GoogleSheetsError && error.statusCode === 403
+      ? SHEET_SHARING_REQUIRED : errorClass
+    const safeError = sanitizeSyncError(error, fallback)
     console.error('[sheets-sync] Falha ao sincronizar planilha', safeError)
     if (nextRow > checkpointRow) {
       await save('partial').catch(checkpointError => {
@@ -927,17 +996,21 @@ export async function syncCompanyIntegrations(
   deps: SyncDependencies = {},
 ): Promise<SheetSyncResult> {
   const dbClient = deps.dbClient ?? db
-  const integrations = await dbClient.select().from(sheetsIntegrations)
-    .where(and(eq(sheetsIntegrations.companyId, companyId), eq(sheetsIntegrations.isActive, true)))
-    .orderBy(sql`${sheetsIntegrations.lastSyncedAt} ASC NULLS FIRST`, asc(sheetsIntegrations.id))
+  const links = await loadSheetIntegrations(eq(sheetsIntegrations.companyId, companyId), [
+    sql`${sheetsIntegrations.lastSyncedAt} ASC NULLS FIRST`, asc(sheetsIntegrations.id),
+  ], dbClient)
   const result: SheetSyncResult = { ok: true, created: 0, skipped: 0, conflicts: 0, total: 0 }
+  if (!links.some(link => link.allowed)) {
+    return { ...result, ok: false, status: 403, error: SHEET_ACCESS_DENIED }
+  }
 
-  for (const integration of integrations) {
+  for (const { integration, allowed } of links) {
+    if (!integration.isActive) continue
     if (deps.deadlineMs !== undefined && (deps.now?.().getTime() ?? Date.now()) >= deps.deadlineMs) {
       result.partial = true
       break
     }
-    const res = await syncSingleIntegration(integration, deps)
+    const res = await syncSingleIntegration(integration, deps, allowed)
     result.created += res.created
     result.skipped += res.skipped
     result.conflicts += res.conflicts
@@ -1000,11 +1073,9 @@ export async function runSheetsSyncCron(
   const budgetMs = Math.max(1, Math.floor(options.budgetMs ?? SHEETS_CRON_BUDGET_MS))
   const deadlineMs = options.deadlineMs ?? nowFn().getTime() + budgetMs
 
-  const activeIntegrations = await dbClient
-    .select()
-    .from(sheetsIntegrations)
-    .where(eq(sheetsIntegrations.isActive, true))
-    .orderBy(sql`${sheetsIntegrations.lastSyncedAt} ASC NULLS FIRST`, asc(sheetsIntegrations.id))
+  const activeIntegrations = await loadSheetIntegrations(eq(sheetsIntegrations.isActive, true), [
+    sql`${sheetsIntegrations.lastSyncedAt} ASC NULLS FIRST`, asc(sheetsIntegrations.id),
+  ], dbClient)
 
   let processed = 0
   let succeeded = 0
@@ -1015,7 +1086,7 @@ export async function runSheetsSyncCron(
   let totalRows = 0
   let pending = 0
 
-  for (const integration of activeIntegrations) {
+  for (const { integration, allowed } of activeIntegrations) {
     if (nowFn().getTime() >= deadlineMs) break
 
     const res = await syncSingleIntegration(integration, {
@@ -1023,7 +1094,7 @@ export async function runSheetsSyncCron(
       fetchSheetDataFn: options.fetchSheetDataFn,
       now: nowFn,
       deadlineMs,
-    })
+    }, allowed)
 
     processed += 1
     if (res.partial) pending += 1

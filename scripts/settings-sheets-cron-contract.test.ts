@@ -9,10 +9,12 @@ import path from 'node:path'
 import { describe, test } from 'node:test'
 import { compileFunction } from 'node:vm'
 import { isValidElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
 
 const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 const SETTINGS_PAGE = 'src/app/(dashboard)/configuracoes/page.tsx'
+const SHEETS_SECTION = 'src/components/settings/GoogleSheetsSection.tsx'
 
 interface VercelCronEntry {
   path: string
@@ -204,19 +206,19 @@ describe('Fatia 7 — Contrato de integração do GoogleSheetsSection em /config
 
     assert.match(
       pageSource,
-      /<GoogleSheetsSection\s*\/>/,
-      'configuracoes/page.tsx precisa renderizar <GoogleSheetsSection />',
+      /<GoogleSheetsSection\s+companyId=\{sheetsCompanyId\}\s*\/>/,
+      'configuracoes/page.tsx precisa renderizar GoogleSheetsSection com a empresa carregada',
     )
 
     // Renderizado dentro da aba Geral, na área de integrações de tráfego/captação (após Google Analytics 4).
     const generalTabStart = pageSource.indexOf("activeSettingsTab === 'saude'")
     const ga4Index = pageSource.indexOf('Google Analytics 4')
-    const sheetsRenderIndex = pageSource.indexOf('<GoogleSheetsSection />')
+    const sheetsRenderIndex = pageSource.indexOf('<GoogleSheetsSection ')
     assert.ok(generalTabStart !== -1, 'aba Geral precisa existir em configuracoes/page.tsx')
     assert.ok(ga4Index > generalTabStart, 'seção Google Analytics 4 precisa estar dentro da aba Geral')
     assert.ok(
       sheetsRenderIndex > ga4Index,
-      '<GoogleSheetsSection /> precisa ser renderizado na aba Geral após Google Analytics 4',
+      'GoogleSheetsSection precisa ser renderizado na aba Geral após Google Analytics 4',
     )
 
     // Carregamento próprio: a página principal não bloqueia loadSettings com fetch de /api/settings/sheets.
@@ -255,7 +257,7 @@ describe('Fatia 7 — Contrato de integração do GoogleSheetsSection em /config
           useState(initial: unknown) {
             const index = stateIndex++
             if (!(index in state)) state[index] = initial
-            return [state[index], (value: unknown) => { state[index] = value }]
+            return [state[index], (value: unknown) => { state[index] = typeof value === 'function' ? value(state[index]) : value }]
           },
           useEffect: (effect: () => void) => { effects.push(effect) },
           useCallback: (callback: () => Promise<unknown>) => () => {
@@ -287,11 +289,63 @@ describe('Fatia 7 — Contrato de integração do GoogleSheetsSection em /config
   }
 
   test('GoogleSheetsSection carrega /api/settings/sheets por conta própria e a rota exige role admin', () => {
-    const componentSource = readRepoFile('src/components/settings/GoogleSheetsSection.tsx')
+    const componentSource = readRepoFile(SHEETS_SECTION)
     assert.match(componentSource, /export\s+function\s+GoogleSheetsSection\s*\(/)
     assert.match(componentSource, /fetch\(['"]\/api\/settings\/sheets['"]/)
 
     const sheetsRouteSource = readRepoFile('src/app/api/settings/sheets/route.ts')
     assert.match(sheetsRouteSource, /requireCompanyRole\(['"]admin['"]\)/)
+  })
+
+  test('GoogleSheetsSection reserva cadastro, teste e remoção para a plataforma', async () => {
+    for (const canManageLinks of [false, true]) {
+      const state: unknown[] = []
+      let stateIndex = 0
+      let load!: () => Promise<void>
+      let companyId = 1
+      const { GoogleSheetsSection } = loadTestModule<typeof import('../src/components/settings/GoogleSheetsSection')>(SHEETS_SECTION, {
+        react: {
+          useState(initial: unknown) {
+            const index = stateIndex++
+            if (!(index in state)) state[index] = initial
+            return [state[index], (value: unknown) => { state[index] = value }]
+          },
+          useEffect: () => {},
+          useCallback: (callback: () => Promise<void>) => { load = callback; return callback },
+        },
+      }, async url => {
+        assert.equal(url, '/api/settings/sheets')
+        return Response.json({
+          companyId,
+          canManageLinks,
+          configured: true,
+          integrations: [{ id: 1, spreadsheetId: 'id-ficticio', title: 'Planilha própria', isActive: true }],
+        })
+      })
+
+      const render = () => {
+        stateIndex = 0
+        return renderToStaticMarkup(GoogleSheetsSection({ companyId: 1 }))
+      }
+      assert.doesNotMatch(render(), /<form/)
+      await load()
+      const html = render()
+      assert.match(html, /Planilha própria/)
+      assert.match(html, /Sincronizar agora/)
+      assert.match(html, /Pausar planilha/)
+      for (const pattern of [/<form/, /Testar conexão/, /Remover planilha/]) {
+        if (canManageLinks) assert.match(html, pattern)
+        else assert.doesNotMatch(html, pattern)
+      }
+      const requestLink = /Pedir ao administrador da plataforma para vincular a planilha/
+      if (canManageLinks) assert.doesNotMatch(html, requestLink)
+      else assert.match(html, requestLink)
+
+      companyId = 2
+      await load()
+      const stale = render()
+      assert.match(stale, /A empresa selecionada mudou\. Recarregue a página e tente de novo\./)
+      assert.doesNotMatch(stale, /<form|Testar conexão|Remover planilha/)
+    }
   })
 })

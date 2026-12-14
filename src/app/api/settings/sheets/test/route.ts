@@ -6,6 +6,7 @@ import {
   GoogleSheetsError,
   isGoogleSheetsConfigured,
 } from '@/lib/google-sheets'
+import { SHEET_SHARING_REQUIRED, SHEETS_COMPANY_CHANGED } from '@/lib/sheets-messages'
 import {
   buildSheetRange, isSpreadsheetAuthorized, mappedSheetHeaders, parseSheetRows, sanitizeSyncError,
   SHEET_ACCESS_DENIED,
@@ -15,13 +16,16 @@ export const dynamic = 'force-dynamic'
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
-    const { company } = await requireCompanyRole('admin')
+    const { company } = await requireCompanyRole('platform_admin')
 
-    const raw: unknown = await req.json().catch(() => null)
+    const raw: unknown = req.body === null ? {} : await req.json().catch(() => null)
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return NextResponse.json({ ok: false, error: 'Envie o link ou ID da planilha para testar.' }, { status: 400 })
     }
     const body = raw as Record<string, unknown>
+    if (body.companyId !== company.id) {
+      return NextResponse.json({ ok: false, error: SHEETS_COMPANY_CHANGED }, { status: 409 })
+    }
 
     if (typeof body.spreadsheetUrl !== 'string' || !body.spreadsheetUrl.trim()) {
       return NextResponse.json({ ok: false, error: 'Informe o link ou ID da planilha do Google Sheets.' }, { status: 400 })
@@ -37,7 +41,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         ? body.sheetName.trim()
         : null
 
-    if (!isSpreadsheetAuthorized(company.id, spreadsheetId)) {
+    if (!await isSpreadsheetAuthorized(company.id, spreadsheetId)) {
       return NextResponse.json({ ok: false, error: SHEET_ACCESS_DENIED }, { status: 403 })
     }
 
@@ -62,13 +66,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ error: 'Não autenticado.' }, { status: 401 })
     }
     if (error instanceof ForbiddenError) {
-      return forbiddenResponse('Apenas administradores da empresa podem testar conexões de planilha.')
+      return forbiddenResponse('Apenas administradores da plataforma podem testar conexões de planilha.')
     }
     if (error instanceof GoogleSheetsError) {
       switch (error.statusCode) {
         case 403:
           return NextResponse.json({
-            ok: false, error: 'Compartilhe a planilha como Leitor com a conta de serviço exibida nas configurações.',
+            ok: false, error: SHEET_SHARING_REQUIRED,
           }, { status: 403 })
         case 400:
           return NextResponse.json({ ok: false, error: 'Verifique o nome da aba.' }, { status: 400 })

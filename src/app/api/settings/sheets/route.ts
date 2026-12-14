@@ -9,13 +9,12 @@ import {
   getSpreadsheetMeta,
   isGoogleSheetsConfigured,
 } from '@/lib/google-sheets'
+import { SHEETS_COMPANY_CHANGED } from '@/lib/sheets-messages'
 import {
-  authorizedSpreadsheetIds,
-  isSpreadsheetAuthorized,
+  loadSheetIntegrations,
   publicSheetIntegration,
+  registerSheetIntegration,
   sanitizeSyncError,
-  SHEET_ACCESS_CONFLICT,
-  SHEET_ACCESS_DENIED,
 } from '@/lib/sheets-sync'
 
 export const dynamic = 'force-dynamic'
@@ -32,18 +31,17 @@ function normalizeSheetName(raw: unknown): { ok: true; value: string | null } | 
 export async function GET(): Promise<NextResponse> {
   try {
     const { company, role } = await requireCompanyRole('admin')
-    const integrations = await db
-      .select()
-      .from(sheetsIntegrations)
-      .where(eq(sheetsIntegrations.companyId, company.id))
-      .orderBy(desc(sheetsIntegrations.createdAt), desc(sheetsIntegrations.id))
+    const integrations = await loadSheetIntegrations(eq(sheetsIntegrations.companyId, company.id), [
+      desc(sheetsIntegrations.createdAt), desc(sheetsIntegrations.id),
+    ])
 
-    const authorizedIds = authorizedSpreadsheetIds(company.id)
     return NextResponse.json({
+      companyId: company.id,
+      canManageLinks: role === 'platform_admin',
       serviceAccountEmail: role === 'admin' ? getSheetsServiceAccountEmail() : null,
       configured: isGoogleSheetsConfigured(),
-      hasAuthorizedSpreadsheets: authorizedIds.size > 0,
-      integrations: integrations.map(item => publicSheetIntegration(item, authorizedIds.has(item.spreadsheetId))),
+      hasAuthorizedSpreadsheets: integrations.some(link => link.allowed),
+      integrations: integrations.map(({ integration, allowed }) => publicSheetIntegration(integration, allowed)),
     })
   } catch (error) {
     if (error instanceof AuthError) {
@@ -59,12 +57,16 @@ export async function GET(): Promise<NextResponse> {
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
-    const { company } = await requireCompanyRole('admin')
-    const raw: unknown = await req.json().catch(() => null)
+    // O cadastro pela plataforma autoriza o vínculo. Excluir e recadastrar também é decisão dela.
+    const { company } = await requireCompanyRole('platform_admin')
+    const raw: unknown = req.body === null ? {} : await req.json().catch(() => null)
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return NextResponse.json({ error: 'Envie os dados da planilha.' }, { status: 400 })
     }
     const body = raw as Record<string, unknown>
+    if (body.companyId !== company.id) {
+      return NextResponse.json({ error: SHEETS_COMPANY_CHANGED }, { status: 409 })
+    }
 
     if (typeof body.spreadsheetUrl !== 'string' || !body.spreadsheetUrl.trim()) {
       return NextResponse.json({ error: 'Informe o link ou ID da planilha do Google Sheets.' }, { status: 400 })
@@ -79,17 +81,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (!sheetNameRes.ok) {
       return NextResponse.json({ error: sheetNameRes.error }, { status: 400 })
     }
-    const sheetName = sheetNameRes.value
-    if (!isSpreadsheetAuthorized(company.id, spreadsheetId)) {
-      return NextResponse.json({ error: SHEET_ACCESS_DENIED }, { status: 403 })
-    }
-
-    const [integration] = await db.insert(sheetsIntegrations)
-      .values({ companyId: company.id, spreadsheetId, sheetName })
-      .onConflictDoNothing()
-      .returning()
+    const { integration, error, status } = await registerSheetIntegration(company.id, spreadsheetId, sheetNameRes.value)
     if (!integration) {
-      return NextResponse.json({ error: SHEET_ACCESS_CONFLICT }, { status: 409 })
+      return NextResponse.json({ error }, { status })
     }
 
     if (isGoogleSheetsConfigured()) {
@@ -102,13 +96,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       }
     }
 
-    return NextResponse.json({ ok: true, integration: publicSheetIntegration(integration) }, { status: 201 })
+    return NextResponse.json({ ok: true, integration: publicSheetIntegration(integration, true) }, { status: 201 })
   } catch (error) {
     if (error instanceof AuthError) {
       return NextResponse.json({ error: 'Não autenticado.' }, { status: 401 })
     }
     if (error instanceof ForbiddenError) {
-      return forbiddenResponse('Apenas administradores da empresa podem adicionar planilhas Google.')
+      return forbiddenResponse('Apenas administradores da plataforma podem vincular planilhas Google.')
     }
     console.error('[settings/sheets POST]', sanitizeSyncError(error))
     return NextResponse.json({ error: 'Não foi possível salvar a integração de planilha.' }, { status: 500 })

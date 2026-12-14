@@ -155,7 +155,7 @@ async function syncSheetRows(rows: string[][]) {
 }
 
 before(async () => {
-  process.env.GOOGLE_SHEETS_COMPANY_MAP = JSON.stringify({ [COMPANY_1]: [SHEET_ID_1] })
+  delete process.env.GOOGLE_SHEETS_COMPANY_MAP
   fixture = await createSacTestDatabase([
     schema.companies,
     schema.settings,

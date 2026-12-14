@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
+import { SHEET_SHARING_REQUIRED, SHEETS_COMPANY_CHANGED } from '@/lib/sheets-messages'
 
 interface SheetsIntegrationItem {
   id: number
@@ -40,6 +41,8 @@ interface TestPreviewResult {
   cabecalhosMapeados: string[]
 }
 
+type TestResult = { id: number } & ({ error: string } | { preview: TestPreviewResult })
+
 const HEADER_LABELS: Record<string, string> = {
   name: 'Nome', firstName: 'Primeiro nome', lastName: 'Sobrenome', phone: 'Telefone',
   email: 'E-mail', company: 'Empresa', jobTitle: 'Cargo',
@@ -55,10 +58,10 @@ function formatDateTime(value: string | null): string {
   }).format(date)
 }
 
-export function GoogleSheetsSection() {
+export function GoogleSheetsSection({ companyId }: { companyId: number }) {
   const [loading, setLoading] = useState(true)
   const [configured, setConfigured] = useState(false)
-  const [hasAuthorizedSpreadsheets, setHasAuthorizedSpreadsheets] = useState(false)
+  const [canManageLinks, setCanManageLinks] = useState(false)
   const [serviceAccountEmail, setServiceAccountEmail] = useState<string | null>(null)
   const [integrations, setIntegrations] = useState<SheetsIntegrationItem[]>([])
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -68,9 +71,6 @@ export function GoogleSheetsSection() {
   // Formulário de nova planilha
   const [spreadsheetUrl, setSpreadsheetUrl] = useState('')
   const [sheetName, setSheetName] = useState('')
-  const [testing, setTesting] = useState(false)
-  const [testError, setTestError] = useState<string | null>(null)
-  const [testPreview, setTestPreview] = useState<TestPreviewResult | null>(null)
   const [adding, setAdding] = useState(false)
   const [formFeedback, setFormFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
 
@@ -80,6 +80,8 @@ export function GoogleSheetsSection() {
   const [togglingId, setTogglingId] = useState<number | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null)
   const [deletingId, setDeletingId] = useState<number | null>(null)
+  const [testingId, setTestingId] = useState<number | null>(null)
+  const [testResult, setTestResult] = useState<TestResult | null>(null)
   const [actionFeedback, setActionFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
 
   const load = useCallback(async () => {
@@ -90,16 +92,20 @@ export function GoogleSheetsSection() {
       if (!res.ok) {
         throw new Error(data.error || 'Falha ao carregar planilhas Google.')
       }
+      if (data.companyId !== companyId) {
+        throw new Error(SHEETS_COMPANY_CHANGED)
+      }
       setServiceAccountEmail(data.serviceAccountEmail ?? null)
       setConfigured(Boolean(data.configured))
-      setHasAuthorizedSpreadsheets(Boolean(data.hasAuthorizedSpreadsheets))
+      setCanManageLinks(data.canManageLinks === true)
       setIntegrations(Array.isArray(data.integrations) ? data.integrations : [])
     } catch (err) {
+      setCanManageLinks(false)
       setLoadError(err instanceof Error ? err.message : 'Falha ao carregar planilhas Google.')
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [companyId])
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0)
@@ -117,43 +123,47 @@ export function GoogleSheetsSection() {
     }
   }
 
-  const handleTestConnection = async () => {
-    setTestError(null)
-    setTestPreview(null)
-    setFormFeedback(null)
-    if (!spreadsheetUrl.trim()) {
-      setTestError('Informe o link ou ID da planilha antes de testar.')
-      return
-    }
-    setTesting(true)
+  const sheetError = (message: string) => message === SHEET_SHARING_REQUIRED && serviceAccountEmail
+    ? `Compartilhe a planilha como Leitor com ${serviceAccountEmail}.`
+    : message
+
+  const handleTestConnection = async (integration: SheetsIntegrationItem) => {
+    setTestResult(null)
+    setTestingId(integration.id)
     try {
       const res = await fetch('/api/settings/sheets/test', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          spreadsheetUrl: spreadsheetUrl.trim(),
-          sheetName: sheetName.trim() || undefined,
+          companyId,
+          spreadsheetUrl: integration.spreadsheetId,
+          sheetName: integration.sheetName,
         }),
       })
       const data = await res.json()
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'Não foi possível testar a conexão com a planilha.')
       }
-      setTestPreview({
-        leadsEncontrados: Number(data.leadsEncontrados) || 0,
-        cabecalhosMapeados: Array.isArray(data.cabecalhosMapeados) ? data.cabecalhosMapeados : [],
+      setTestResult({
+        id: integration.id,
+        preview: {
+          leadsEncontrados: Number(data.leadsEncontrados) || 0,
+          cabecalhosMapeados: Array.isArray(data.cabecalhosMapeados) ? data.cabecalhosMapeados : [],
+        },
       })
     } catch (err) {
-      setTestError(err instanceof Error ? err.message : 'Não foi possível testar a conexão com a planilha.')
+      setTestResult({
+        id: integration.id,
+        error: err instanceof Error ? err.message : 'Não foi possível testar a conexão com a planilha.',
+      })
     } finally {
-      setTesting(false)
+      setTestingId(null)
     }
   }
 
   const handleAddSpreadsheet = async (e: React.FormEvent) => {
     e.preventDefault()
     setFormFeedback(null)
-    setTestError(null)
     if (!spreadsheetUrl.trim()) {
       setFormFeedback({ kind: 'error', text: 'Informe o link ou ID da planilha do Google Sheets.' })
       return
@@ -164,6 +174,7 @@ export function GoogleSheetsSection() {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
+          companyId,
           spreadsheetUrl: spreadsheetUrl.trim(),
           sheetName: sheetName.trim() || undefined,
         }),
@@ -174,7 +185,6 @@ export function GoogleSheetsSection() {
       }
       setSpreadsheetUrl('')
       setSheetName('')
-      setTestPreview(null)
       setFormFeedback({ kind: 'success', text: 'Planilha adicionada com sucesso.' })
       await load()
     } catch (err) {
@@ -196,7 +206,7 @@ export function GoogleSheetsSection() {
       const res = await fetch('/api/settings/sheets/sync', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(integrationId !== undefined ? { integrationId } : {}),
+        body: JSON.stringify({ companyId, integrationId }),
       })
       const data = await res.json()
       if (!res.ok) {
@@ -260,6 +270,8 @@ export function GoogleSheetsSection() {
     try {
       const res = await fetch(`/api/settings/sheets/${integrationId}`, {
         method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ companyId }),
       })
       const data = await res.json()
       if (!res.ok || !data.ok) {
@@ -281,7 +293,7 @@ export function GoogleSheetsSection() {
     }
   }
 
-  const hasActiveIntegrations = integrations.some(item => item.isActive)
+  const hasActiveIntegrations = integrations.some(item => item.isActive && item.spreadsheetId)
 
   return (
     <section className="space-y-4" aria-labelledby="google-sheets-section-title">
@@ -354,12 +366,6 @@ export function GoogleSheetsSection() {
           </div>
         ) : null}
 
-        {!loading && !loadError && !hasAuthorizedSpreadsheets && (
-          <p className="rounded-[var(--r-md)] border border-amber-500/25 bg-amber-500/10 p-3 text-micro text-amber-300">
-            Planilha ainda não liberada pelo administrador do sistema.
-          </p>
-        )}
-
         {loadError && (
           <div className="rounded-[var(--r-md)] border border-rose-500/20 bg-rose-500/10 p-3 text-micro text-rose-300">
             {loadError}
@@ -374,7 +380,7 @@ export function GoogleSheetsSection() {
                 : 'rounded-[var(--r-md)] border border-rose-500/20 bg-rose-500/10 p-3 text-micro text-rose-300'
             }
           >
-            {actionFeedback.text}
+            {sheetError(actionFeedback.text)}
           </div>
         )}
       </div>
@@ -387,7 +393,7 @@ export function GoogleSheetsSection() {
 
         {!loading && integrations.length === 0 ? (
           <p className="rounded-[var(--r-md)] border border-line-subtle bg-surface-inset p-4 text-center text-micro text-fg-subtle">
-            Nenhuma planilha conectada ainda. Adicione uma planilha abaixo para começar.
+            Nenhuma planilha conectada.
           </p>
         ) : (
           <div className="space-y-3">
@@ -395,6 +401,7 @@ export function GoogleSheetsSection() {
               const sheetUrl = item.spreadsheetId ? `https://docs.google.com/spreadsheets/d/${item.spreadsheetId}` : null
               const isSyncingThis = syncingId === item.id || syncingAll
               const isConfirmingDelete = confirmDeleteId === item.id
+              const connectionTest = testResult?.id === item.id ? testResult : null
 
               return (
                 <div
@@ -441,12 +448,26 @@ export function GoogleSheetsSection() {
                         <span>{item.isActive ? 'Ativa' : 'Pausada'}</span>
                       </label>
 
+                      {canManageLinks && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="gap-1.5"
+                          disabled={!sheetUrl || !configured || testingId !== null}
+                          onClick={() => void handleTestConnection(item)}
+                        >
+                          {testingId === item.id ? <Loader2 size={13} className="animate-spin" /> : <SearchCheck size={13} />}
+                          Testar conexão
+                        </Button>
+                      )}
+
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
                         className="gap-1.5"
-                        disabled={isSyncingThis}
+                        disabled={!sheetUrl || isSyncingThis}
                         onClick={() => void handleSync(item.id)}
                       >
                         {isSyncingThis ? (
@@ -457,7 +478,7 @@ export function GoogleSheetsSection() {
                         Sincronizar agora
                       </Button>
 
-                      {isConfirmingDelete ? (
+                      {canManageLinks && (isConfirmingDelete ? (
                         <div className="inline-flex items-center gap-1.5">
                           <Button
                             type="button"
@@ -493,7 +514,7 @@ export function GoogleSheetsSection() {
                           <Trash2 size={14} />
                           <span className="sr-only">Remover planilha</span>
                         </Button>
-                      )}
+                      ))}
                     </div>
                   </div>
 
@@ -521,10 +542,27 @@ export function GoogleSheetsSection() {
                     <div className="flex items-start gap-1.5 rounded-[var(--r-sm)] border border-rose-500/20 bg-rose-500/10 p-2.5 text-micro text-rose-300">
                       <XCircle size={14} className="mt-0.5 shrink-0" />
                       <span className="break-words">
-                        {item.lastSyncError || 'Erro na última sincronização.'}
+                        {sheetError(item.lastSyncError || 'Erro na última sincronização.')}
                       </span>
                     </div>
                   )}
+
+                  {sheetUrl && connectionTest && ('error' in connectionTest ? (
+                    <p className="rounded-[var(--r-sm)] border border-rose-500/20 bg-rose-500/10 p-2.5 text-micro text-rose-300" role="alert">
+                      {sheetError(connectionTest.error)}
+                    </p>
+                  ) : (
+                    <div className="rounded-[var(--r-md)] border border-line-subtle p-3 space-y-2" role="status">
+                      <p className="text-body text-fg">
+                        Conexão validada. {connectionTest.preview.leadsEncontrados} lead(s) válido(s) encontrado(s).
+                      </p>
+                      {connectionTest.preview.cabecalhosMapeados.length > 0 && (
+                        <p className="text-micro text-fg-subtle">
+                          Cabeçalhos mapeados · {connectionTest.preview.cabecalhosMapeados.map(field => HEADER_LABELS[field] ?? field).join(', ')}
+                        </p>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )
             })}
@@ -532,93 +570,68 @@ export function GoogleSheetsSection() {
         )}
       </div>
 
-      {/* Formulário para adicionar nova planilha */}
-      <form
-        onSubmit={e => void handleAddSpreadsheet(e)}
-        className="panel border border-line-subtle bg-surface-panel rounded-[var(--r-lg)] p-[var(--space-card)] space-y-4"
-      >
-        <div>
-          <h3 className="text-body font-semibold text-fg">Adicionar nova planilha</h3>
-          <p className="text-micro text-fg-subtle mt-0.5">
-            Cole o link completo do Google Sheets ou apenas o ID da planilha. Se não informar a aba, a primeira aba será lida.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="sm:col-span-2 space-y-1.5">
-            <label htmlFor="sheets-url-input" className="block text-micro font-medium text-fg-muted">
-              Link ou ID da planilha
-            </label>
-            <Input
-              id="sheets-url-input"
-              value={spreadsheetUrl}
-              onChange={e => setSpreadsheetUrl(e.target.value)}
-              placeholder="https://docs.google.com/spreadsheets/d/..."
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label htmlFor="sheets-tab-input" className="block text-micro font-medium text-fg-muted">
-              Nome da aba (opcional)
-            </label>
-            <Input
-              id="sheets-tab-input"
-              value={sheetName}
-              onChange={e => setSheetName(e.target.value)}
-              placeholder="Ex.: Leads Meta"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={testing || adding || !configured}
-            onClick={() => void handleTestConnection()}
-            className="gap-1.5"
-          >
-            {testing ? <Loader2 size={14} className="animate-spin" /> : <SearchCheck size={14} />}
-            Testar conexão
-          </Button>
-
-          <Button type="submit" disabled={adding || testing} className="gap-1.5">
-            {adding ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-            Adicionar planilha
-          </Button>
-        </div>
-
-        {testError && (
-          <div className="rounded-[var(--r-md)] border border-rose-500/20 bg-rose-500/10 p-3 text-micro text-rose-300">
-            {testError}
-          </div>
-        )}
-
-        {formFeedback && (
-          <div
-            className={
-              formFeedback.kind === 'success'
-                ? 'rounded-[var(--r-md)] border border-emerald-500/20 bg-emerald-500/10 p-3 text-micro text-emerald-300'
-                : 'rounded-[var(--r-md)] border border-rose-500/20 bg-rose-500/10 p-3 text-micro text-rose-300'
-            }
-          >
-            {formFeedback.text}
-          </div>
-        )}
-
-        {testPreview && (
-          <div className="rounded-[var(--r-md)] border border-line-subtle p-3 space-y-2" role="status">
-            <p className="text-body text-fg">
-              Conexão validada. {testPreview.leadsEncontrados} lead(s) válido(s) encontrado(s).
+      {canManageLinks ? (
+        <form
+          onSubmit={e => void handleAddSpreadsheet(e)}
+          className="panel border border-line-subtle bg-surface-panel rounded-[var(--r-lg)] p-[var(--space-card)] space-y-4"
+        >
+          <div>
+            <h3 className="text-body font-semibold text-fg">Adicionar nova planilha</h3>
+            <p className="text-micro text-fg-subtle mt-0.5">
+              Cole o link completo do Google Sheets ou apenas o ID da planilha. Se não informar a aba, a primeira aba será lida.
             </p>
-            {testPreview.cabecalhosMapeados.length > 0 && (
-              <p className="text-micro text-fg-subtle">
-                Cabeçalhos mapeados · {testPreview.cabecalhosMapeados.map(field => HEADER_LABELS[field] ?? field).join(', ')}
-              </p>
-            )}
           </div>
-        )}
-      </form>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2 space-y-1.5">
+              <label htmlFor="sheets-url-input" className="block text-micro font-medium text-fg-muted">
+                Link ou ID da planilha
+              </label>
+              <Input
+                id="sheets-url-input"
+                value={spreadsheetUrl}
+                onChange={e => setSpreadsheetUrl(e.target.value)}
+                placeholder="https://docs.google.com/spreadsheets/d/..."
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="sheets-tab-input" className="block text-micro font-medium text-fg-muted">
+                Nome da aba (opcional)
+              </label>
+              <Input
+                id="sheets-tab-input"
+                value={sheetName}
+                onChange={e => setSheetName(e.target.value)}
+                placeholder="Ex.: Leads Meta"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" disabled={adding} className="gap-1.5">
+              {adding ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+              Adicionar planilha
+            </Button>
+          </div>
+
+          {formFeedback && (
+            <div
+              className={
+                formFeedback.kind === 'success'
+                  ? 'rounded-[var(--r-md)] border border-emerald-500/20 bg-emerald-500/10 p-3 text-micro text-emerald-300'
+                  : 'rounded-[var(--r-md)] border border-rose-500/20 bg-rose-500/10 p-3 text-micro text-rose-300'
+              }
+            >
+              {formFeedback.text}
+            </div>
+          )}
+        </form>
+      ) : !loading && !loadError && (
+        <p className="panel border border-line-subtle bg-surface-panel rounded-[var(--r-lg)] p-[var(--space-card)] text-micro text-fg-muted">
+          Pedir ao administrador da plataforma para vincular a planilha
+        </p>
+      )}
     </section>
   )
 }

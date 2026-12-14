@@ -7,6 +7,8 @@ import { delimiter, dirname } from 'node:path'
 import { after, before, describe, mock, test } from 'node:test'
 import { and, eq, sql, type SQLWrapper } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
+import { roleSatisfies, type CompanyRole } from '../src/lib/company-role'
+import { SHEET_SHARING_REQUIRED } from '../src/lib/sheets-messages'
 import {
   companies,
   companyPauseSwitches,
@@ -34,7 +36,7 @@ class MockForbiddenError extends Error {
 }
 
 let currentCompanyId = 1
-let authMode: 'admin' | 'platform_admin' | 'forbidden' | 'anon' = 'admin'
+let authMode: CompanyRole | 'anon' = 'platform_admin'
 let activeDb: Record<string, unknown> | null = null
 type TestTransaction = { execute: (query: SQLWrapper) => Promise<unknown> }
 const dbProxy = new Proxy<Record<string, unknown>>(
@@ -101,9 +103,9 @@ mockModule('@/lib/auth', {
     AuthError: MockAuthError,
     ForbiddenError: MockForbiddenError,
     forbiddenResponse: (message?: string) => NextResponse.json({ error: message ?? 'Acesso negado' }, { status: 403 }),
-    requireCompanyRole: async () => {
+    requireCompanyRole: async (minimum: CompanyRole) => {
       if (authMode === 'anon') throw new MockAuthError('Não autenticado')
-      if (authMode === 'forbidden') throw new MockForbiddenError('Acesso negado')
+      if (!roleSatisfies(authMode, minimum)) throw new MockForbiddenError('Acesso negado')
       return {
         company: { id: currentCompanyId, name: `Empresa ${currentCompanyId}`, slug: `empresa-${currentCompanyId}` },
         user: { id: `user-admin-${currentCompanyId}`, displayName: 'Admin Teste', primaryEmail: 'admin@exemplo.invalid' },
@@ -167,8 +169,9 @@ const SHEET_B1 = '1SheetBetaPrimary000000000000000000000003'
 const SHEET_ERR = '1SheetForbidden00000000000000000000000004'
 const SHEET_LONG = '1SheetLongCron00000000000000000000000008'
 const SHEET_SHORT = '1SheetSmallCron0000000000000000000000009'
-const COMPANY_MAP = JSON.stringify({ 1: [SHEET_A1, SHEET_A2, SHEET_ERR, SHEET_LONG], 2: [SHEET_B1, SHEET_SHORT] })
 const NOT_RELEASED = 'Planilha ainda não liberada pelo administrador do sistema.'
+const CROSS_COMPANY_CONFLICT = 'Essa planilha já está vinculada a outra empresa'
+const COMPANY_CHANGED = 'A empresa selecionada mudou. Recarregue a página e tente de novo.'
 
 function jsonReq(url: string, method: string, body?: unknown): NextRequest {
   return new NextRequest(url, {
@@ -180,7 +183,7 @@ function jsonReq(url: string, method: string, body?: unknown): NextRequest {
 
 before(async () => {
   process.env.DATABASE_URL = 'postgres://mock-lock-only/ficticio'
-  process.env.GOOGLE_SHEETS_COMPANY_MAP = COMPANY_MAP
+  delete process.env.GOOGLE_SHEETS_COMPANY_MAP
   const { createSacTestDatabase } = await import('./sac-test-pglite')
   harness = (await createSacTestDatabase([
     companies,
@@ -224,7 +227,7 @@ describe('CRUD /api/settings/sheets com isolamento multi-tenant e RBAC', () => {
     assert.equal((await sheetsIdRoute.PATCH(jsonReq('http://localhost/api/settings/sheets/1', 'PATCH', { isActive: false }), { params: Promise.resolve({ id: '1' }) })).status, 401)
     assert.equal((await sheetsIdRoute.DELETE(jsonReq('http://localhost/api/settings/sheets/1', 'DELETE'), { params: Promise.resolve({ id: '1' }) })).status, 401)
 
-    authMode = 'forbidden'
+    authMode = 'membro'
     const memberGet = await sheetsRoute.GET()
     assert.equal(memberGet.status, 403)
     assert.equal((await memberGet.text()).includes(mockServiceEmail!), false)
@@ -235,16 +238,21 @@ describe('CRUD /api/settings/sheets com isolamento multi-tenant e RBAC', () => {
     assert.equal((await sheetsIdRoute.DELETE(jsonReq('http://localhost/api/settings/sheets/1', 'DELETE'), { params: Promise.resolve({ id: '1' }) })).status, 403)
 
     authMode = 'platform_admin'
-    assert.equal((await (await sheetsRoute.GET()).json()).serviceAccountEmail, null)
-    authMode = 'admin'
+    const platformList = await (await sheetsRoute.GET()).json()
+    assert.equal(platformList.canManageLinks, true)
+    assert.equal(platformList.serviceAccountEmail, null)
   })
 
-  test('POST cria integração, bloqueia duplicata na mesma empresa (409) e isola entre empresas (404 em sync/patch/delete)', async () => {
+  test('POST cria integração sem mapa, bloqueia duplicatas e isola entre empresas', async () => {
     currentCompanyId = 1
     mockMetaHandler = async () => ({ title: 'Planilha Leads Alfa', tabs: ['Leads', 'Arquivo'] })
+    const unregistered = await sheetsTestRoute.POST(jsonReq('http://localhost/test', 'POST', { companyId: 1, spreadsheetUrl: SHEET_A1 }))
+    assert.equal(unregistered.status, 403)
+    assert.deepEqual(await unregistered.json(), { ok: false, error: NOT_RELEASED })
 
     const createRes = await sheetsRoute.POST(
       jsonReq('http://localhost/api/settings/sheets', 'POST', {
+        companyId: 1,
         spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${SHEET_A1}/edit#gid=0`,
         sheetName: 'Leads',
       }),
@@ -259,6 +267,7 @@ describe('CRUD /api/settings/sheets com isolamento multi-tenant e RBAC', () => {
     // Duplicata na mesma empresa -> 409
     const dupRes = await sheetsRoute.POST(
       jsonReq('http://localhost/api/settings/sheets', 'POST', {
+        companyId: 1,
         spreadsheetUrl: SHEET_A1,
         sheetName: 'Leads',
       }),
@@ -266,17 +275,25 @@ describe('CRUD /api/settings/sheets com isolamento multi-tenant e RBAC', () => {
     assert.equal(dupRes.status, 409)
 
     // GET retorna serviceAccountEmail, configured e somente integrações da empresa 1
+    authMode = 'admin'
     const getRes = await sheetsRoute.GET()
     assert.equal(getRes.status, 200)
     const getPayload = await getRes.json()
+    assert.equal(getPayload.companyId, 1)
     assert.equal(getPayload.serviceAccountEmail, 'sheets-bot@exemplo.invalid')
+    assert.equal(getPayload.canManageLinks, false)
     assert.equal(getPayload.configured, true)
+    assert.equal(getPayload.hasAuthorizedSpreadsheets, true)
     assert.equal(getPayload.integrations.length, 1)
 
     // Empresa B tenta sincronizar, pausar e remover integração da empresa A -> 404
     currentCompanyId = 2
+    const otherList = await (await sheetsRoute.GET()).json()
+    assert.equal(otherList.companyId, 2)
+    assert.deepEqual(otherList.integrations, [])
+    assert.equal(otherList.hasAuthorizedSpreadsheets, false)
     const syncForeign = await sheetsSyncRoute.POST(
-      jsonReq('http://localhost/api/settings/sheets/sync', 'POST', { integrationId: created.integration.id }),
+      jsonReq('http://localhost/api/settings/sheets/sync', 'POST', { companyId: 2, integrationId: created.integration.id }),
     )
     assert.equal(syncForeign.status, 404)
 
@@ -286,14 +303,21 @@ describe('CRUD /api/settings/sheets com isolamento multi-tenant e RBAC', () => {
     )
     assert.equal(patchForeign.status, 404)
 
+    authMode = 'platform_admin'
+    const crossCompany = await sheetsRoute.POST(jsonReq('http://localhost/settings', 'POST', {
+      companyId: 2, spreadsheetUrl: SHEET_A1, sheetName: 'Arquivo',
+    }))
+    assert.equal(crossCompany.status, 409)
+    assert.deepEqual(await crossCompany.json(), { error: CROSS_COMPANY_CONFLICT })
     const deleteForeign = await sheetsIdRoute.DELETE(
-      jsonReq(`http://localhost/api/settings/sheets/${created.integration.id}`, 'DELETE'),
+      jsonReq(`http://localhost/api/settings/sheets/${created.integration.id}`, 'DELETE', { companyId: 2 }),
       { params: Promise.resolve({ id: String(created.integration.id) }) },
     )
     assert.equal(deleteForeign.status, 404)
 
     // Empresa A pausa e reativa a própria integração
     currentCompanyId = 1
+    authMode = 'admin'
     const pauseRes = await sheetsIdRoute.PATCH(
       jsonReq(`http://localhost/api/settings/sheets/${created.integration.id}`, 'PATCH', { isActive: false }),
       { params: Promise.resolve({ id: String(created.integration.id) }) },
@@ -307,6 +331,7 @@ describe('CRUD /api/settings/sheets com isolamento multi-tenant e RBAC', () => {
     )
     assert.equal(resumeRes.status, 200)
     assert.equal((await resumeRes.json()).integration.isActive, true)
+    authMode = 'platform_admin'
   })
 
   test('POST /api/settings/sheets/test devolve prévia sem gravar leads no banco', async () => {
@@ -320,6 +345,7 @@ describe('CRUD /api/settings/sheets com isolamento multi-tenant e RBAC', () => {
 
     const res = await sheetsTestRoute.POST(
       jsonReq('http://localhost/api/settings/sheets/test', 'POST', {
+        companyId: 1,
         spreadsheetUrl: SHEET_A1,
         sheetName: 'Principal',
       }),
@@ -342,7 +368,7 @@ describe('CRUD /api/settings/sheets com isolamento multi-tenant e RBAC', () => {
     mockServiceEmail = null
     try {
       const unconfiguredTest = await sheetsTestRoute.POST(
-        jsonReq('http://localhost/api/settings/sheets/test', 'POST', { spreadsheetUrl: SHEET_A1 }),
+        jsonReq('http://localhost/api/settings/sheets/test', 'POST', { companyId: 1, spreadsheetUrl: SHEET_A1 }),
       )
       assert.equal(unconfiguredTest.status, 503)
       const unconfiguredGet = await (await sheetsRoute.GET()).json()
@@ -356,11 +382,12 @@ describe('CRUD /api/settings/sheets com isolamento multi-tenant e RBAC', () => {
 })
 
 describe('Sync sequencial, deduplicação por telefone normalizado e histórico', () => {
-  test('duas planilhas da mesma empresa deduplicam pelo telefone normalizado, salvam form_data/cargo/meta_form_id/leadgen_id e gravam evento lead_form_submitted', async () => {
+  test('sem mapa, sincroniza duas planilhas cadastradas e deduplica leads pelo telefone normalizado', async () => {
     currentCompanyId = 1
     mockMetaHandler = async () => ({ title: 'Planilha Alfa 2', tabs: ['Leads 2'] })
     const secondRes = await sheetsRoute.POST(
       jsonReq('http://localhost/api/settings/sheets', 'POST', {
+        companyId: 1,
         spreadsheetUrl: SHEET_A2,
         sheetName: 'Leads 2',
       }),
@@ -397,7 +424,7 @@ describe('Sync sequencial, deduplicação por telefone normalizado e histórico'
     }
 
     const syncRes = await sheetsSyncRoute.POST(
-      jsonReq('http://localhost/api/settings/sheets/sync', 'POST', {}),
+      jsonReq('http://localhost/api/settings/sheets/sync', 'POST', { companyId: 1 }),
     )
     assert.equal(syncRes.status, 200)
     const syncData = await syncRes.json()
@@ -439,7 +466,7 @@ describe('Sync sequencial, deduplicação por telefone normalizado e histórico'
     // Remover uma integração NÃO apaga leads já importados
     const secondIntegrationId = (await secondRes.json()).integration.id
     const delRes = await sheetsIdRoute.DELETE(
-      jsonReq(`http://localhost/api/settings/sheets/${secondIntegrationId}`, 'DELETE'),
+      jsonReq(`http://localhost/api/settings/sheets/${secondIntegrationId}`, 'DELETE', { companyId: 1 }),
       { params: Promise.resolve({ id: String(secondIntegrationId) }) },
     )
     assert.equal(delRes.status, 200)
@@ -473,7 +500,7 @@ describe('Sync sequencial, deduplicação por telefone normalizado e histórico'
     ]
 
     const res = await sheetsSyncRoute.POST(
-      jsonReq('http://localhost/api/settings/sheets/sync', 'POST', { integrationId: a1.id }),
+      jsonReq('http://localhost/api/settings/sheets/sync', 'POST', { companyId: 1, integrationId: a1.id }),
     )
     assert.equal(res.status, 200)
     const data = await res.json()
@@ -550,7 +577,7 @@ describe('GET /api/cron/sync-sheets: autenticação, lock e isolamento de erro 4
       currentCompanyId = 1
       mockMetaHandler = async () => ({ title: 'Planilha Sem Permissão', tabs: ['Aba1'] })
       const errCreate = await sheetsRoute.POST(
-        jsonReq('http://localhost/api/settings/sheets', 'POST', { spreadsheetUrl: SHEET_ERR, sheetName: 'Aba1' }),
+        jsonReq('http://localhost/api/settings/sheets', 'POST', { companyId: 1, spreadsheetUrl: SHEET_ERR, sheetName: 'Aba1' }),
       )
       assert.equal(errCreate.status, 201)
       const errIntegrationId = (await errCreate.json()).integration.id
@@ -558,7 +585,7 @@ describe('GET /api/cron/sync-sheets: autenticação, lock e isolamento de erro 4
       currentCompanyId = 2
       mockMetaHandler = async () => ({ title: 'Planilha Beta Saudável', tabs: ['Leads'] })
       const betaCreate = await sheetsRoute.POST(
-        jsonReq('http://localhost/api/settings/sheets', 'POST', { spreadsheetUrl: SHEET_B1, sheetName: 'Leads' }),
+        jsonReq('http://localhost/api/settings/sheets', 'POST', { companyId: 2, spreadsheetUrl: SHEET_B1, sheetName: 'Leads' }),
       )
       assert.equal(betaCreate.status, 201)
       const betaIntegrationId = (await betaCreate.json()).integration.id
@@ -566,7 +593,7 @@ describe('GET /api/cron/sync-sheets: autenticação, lock e isolamento de erro 4
       // Configura erro 403 com uma mensagem longa para SHEET_ERR e sucesso para SHEET_B1.
       mockFetchHandler = async (spreadsheetId) => {
         if (spreadsheetId === SHEET_ERR) {
-          throw new Error(`Sem permissão (403). Compartilhe como Leitor. ${'x'.repeat(600)}`)
+          throw new MockGoogleSheetsError(`Mensagem privada: ${SHEET_ERR} ${mockServiceEmail}`, 403)
         }
         if (spreadsheetId === SHEET_B1) {
           return [
@@ -599,7 +626,10 @@ describe('GET /api/cron/sync-sheets: autenticação, lock e isolamento de erro 4
         .from(sheetsIntegrations)
         .where(eq(sheetsIntegrations.id, errIntegrationId))
       assert.equal(errRow.lastSyncStatus, 'error')
-      assert.equal(errRow.lastSyncError, 'planilha inacessível')
+      assert.equal(errRow.lastSyncError, SHEET_SHARING_REQUIRED)
+      currentCompanyId = 1
+      const list = await (await sheetsRoute.GET()).json()
+      assert.equal(list.integrations.find((item: { id: number }) => item.id === errIntegrationId).lastSyncError, SHEET_SHARING_REQUIRED)
 
       const [betaRow] = await dbTyped
         .select()
@@ -641,10 +671,94 @@ describe('GET /api/cron/sync-sheets: autenticação, lock e isolamento de erro 4
 const dbClient = () => harness.db as unknown as typeof import('../src/lib/db').db
 
 describe('Regressões da revisão independente', () => {
+  test('vínculo, sincronização e teste exigem a empresa exibida na aba quando o cookie seleciona outra', async (t) => {
+    const db = dbClient()
+    const spreadsheetId = '1SheetStaleCompanySelection000000000011'
+    const links = () => db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.spreadsheetId, spreadsheetId))
+    t.after(async () => {
+      await db.delete(sheetsIntegrations).where(eq(sheetsIntegrations.spreadsheetId, spreadsheetId))
+      currentCompanyId = 1
+    })
+    authMode = 'platform_admin'
+    currentCompanyId = 1
+    const { companyId: companyShownInTab, integrations: tabLinks } = await (await sheetsRoute.GET()).json()
+    assert.equal(companyShownInTab, 1)
+
+    currentCompanyId = 2
+    const { companyId: companySelectedInCookie } = await (await sheetsRoute.GET()).json()
+    assert.equal(companySelectedInCookie, 2)
+    const register = (companyId?: number) => sheetsRoute.POST(jsonReq('http://localhost/api/settings/sheets', 'POST', {
+      companyId, spreadsheetUrl: spreadsheetId,
+    }))
+    for (const companyId of [companyShownInTab, undefined]) {
+      const refused = await register(companyId)
+      assert.equal(refused.status, 409)
+      assert.deepEqual(await refused.json(), { error: COMPANY_CHANGED })
+      assert.deepEqual(await links(), [])
+    }
+
+    const created = await register(companySelectedInCookie)
+    assert.equal(created.status, 201)
+    const { integration } = await created.json()
+    assert.deepEqual((await links()).map(link => link.companyId), [2])
+
+    let googleCalls = 0
+    mockMetaHandler = async () => {
+      googleCalls += 1
+      return { title: 'Planilha Beta', tabs: ['Leads'] }
+    }
+    mockFetchHandler = async () => {
+      googleCalls += 1
+      return [['nome', 'telefone'], ['Lead da planilha Beta', '51998880011']]
+    }
+    const testConnection = (body?: object) => sheetsTestRoute.POST(jsonReq('http://localhost/api/settings/sheets/test', 'POST', body))
+    const sync = (body?: object) => sheetsSyncRoute.POST(jsonReq('http://localhost/api/settings/sheets/sync', 'POST', body))
+    const assertCompanyChanged = async (response: NextResponse) => {
+      assert.equal(response.status, 409)
+      assert.deepEqual(await response.json(), { ok: false, error: COMPANY_CHANGED })
+    }
+    const leadsBefore = await db.select().from(recoveryLeads).where(eq(recoveryLeads.companyId, 2))
+    const locksBefore = lockQueries.length
+
+    await assertCompanyChanged(await testConnection())
+    for (const companyId of [companyShownInTab, undefined]) {
+      await assertCompanyChanged(await testConnection({ companyId, spreadsheetUrl: spreadsheetId }))
+    }
+    for (const role of ['admin', 'platform_admin'] as const) {
+      authMode = role
+      await assertCompanyChanged(await sync())
+      await assertCompanyChanged(await sync({}))
+      await assertCompanyChanged(await sync({ companyId: companyShownInTab }))
+      await assertCompanyChanged(await sync({ integrationId: integration.id }))
+      await assertCompanyChanged(await sync({ companyId: companyShownInTab, integrationId: tabLinks[0].id }))
+    }
+    assert.equal(googleCalls, 0)
+    assert.equal(lockQueries.length, locksBefore)
+    assert.deepEqual(await db.select().from(recoveryLeads).where(eq(recoveryLeads.companyId, 2)), leadsBefore)
+
+    const preview = await testConnection({ companyId: companySelectedInCookie, spreadsheetUrl: spreadsheetId })
+    assert.equal(preview.status, 200)
+    assert.equal((await preview.json()).leadsEncontrados, 1)
+    assert.equal(googleCalls, 1)
+
+    const unlink = (body?: { companyId: number }) => sheetsIdRoute.DELETE(
+      jsonReq(`http://localhost/api/settings/sheets/${integration.id}`, 'DELETE', body),
+      { params: Promise.resolve({ id: String(integration.id) }) },
+    )
+    for (const body of [{ companyId: companyShownInTab }, undefined]) {
+      const refused = await unlink(body)
+      assert.equal(refused.status, 409)
+      assert.deepEqual(await refused.json(), { error: COMPANY_CHANGED })
+      assert.deepEqual((await links()).map(link => link.id), [integration.id])
+    }
+    assert.equal((await unlink({ companyId: companySelectedInCookie })).status, 200)
+    assert.deepEqual(await links(), [])
+  })
+
   test('só a empresa do mapa pode cadastrar, mesmo quando outra empresa tenta primeiro', async (t) => {
     const spreadsheetId = '1SheetClaimRace0000000000000000000000007'
     process.env.GOOGLE_SHEETS_COMPANY_MAP = JSON.stringify({ 1: [spreadsheetId] })
-    t.after(() => { process.env.GOOGLE_SHEETS_COMPANY_MAP = COMPANY_MAP })
+    t.after(() => { delete process.env.GOOGLE_SHEETS_COMPANY_MAP })
     let googleCalls = 0
     mockMetaHandler = async () => {
       googleCalls += 1
@@ -655,11 +769,11 @@ describe('Regressões da revisão independente', () => {
       return [['email'], ['privado@exemplo.invalid']]
     }
     currentCompanyId = 2
-    const request = () => jsonReq('http://localhost/settings', 'POST', { spreadsheetUrl: spreadsheetId, sheetName: 'Leads' })
+    const request = () => jsonReq('http://localhost/settings', 'POST', { companyId: currentCompanyId, spreadsheetUrl: spreadsheetId, sheetName: 'Leads' })
     const denied = [
       await sheetsRoute.POST(request()),
       await sheetsTestRoute.POST(request()),
-      await sheetsSyncRoute.POST(jsonReq('http://localhost/sync', 'POST', { spreadsheetId })),
+      await sheetsSyncRoute.POST(jsonReq('http://localhost/sync', 'POST', { companyId: 2, spreadsheetId })),
     ]
     for (const res of denied) {
       assert.equal(res.status, 403)
@@ -671,87 +785,138 @@ describe('Regressões da revisão independente', () => {
     const results = await Promise.all([sheetsRoute.POST(request()), sheetsRoute.POST(request())])
     assert.deepEqual(results.map(res => res.status).sort(), [201, 409])
     const otherTab = await sheetsRoute.POST(jsonReq('http://localhost/settings', 'POST', {
-      spreadsheetUrl: spreadsheetId, sheetName: 'Backup',
+      companyId: 1, spreadsheetUrl: spreadsheetId, sheetName: 'Backup',
     }))
     assert.equal(otherTab.status, 201)
-    assert.equal((await sheetsSyncRoute.POST(jsonReq('http://localhost/sync', 'POST', { spreadsheetId }))).status, 409)
+    assert.equal((await sheetsSyncRoute.POST(jsonReq('http://localhost/sync', 'POST', { companyId: 1, spreadsheetId }))).status, 409)
     assert.equal(googleCalls, 2)
 
     const rows = await dbClient().select().from(sheetsIntegrations).where(eq(sheetsIntegrations.spreadsheetId, spreadsheetId))
     assert.deepEqual(rows.map(row => row.companyId), [1, 1])
   })
 
-  test('bloqueia legado da empresa errada no sync por ID e no cron sem impedir a empresa autorizada', async (t) => {
+  test('cadastros concorrentes de empresas diferentes gravam um único vínculo', async (t) => {
     const db = dbClient()
-    const spreadsheetId = '1SheetLegacyCollision000000000000000007'
-    process.env.GOOGLE_SHEETS_COMPANY_MAP = JSON.stringify({ 2: [spreadsheetId] })
-    t.after(() => { process.env.GOOGLE_SHEETS_COMPANY_MAP = COMPANY_MAP })
-    const [legacy] = await db.insert(sheetsIntegrations).values({
-      spreadsheetId, companyId: 1, title: 'Título privado do registro legado',
-    }).returning()
+    const spreadsheetId = '1SheetConcurrentCompanies00000000000006'
     t.after(async () => { await db.delete(sheetsIntegrations).where(eq(sheetsIntegrations.spreadsheetId, spreadsheetId)) })
-    let googleCalls = 0
-    mockMetaHandler = async () => {
-      googleCalls += 1
-      return { title: 'Título autorizado', tabs: ['Leads'] }
-    }
-    mockFetchHandler = async () => [['telefone'], ['41996668888']]
+    const register = (companyId: number, sheetName: string) => sheetsRoute.POST(jsonReq('http://localhost/settings', 'POST', {
+      companyId, spreadsheetUrl: spreadsheetId, sheetName,
+    }))
     currentCompanyId = 1
-    const res = await sheetsSyncRoute.POST(jsonReq('http://localhost/sync', 'POST', { integrationId: legacy.id }))
-    assert.equal(res.status, 403)
-    assert.equal((await res.json()).error, NOT_RELEASED)
-
-    const cron = await syncLib.runSheetsSyncCron()
-    assert.equal(cron.failed, cron.processed)
-    assert.ok(cron.failed > 0)
-    assert.equal(googleCalls, 0)
-    const [status] = await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.id, legacy.id))
-    assert.equal(status.lastSyncStatus, 'error')
-    assert.equal(status.lastSyncError, NOT_RELEASED)
-    const listed = await (await sheetsRoute.GET()).text()
-    assert.doesNotMatch(listed, /Título privado|1SheetLegacyCollision/)
-
+    const first = register(1, 'Leads')
     currentCompanyId = 2
-    const authorized = await sheetsRoute.POST(jsonReq('http://localhost/settings', 'POST', { spreadsheetUrl: spreadsheetId }))
-    assert.equal(authorized.status, 201)
-    const { integration } = await authorized.json()
-    const allowedSync = await sheetsSyncRoute.POST(jsonReq('http://localhost/sync', 'POST', { integrationId: integration.id }))
-    assert.equal(allowedSync.status, 200)
-    assert.equal((await allowedSync.json()).created, 1)
-    assert.equal(googleCalls, 2)
+    const second = register(2, 'Backup')
+    const results = await Promise.all([first, second])
+    assert.deepEqual(results.map(res => res.status).sort(), [201, 409])
+    assert.deepEqual(await results.find(res => res.status === 409)!.json(), { error: CROSS_COMPANY_CONFLICT })
+    const links = await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.spreadsheetId, spreadsheetId))
+    assert.equal(links.length, 1)
   })
 
-  test('nega acesso com mapa ausente, vazio, inválido ou com o mesmo ID em duas empresas', async (t) => {
+  test('menor ID vence no legado, inclusive pausado, e o cron importa apenas para a empresa do primeiro vínculo', async (t) => {
+    const db = dbClient()
+    const spreadsheetId = '1SheetLegacyCollision000000000000000007'
+    const [first, duplicate, ownerTab] = await db.insert(sheetsIntegrations).values([
+      { spreadsheetId, companyId: 1, title: 'Planilha original privada', isActive: false },
+      { spreadsheetId, companyId: 2, sheetName: 'Aba privada', title: 'Título privado da duplicata', createdAt: new Date(0) },
+      { spreadsheetId, companyId: 1, sheetName: 'Backup', isActive: false },
+    ]).returning()
+    t.after(async () => { await db.delete(sheetsIntegrations).where(eq(sheetsIntegrations.spreadsheetId, spreadsheetId)) })
+    const calls: string[] = []
+    mockMetaHandler = async id => {
+      if (id === spreadsheetId) calls.push('metadados')
+      return { title: 'Planilha original privada', tabs: ['Leads', 'Backup'] }
+    }
+    mockFetchHandler = async (id, range) => {
+      if (id !== spreadsheetId) return []
+      calls.push(range)
+      return [['nome', 'telefone'], ['Lead privado do vínculo original', '41996668888']]
+    }
+
+    currentCompanyId = 2
+    const register = await sheetsRoute.POST(jsonReq('http://localhost/settings', 'POST', { companyId: 2, spreadsheetUrl: spreadsheetId }))
+    assert.equal(register.status, 409)
+    assert.deepEqual(await register.json(), { error: CROSS_COMPANY_CONFLICT })
+    const preview = await sheetsTestRoute.POST(jsonReq('http://localhost/test', 'POST', { companyId: 2, spreadsheetUrl: spreadsheetId }))
+    const bySpreadsheet = await sheetsSyncRoute.POST(jsonReq('http://localhost/sync', 'POST', { companyId: 2, spreadsheetId }))
+    const byIntegration = await sheetsSyncRoute.POST(jsonReq('http://localhost/sync', 'POST', { companyId: 2, integrationId: duplicate.id }))
+    for (const res of [preview, bySpreadsheet, byIntegration]) {
+      assert.equal(res.status, 403)
+      assert.equal((await res.json()).error, NOT_RELEASED)
+    }
+    const patch = await sheetsIdRoute.PATCH(jsonReq('http://localhost/settings', 'PATCH', { isActive: true }), {
+      params: Promise.resolve({ id: String(duplicate.id) }),
+    })
+    assert.equal(patch.status, 200)
+    assert.equal((await patch.json()).integration.spreadsheetId, null)
+    const listed = await (await sheetsRoute.GET()).text()
+    assert.doesNotMatch(listed, /1SheetLegacyCollision|Aba privada|Título privado|Planilha original privada/)
+    assert.deepEqual(calls, [])
+
+    await syncLib.runSheetsSyncCron()
+    assert.deepEqual(calls, [], 'o vínculo pausado continua impedindo a leitura pela segunda empresa')
+    const [denied] = await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.id, duplicate.id))
+    assert.equal(denied.lastSyncStatus, 'error')
+    assert.equal(denied.lastSyncError, NOT_RELEASED)
+
     currentCompanyId = 1
-    t.after(() => { process.env.GOOGLE_SHEETS_COMPANY_MAP = COMPANY_MAP })
-    let googleCalls = 0
-    mockMetaHandler = async () => {
-      googleCalls += 1
+    const ownerList = await (await sheetsRoute.GET()).json()
+    assert.equal(ownerList.integrations.find((item: { id: number }) => item.id === ownerTab.id).spreadsheetId, spreadsheetId)
+    await db.update(sheetsIntegrations).set({ isActive: true }).where(eq(sheetsIntegrations.id, first.id))
+    await syncLib.runSheetsSyncCron()
+    assert.equal(calls.filter(call => call === 'metadados').length, 1)
+    const leads = await db.select().from(recoveryLeads).where(eq(recoveryLeads.name, 'Lead privado do vínculo original'))
+    assert.deepEqual(leads.map(lead => lead.companyId), [1])
+    const [synced] = await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.id, first.id))
+    assert.equal(synced.lastSyncStatus, 'success')
+  })
+
+  test('mapa veta vínculo cadastrado, inclusive com o ID mapeado para duas empresas', async (t) => {
+    currentCompanyId = 1
+    t.after(() => { delete process.env.GOOGLE_SHEETS_COMPANY_MAP })
+    const db = dbClient()
+    const [link] = await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.spreadsheetId, SHEET_A1))
+    const calls: string[] = []
+    mockMetaHandler = async id => {
+      calls.push(id)
       return { title: 'Título privado', tabs: ['Leads'] }
     }
-    mockFetchHandler = async () => {
-      googleCalls += 1
-      return [['email'], ['privado@exemplo.invalid']]
+    mockFetchHandler = async id => {
+      calls.push(id)
+      return []
     }
-    for (const value of [undefined, ' ', '{}', '[]', '{', '{"1":[]}', JSON.stringify({ 1: SHEET_A1 }),
-      JSON.stringify({ 1: [SHEET_A1], 2: [SHEET_A1] })]) {
-      if (value === undefined) delete process.env.GOOGLE_SHEETS_COMPANY_MAP
-      else process.env.GOOGLE_SHEETS_COMPANY_MAP = value
-      const req = () => jsonReq('http://localhost/settings', 'POST', { spreadsheetUrl: SHEET_A1 })
-      assert.equal((await sheetsRoute.POST(req())).status, 403, String(value))
-      assert.equal((await sheetsTestRoute.POST(req())).status, 403, String(value))
-      assert.equal((await sheetsSyncRoute.POST(jsonReq('http://localhost/sync', 'POST', {}))).status, 403, String(value))
-      assert.equal((await (await sheetsRoute.GET()).json()).hasAuthorizedSpreadsheets, false, String(value))
+    for (const value of [JSON.stringify({ 2: [SHEET_A1] }), JSON.stringify({ 1: [SHEET_A1], 2: [SHEET_A1] }), '{']) {
+      process.env.GOOGLE_SHEETS_COMPANY_MAP = value
+      const req = () => jsonReq('http://localhost/settings', 'POST', { companyId: 1, spreadsheetUrl: SHEET_A1 })
+      assert.equal((await sheetsRoute.POST(req())).status, 403)
+      assert.equal((await sheetsTestRoute.POST(req())).status, 403)
+      const sync = await sheetsSyncRoute.POST(jsonReq('http://localhost/sync', 'POST', { companyId: 1, integrationId: link.id }))
+      assert.equal(sync.status, 403)
+      assert.equal((await sync.json()).error, NOT_RELEASED)
+      const listed = await (await sheetsRoute.GET()).json()
+      assert.equal(listed.integrations.find((item: { id: number }) => item.id === link.id).spreadsheetId, null)
+      await syncLib.runSheetsSyncCron()
+      const [denied] = await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.id, link.id))
+      assert.equal(denied.lastSyncError, NOT_RELEASED)
     }
-    assert.equal(googleCalls, 0)
+    assert.ok(!calls.includes(SHEET_A1))
+
+    currentCompanyId = 2
+    process.env.GOOGLE_SHEETS_COMPANY_MAP = JSON.stringify({ 2: [SHEET_A1] })
+    const req = () => jsonReq('http://localhost/settings', 'POST', { companyId: 2, spreadsheetUrl: SHEET_A1 })
+    const conflict = await sheetsRoute.POST(req())
+    assert.equal(conflict.status, 409)
+    assert.deepEqual(await conflict.json(), { error: CROSS_COMPANY_CONFLICT })
+    assert.equal((await sheetsTestRoute.POST(req())).status, 403)
+    assert.ok(!calls.includes(SHEET_A1))
   })
 
   test('oculta o e-mail em 403 do Google para planilha autorizada', async () => {
     currentCompanyId = 1
     mockFetchHandler = async () => { throw new MockGoogleSheetsError(`Compartilhe com ${mockServiceEmail}`, 403) }
-    const res = await sheetsTestRoute.POST(jsonReq('http://localhost/test', 'POST', { spreadsheetUrl: SHEET_A1 }))
+    const res = await sheetsTestRoute.POST(jsonReq('http://localhost/test', 'POST', { companyId: 1, spreadsheetUrl: SHEET_A1 }))
     assert.equal(res.status, 403)
-    assert.equal((await res.text()).includes(mockServiceEmail!), false)
+    assert.deepEqual(await res.json(), { ok: false, error: SHEET_SHARING_REQUIRED })
   })
 
   test('oculta parâmetros do Drizzle no log, no resultado e no status persistido', async (t) => {
@@ -872,13 +1037,9 @@ test('a importação reaproveita leads com e sem DDI e nono dígito, inclusive n
   const db = dbClient()
   const companyId = 3
   await db.insert(companies).values({ id: companyId, name: 'Teste de variantes', slug: 'teste-variantes' })
-  const [integration] = await db.insert(sheetsIntegrations).values({ spreadsheetId: SHEET_A1, companyId }).returning()
-  const previousMap = process.env.GOOGLE_SHEETS_COMPANY_MAP
-  process.env.GOOGLE_SHEETS_COMPANY_MAP = JSON.stringify({ [companyId]: [SHEET_A1] })
-  t.after(() => {
-    if (previousMap === undefined) delete process.env.GOOGLE_SHEETS_COMPANY_MAP
-    else process.env.GOOGLE_SHEETS_COMPANY_MAP = previousMap
-  })
+  const [integration] = await db.insert(sheetsIntegrations).values({
+    spreadsheetId: '1SheetPhoneVariants00000000000000000010', companyId,
+  }).returning()
   mockMetaHandler = async () => ({ title: 'Teste de variantes', tabs: ['Leads'] })
 
   const variants = [
@@ -929,7 +1090,7 @@ test('sincronização repete a linha quando o banco recusa o histórico de formu
   currentCompanyId = 1
   authMode = 'admin'
   const sync = async () => (await sheetsSyncRoute.POST(
-    jsonReq('http://localhost/sync', 'POST', { integrationId: integration.id }),
+    jsonReq('http://localhost/sync', 'POST', { companyId: 1, integrationId: integration.id }),
   )).json()
   const leadScope = eq(recoveryLeads.metaLeadgenId, '870002')
   await db.execute(sql`alter table sac_audit_events add constraint f5_unavailable_history
@@ -954,4 +1115,89 @@ test('sincronização repete a linha quando o banco recusa o histórico de formu
   assert.deepEqual(retried, { ok: true, created: 1, skipped: 0, conflicts: 0, total: 1 })
   assert.equal(submissions.length, 2)
   assert.equal(submissions.filter(event => event.leadId === recovered.id && event.type === 'lead_form_submitted').length, 1)
+})
+
+test('só a plataforma concede ou remove o vínculo com mapa vazio; a empresa opera o vínculo autorizado', async (t) => {
+  const db = dbClient()
+  const spreadsheetId = '1SheetPlatformOwnedBeta00000000000000010'
+  process.env.GOOGLE_SHEETS_COMPANY_MAP = '{}'
+  t.after(() => { delete process.env.GOOGLE_SHEETS_COMPANY_MAP })
+
+  let googleCalls = 0
+  const rows = [
+    ['nome', 'telefone'],
+    ['Lead autorizado pela plataforma', '71998880001'],
+  ]
+  mockMetaHandler = async id => {
+    assert.equal(id, spreadsheetId)
+    googleCalls += 1
+    return { title: 'Planilha da empresa Beta', tabs: ['Leads'] }
+  }
+  mockFetchHandler = async id => {
+    assert.equal(id, spreadsheetId)
+    googleCalls += 1
+    return rows
+  }
+
+  const url = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`
+  const request = () => jsonReq('http://localhost/settings', 'POST', { companyId: currentCompanyId, spreadsheetUrl: url, sheetName: 'Leads' })
+  const context = (id: number) => ({ params: Promise.resolve({ id: String(id) }) })
+  const unlink = (id: number) => sheetsIdRoute.DELETE(jsonReq('http://localhost/settings', 'DELETE', { companyId: currentCompanyId }), context(id))
+  const sync = (id: number) => sheetsSyncRoute.POST(jsonReq('http://localhost/sync', 'POST', { companyId: currentCompanyId, integrationId: id }))
+  const assertForbidden = async (response: NextResponse, message: string) => {
+    assert.equal(response.status, 403)
+    assert.deepEqual(await response.json(), { error: message })
+  }
+  const linkDenied = 'Apenas administradores da plataforma podem vincular planilhas Google.'
+  const testDenied = 'Apenas administradores da plataforma podem testar conexões de planilha.'
+  const removeDenied = 'Apenas administradores da plataforma podem remover planilhas.'
+
+  currentCompanyId = 1
+  authMode = 'admin'
+  await assertForbidden(await sheetsRoute.POST(request()), linkDenied)
+  await assertForbidden(await sheetsTestRoute.POST(request()), testDenied)
+  const [ownLink] = await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.spreadsheetId, SHEET_A1))
+  for (const fields of [{ spreadsheetUrl: url }, { spreadsheetId }, { sheetName: 'Outra aba' }, { link: url }]) {
+    const patch = jsonReq('http://localhost/settings', 'PATCH', { isActive: !ownLink.isActive, ...fields })
+    await assertForbidden(await sheetsIdRoute.PATCH(patch, context(ownLink.id)),
+      'Apenas administradores da plataforma podem trocar o vínculo da planilha.')
+  }
+  const [unchanged] = await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.id, ownLink.id))
+  assert.deepEqual(unchanged, ownLink)
+  assert.deepEqual(await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.spreadsheetId, spreadsheetId)), [])
+  assert.equal(googleCalls, 0)
+
+  currentCompanyId = 2
+  authMode = 'platform_admin'
+  const create = await sheetsRoute.POST(request())
+  assert.equal(create.status, 201)
+  const { integration } = await create.json()
+  const platformSync = await sync(integration.id)
+  assert.equal(platformSync.status, 200)
+  assert.equal((await platformSync.json()).created, 1)
+
+  authMode = 'admin'
+  const list = await (await sheetsRoute.GET()).json()
+  assert.equal(list.canManageLinks, false)
+  assert.equal(list.integrations.find((item: { id: number }) => item.id === integration.id).spreadsheetId, spreadsheetId)
+  assert.ok(list.integrations.every((item: { companyId: number }) => item.companyId === 2))
+  await assertForbidden(await sheetsTestRoute.POST(request()), testDenied)
+  await assertForbidden(await unlink(integration.id), removeDenied)
+  rows.push(['Lead sincronizado pela empresa', '71998880002'])
+  const companySync = await sync(integration.id)
+  assert.equal(companySync.status, 200)
+  assert.equal((await companySync.json()).created, 1)
+
+  authMode = 'platform_admin'
+  assert.equal((await unlink(integration.id)).status, 200)
+  currentCompanyId = 1
+  authMode = 'admin'
+  const callsBeforeRecadastro = googleCalls
+  await assertForbidden(await sheetsRoute.POST(request()), linkDenied)
+  const syncWithoutLink = await sheetsSyncRoute.POST(jsonReq('http://localhost/sync', 'POST', { companyId: 1, spreadsheetId }))
+  assert.equal(syncWithoutLink.status, 403)
+  assert.equal(googleCalls, callsBeforeRecadastro)
+  assert.deepEqual(await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.spreadsheetId, spreadsheetId)), [])
+  const imported = await db.select().from(recoveryLeads).where(eq(recoveryLeads.name, 'Lead sincronizado pela empresa'))
+  assert.deepEqual(imported.map(lead => lead.companyId), [2])
 })
