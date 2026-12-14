@@ -141,6 +141,7 @@ type AdGraphNode = {
   id?: string
   name?: string
   url_tags?: string
+  creative?: { url_tags?: string } | null
   account_id?: string
   campaign?: { id?: string; name?: string } | null
   adset?: { id?: string; name?: string } | null
@@ -232,7 +233,7 @@ export async function fetchAdAttribution(
       : REQUEST_TIMEOUT_MS
 
   const url = new URL(`${GRAPH_HOST}/${GRAPH_VERSION}/${adId}`)
-  url.searchParams.set('fields', 'id,name,url_tags,account_id,campaign{id,name},adset{id,name}')
+  url.searchParams.set('fields', 'id,name,account_id,campaign{id,name},adset{id,name},creative{url_tags}')
   const requestUrl = url.toString()
   const signal = AbortSignal.timeout(effectiveTimeoutMs)
   let lookup = companyHit ?? await requestAdAttribution(requestUrl, token, readToken, signal, adId, contaEsperada)
@@ -330,7 +331,9 @@ async function requestAdAttribution(
           retryable: false,
         }
       } else {
-        const cru = typeof data.url_tags === 'string' ? data.url_tags : ''
+        // url_tags não é campo do nó Ad na Graph API (HTTP 400 code 100): vive em creative{url_tags}.
+        const tagsBrutas = data.creative?.url_tags ?? data.url_tags
+        const cru = typeof tagsBrutas === 'string' ? tagsBrutas : ''
         const resolvido = resolveMacros(cru, data)
         result = {
           ok: true,

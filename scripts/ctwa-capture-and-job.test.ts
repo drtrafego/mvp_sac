@@ -531,6 +531,9 @@ describe('fetchAdAttribution com META_ADS_READ_TOKEN', () => {
     const [[companyUrl, companyInit], [readUrl, readInit]] = calls.mock.calls.map(call => call.arguments)
     assert.ok(companyInit && readInit)
     assert.equal(readUrl, companyUrl)
+    const requestedFields = new URL(String(readUrl)).searchParams.get('fields') ?? ''
+    assert.ok(requestedFields.includes('creative{url_tags}'))
+    assert.ok(!requestedFields.split(',').includes('url_tags'))
     assert.equal(readInit.method, companyInit.method)
     assert.equal(readInit.signal, companyInit.signal)
 
