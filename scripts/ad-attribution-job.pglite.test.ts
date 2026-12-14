@@ -1566,7 +1566,7 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
     })
     assert.equal(result.resolved, 1)
     const synced = await readLead()
-    assert.equal(synced.adName, 'Título do array')
+    assert.equal(synced.adName, 'Nome Meta do array')
     assert.equal(synced.referral.ad_name, 'Nome Meta do array')
     assert.equal(synced.referral.headline, 'Título do array')
     assert.equal(synced.referral.body, 'Descrição atualizada')
@@ -1679,7 +1679,7 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
     assert.equal(l501.meta_adset_id, '23850002')
     assert.equal(l501.utm_campaign, null)
     assert.equal(l501.adset_name, 'Conjunto Lookalike 1%')
-    assert.equal(l501.ad_name, 'Headline Original 1')
+    assert.equal(l501.ad_name, 'AD07_Video_Depoimento_Real')
     assert.equal(l501.utm_content, null)
     assert.equal(l501.utm_term, null)
     assert.ok(l501.ad_attribution_synced_at)
@@ -1701,7 +1701,7 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
     assert.equal(l502.utm_campaign, 'Campanha Já Preenchida')
     assert.equal(l502.utm_content, 'Conteúdo do clique')
     assert.equal(l502.utm_term, 'Termo do clique')
-    assert.equal(l502.ad_name, 'Headline Original 2')
+    assert.equal(l502.ad_name, 'AD07_Video_Depoimento_Real')
     assert.equal(((l502.raw_payload as Record<string, unknown>).referral as Record<string, unknown>).headline, 'Headline Original 2')
 
     // Lead 503 da empresa sem credenciais Marketing API não foi tocado
@@ -1931,7 +1931,7 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
       metaAdId: '120290000000901',
       createdAt: new Date('2026-12-13T12:00:00Z'),
     })
-    // Lead 902: já possui meta_campaign_id, meta_adset_id e ad_name preenchidos manualmente (diferente de headline)
+    // Lead 902: IDs preenchidos e título que o operador edita durante a consulta.
     await db.insert(recoveryLeads).values({
       id: 902,
       companyId: 1,
@@ -1944,8 +1944,8 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
       metaAdId: '120290000000902',
       metaCampaignId: 'CAMP-EXISTENTE',
       metaAdsetId: 'ADSET-EXISTENTE',
-      adName: 'Nome Manual Preservado',
-      rawPayload: { referral: { source_id: '120290000000902', headline: 'Headline Diferente' } },
+      adName: 'Anúncio no Status',
+      rawPayload: { referral: { source_id: '120290000000902', headline: 'Anúncio no Status' } },
       createdAt: new Date('2026-12-13T11:00:00Z'),
     })
 
@@ -1970,6 +1970,9 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
             dinamico: false,
           }
         }
+        await harness.pg.query(
+          `UPDATE recovery_leads SET ad_name = 'Nome Manual Preservado' WHERE id = 902`,
+        )
         return {
           ok: true,
           adId: '120290000000902',
@@ -2422,7 +2425,7 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
     assert.equal(legacyRef.headline, 'Título Novo Editado')
     assert.equal(legacyRef.ad_name, 'AD_VALIDADO_META_R3')
 
-    assert.equal(newRow.ad_name, 'Título Inicial Novo')
+    assert.equal(newRow.ad_name, 'AD_VALIDADO_META_R3')
     assert.ok(newRow.ad_attribution_synced_at)
     const newRef = (newRow.raw_payload as Record<string, unknown>).referral as Record<string, unknown>
     assert.equal(newRef.headline, 'Título Inicial Novo')
@@ -2438,7 +2441,7 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
       referral: { source_type: 'ad', source_id: '120299300000001', headline: 'Título Após Cron' },
     }))).status, 200)
     const afterAnotherClick = await capturedLead('5511999990993')
-    assert.equal(afterAnotherClick.ad_name, 'Título Inicial Novo')
+    assert.equal(afterAnotherClick.ad_name, 'AD_VALIDADO_META_R3')
     assert.equal((afterAnotherClick.referral as Record<string, unknown>).headline, 'Título Inicial Novo')
   })
 

@@ -120,7 +120,8 @@ test('lista de Leads entrega os mesmos nomes de Detalhes, com evidência restrit
   const db = harness.db
   await db.insert(companies).values({ id: 2, name: 'Empresa 2', slug: 'empresa-2' })
   const createdAt = new Date('2026-12-12T10:00:00Z')
-  const names = { campaign: 'Captação de dezembro', adset: 'Público da Serra', ad: 'Vídeo da reserva' }
+  const names = { campaign: 'Captação de dezembro', adset: 'Público da Serra', ad: 'IMG A time 11/12' }
+  const headline = 'Anúncio no Status'
   const adId = '120250239095140691'
   const secret = 'token-ficticio-do-referral'
   const insertLead = (id: number, extra: Record<string, unknown>) => db.insert(recoveryLeads).values({
@@ -131,18 +132,22 @@ test('lista de Leads entrega os mesmos nomes de Detalhes, com evidência restrit
   const rawPayload = {
     referral: {
       source_id: adId, campaign_name: 'Campanha do referral', adset_name: names.adset,
-      ad_name: names.ad, source_url: `https://example.invalid/?access_token=${secret}`,
+      ad_name: names.ad, resolved_at: '2026-12-13T10:00:00Z', headline,
+      source_url: `https://example.invalid/?access_token=${secret}`,
       body: 'Telefone alternativo 5511999912345',
     },
   }
-  await insertLead(701, { utmCampaign: names.campaign, ctwaClid: secret, rawPayload })
+  await insertLead(701, { utmCampaign: names.campaign, adName: headline, ctwaClid: secret, rawPayload })
   await insertLead(702, { utmCampaign: 'Campanha emprestada', adName: 'Criativo emprestado' })
   await insertLead(703, { companyId: 2, utmCampaign: 'Campanha da empresa 2', adName: 'Outro criativo' })
   await insertLead(704, {
     platform: 'meta_lead_ads', metaLeadgenId: '1234', metaFormId: '4321',
     utmCampaign: 'Campanha do formulário orgânico', adName: 'Criativo do formulário',
   })
-  await insertLead(705, { rawPayload, adName: names.ad })
+  await insertLead(705, {
+    rawPayload: { referral: { source_id: adId, campaign_name: 'Campanha do referral', adset_name: names.adset, headline } },
+    adName: headline,
+  })
 
   const click = (leadId: number, companyId: number) => db.insert(sacAuditEvents).values({
     leadId, companyId, type: 'whatsapp_inbound_referral_check', actorType: 'system',
@@ -170,14 +175,16 @@ test('lista de Leads entrega os mesmos nomes de Detalhes, com evidência restrit
   assert.equal(byId.get(702), null, 'auditoria e mensagem de outra empresa não confirmam')
   assert.equal(byId.has(703), false, 'lead da outra empresa fica fora da lista')
   assert.equal(byId.get(704), null, 'formulário orgânico na auditoria')
-  assert.deepEqual(byId.get(705), { ...names, campaign: 'Campanha do referral' })
+  assert.deepEqual(byId.get(705), { ...names, campaign: 'Campanha do referral', ad: headline })
 
   const detail = await originRoute.GET(new Request('http://localhost/api/inbox/701/origin'), { params: Promise.resolve({ leadId: '701' }) })
   assert.equal(detail.status, 200)
-  const originRows = (await detail.json()).details.origin.rows as { key: string; value: string }[]
+  const originRows = (await detail.json()).details.origin.rows as { key: string; value: string; hint?: string }[]
   for (const key of ['campaign', 'adset', 'ad'] as const) {
     assert.equal(originRows.find(row => row.key === key)?.value.split(' · ID ')[0], names[key])
   }
+  assert.equal(originRows.find(row => row.key === 'headline')?.value, headline)
+  assert.equal(originRows.find(row => row.key === 'ad')?.hint, undefined)
 })
 
 describe('fatia 3.1', () => {

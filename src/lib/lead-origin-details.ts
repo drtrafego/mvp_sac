@@ -72,6 +72,7 @@ export interface LeadOriginStoredReferral {
   campaignName: string | null
   adsetName: string | null
   adName: string | null
+  resolvedAt?: string | null
   headline: string | null
   body: string | null
   sourceUrl: string | null
@@ -685,12 +686,16 @@ function matchingAdReferral(input: LeadAdInput): LeadOriginStoredReferral | null
   return stored && adId && numericId(stored.sourceId) === adId ? stored : null
 }
 
+function resolvedReferralAdName(referral: LeadOriginStoredReferral | null): string | null {
+  return cleanText(referral?.resolvedAt) ? cleanText(referral?.adName) : null
+}
+
 // A mesma precedência das linhas campaign, adset e ad em Detalhes.
 function leadAdNames(input: LeadAdInput, referral: LeadOriginStoredReferral | null): LeadAdOrigin {
   return {
     campaign: cleanText(input.utmCampaign) || cleanText(referral?.campaignName),
     adset: cleanText(input.adsetName) || cleanText(referral?.adsetName),
-    ad: cleanText(input.adName) || cleanText(referral?.adName),
+    ad: resolvedReferralAdName(referral) || cleanText(input.adName) || cleanText(referral?.adName),
   }
 }
 
@@ -725,11 +730,9 @@ export function buildLeadOriginSummary(input: LeadOriginInput): LeadOriginSummar
   if (showAd) {
     push('campaign', 'Campanha', idLabel(campaign, numericId(input.metaCampaignId)))
     push('adset', 'Conjunto', idLabel(adset, numericId(input.metaAdsetId)))
-    // No Click-to-WhatsApp direto do webhook, ad_name recebe o TÍTULO do
-    // anúncio (referral.headline): o nome interno só vem pelo sync do Hermes.
-    // "Enviado no clique" só quando há clique aceito; sem clique o nome foi
-    // gravado pela integração junto com a primeira mensagem.
-    const adHint = evidence.creative && !fromStored && input.adName
+    // Leads sem referral correspondente podem ter só o título do clique ou
+    // o nome gravado pela integração junto com a primeira mensagem.
+    const adHint = evidence.creative && !fromStored && adName
       ? (evidence.acceptedReferral ? 'Título do anúncio enviado pela Meta no clique' : 'Nome gravado pela integração junto com a primeira mensagem')
       : undefined
     push('ad', 'Anúncio / criativo', idLabel(adName, adId), { href: adsManagerUrl(input.adAccountId, adId) ?? undefined, hint: adHint })
@@ -809,7 +812,7 @@ export function buildLeadOriginSummary(input: LeadOriginInput): LeadOriginSummar
     notes.push('Origem gravada mantida no título. O anúncio confirmado deste lead aparece nas linhas acima.')
   }
   if (evidence.creative && !campaign && !adset) {
-    const onlyTitle = !sourceUrl && !sourceHost && !body
+    const onlyTitle = !resolvedReferralAdName(fromStored) && !sourceUrl && !sourceHost && !body
     notes.push(onlyTitle
       ? 'Por enquanto só temos o título e o ID do anúncio. Campanha, conjunto, vídeo e criativo completo dependem da próxima etapa (gravar os dados completos do anúncio na entrada do contato). Use o link do Gerenciador para ver o criativo.'
       : evidence.acceptedReferral

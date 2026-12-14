@@ -133,6 +133,7 @@ type LeadAdFields = Pick<LeadAdInput, 'platform' | 'utmCampaign' | 'adsetName' |
   'metaFormId' | 'metaLeadgenId' | 'metaFormName' | 'storedReferral' | 'createdAt'>
 
 function readAdFields(lead: Record<Exclude<keyof LeadAdFields, 'storedReferral'>, unknown>, referral: Row | null, site: Row | null): LeadAdFields {
+  const referralAdName = str(referral?.ad_name)
   return {
     platform: str(lead.platform),
     utmCampaign: str(lead.utmCampaign) ?? str(site?.utm_campaign),
@@ -146,7 +147,8 @@ function readAdFields(lead: Record<Exclude<keyof LeadAdFields, 'storedReferral'>
     storedReferral: referral ? {
       campaignName: str(referral.campaign_name),
       adsetName: str(referral.adset_name),
-      adName: str(referral.ad_name) ?? str(referral.titulo),
+      adName: referralAdName ?? str(referral.titulo),
+      resolvedAt: referralAdName ? str(referral.resolved_at) : null,
       headline: str(referral.headline),
       body: str(referral.body) ?? str(referral.texto),
       sourceUrl: str(referral.source_url) ?? str(referral.url),

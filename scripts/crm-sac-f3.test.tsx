@@ -108,7 +108,18 @@ test('Kanban e Leads mostram os nomes confirmados com tooltip e omitem os campos
   const { KanbanBoard } = await import('../src/components/pipeline/kanban-board')
   const { kanbanLeadFromRow } = await import('../src/components/pipeline/kanban-card-save')
   const { LeadAdOriginLines } = await import('../src/components/leads/lead-ad-origin')
-  const adOrigin = { campaign: 'Captação de dezembro', adset: 'Público da Serra', ad: 'Vídeo da reserva' }
+  const { buildConfirmedLeadAdOrigin } = await import('../src/lib/lead-origin-details')
+  const names = { campaign: 'Captação de dezembro', adset: 'Público da Serra', ad: 'IMG A time 11/12' }
+  const metaAdId = '120000000000000001'
+  const headline = 'Anúncio no Status'
+  const adOrigin = buildConfirmedLeadAdOrigin({
+    platform: 'sac', utmCampaign: names.campaign, adsetName: names.adset, adName: headline, metaAdId,
+    metaFormId: null, metaLeadgenId: null, createdAt: '2026-12-12T10:00:00Z',
+    acceptedReferralAt: '2026-12-12T10:00:00Z', acceptedReferralCreatedLead: true,
+    storedReferral: { sourceId: metaAdId, adName: names.ad, resolvedAt: '2026-12-13T10:00:00Z', headline,
+      campaignName: 'Campanha do referral', adsetName: 'Conjunto do referral', body: null, sourceUrl: null },
+  })
+  assert.deepEqual(adOrigin, names)
   const row = { ...LEAD, utmCampaign: 'utm-legada' }
   const lead = kanbanLeadFromRow({ ...row, adOrigin })
   assert.deepEqual(lead.adOrigin, adOrigin)
@@ -118,6 +129,7 @@ test('Kanban e Leads mostram os nomes confirmados com tooltip e omitem os campos
   }
   assert.equal(html.split(`title="${adOrigin.campaign}"`).length - 1, 2, 'campanha também no selo')
   assert.doesNotMatch(html, /utm-legada/)
+  assert.doesNotMatch(html, /Anúncio no Status/)
 
   const withoutOrigin = renderToStaticMarkup(<KanbanBoard initialLeads={[kanbanLeadFromRow(row)]} />)
   assert.match(withoutOrigin, /title="utm-legada"/)

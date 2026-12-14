@@ -143,6 +143,34 @@ test('anúncio do clique que criou o lead + referral do sync do MESMO anúncio: 
   assert.ok(!noClick.rows.some(r => ['campaign', 'ad', 'headline', 'source_url'].includes(r.key)))
 })
 
+test('Detalhes mostra o nome resolvido pela Meta e mantém o título do clique em sua própria linha', () => {
+  const headline = 'Anúncio no Status'
+  const adName = 'IMG A time 11/12'
+  const storedReferral = {
+    campaignName: null, adsetName: null, adName, headline, body: null, sourceUrl: null,
+    sourceId: KATIA.metaAdId, resolvedAt: '2026-12-13T10:00:00Z',
+  }
+  const lead = { ...KATIA, adName: headline, storedReferral }
+  const result = details(lead)
+  const origin = result.origin
+  const ad = origin.rows.find(row => row.key === 'ad')
+  assert.equal(origin.confirmedAdName, adName)
+  assert.equal(ad?.value, `${adName} · ID ${KATIA.metaAdId}`)
+  assert.equal(ad?.hint, undefined)
+  assert.doesNotMatch(origin.notes.join(' '), /só temos o título/)
+  assert.deepEqual(origin.rows.find(row => row.key === 'headline'), { key: 'headline', label: 'Título do anúncio', value: headline })
+  const html = render(result)
+  assert.match(html, /IMG A time 11\/12/)
+  assert.match(html, /Título do anúncio/)
+  assert.match(html, /Anúncio no Status/)
+  assert.doesNotMatch(html, /Título do anúncio enviado pela Meta/)
+
+  for (const referral of [null, { ...storedReferral, resolvedAt: null }, { ...storedReferral, sourceId: '120000000000000009' }]) {
+    const fallback = buildLeadOriginSummary({ ...lead, storedReferral: referral })
+    assert.equal(fallback.rows.find(row => row.key === 'ad')?.value, `${headline} · ID ${KATIA.metaAdId}`)
+  }
+})
+
 test('formulário do Meta (Lead Ads) tem prioridade e mostra formulário e leadgen', () => {
   const s = buildLeadOriginSummary(input({ trackingSource: 'meta_ads', metaFormId: '998877', metaLeadgenId: '55443322', utmCampaign: 'Captação', hasAnyMessage: false }))
   assert.equal(s.kind, 'lead_form')

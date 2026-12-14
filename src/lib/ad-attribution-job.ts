@@ -314,14 +314,14 @@ export async function runAdAttributionJob(
       )
       const campaignName = cleanAdName(result.campaignName)
       const adsetName = cleanAdName(result.adsetName)
-      const adName = cleanAdName(result.adName)
+      const adName = sql`CAST(${cleanAdName(result.adName)} AS text)`
       const incomingReferral = sql`jsonb_build_object(
         'source_id', ${adId},
         'campaign_id', ${campaignId},
         'campaign_name', CAST(${campaignName} AS text),
         'adset_id', ${adsetId},
         'adset_name', CAST(${adsetName} AS text),
-        'ad_name', CAST(${adName} AS text),
+        'ad_name', ${adName},
         'resolved_at', CAST(${syncedAtIso} AS text)
       )`
 
@@ -360,7 +360,10 @@ export async function runAdAttributionJob(
           metaCampaignId: fillBlankText(recoveryLeads.metaCampaignId, campaignId),
           metaAdsetId: fillBlankText(recoveryLeads.metaAdsetId, adsetId),
           adsetName: fillBlankText(recoveryLeads.adsetName, sql`CAST(${adsetName} AS text)`),
-          adName: fillBlankText(recoveryLeads.adName, sql`CAST(${adName} AS text)`),
+          adName: sql`CASE WHEN ${adName} IS NOT NULL AND (
+            ${nonBlankText(recoveryLeads.adName)} IS NULL
+            OR (${savedReferral}->'headline') = to_jsonb(${recoveryLeads.adName})
+          ) THEN ${adName} ELSE ${recoveryLeads.adName} END`,
           rawPayload: sql`(
             SELECT ${withStoredAdReferral(safePayload, enrichedReferral)}
             FROM (SELECT ${payloadForUpdate} AS payload) AS cleaned
