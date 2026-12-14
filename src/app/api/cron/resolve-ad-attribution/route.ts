@@ -4,6 +4,7 @@ export const maxDuration = 60
 import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'crypto'
 import {
+  AD_ATTRIBUTION_CRON_BATCH_LIMIT,
   releaseAdAttributionLock,
   runAdAttributionJob,
   tryAcquireAdAttributionLock,
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
 
   try {
-    const summary = await runAdAttributionJob()
+    const summary = await runAdAttributionJob({ limit: AD_ATTRIBUTION_CRON_BATCH_LIMIT })
     return NextResponse.json({ ok: true, ...summary })
   } catch (error) {
     console.error(

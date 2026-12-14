@@ -1714,7 +1714,7 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
     assert.equal(fetchCount, 1)
   })
 
-  test('conta divergente encerra sem retry; HTTP 429 para a conta na rodada e encerra ao atingir 3 tentativas', async () => {
+  test('conta divergente encerra sem retry; HTTP 429 para a conta na rodada e mantém o lead pendente sem consumir tentativa', async () => {
     await harness.pg.exec('DELETE FROM recovery_leads')
     const db = harness.db as { insert: (t: unknown) => { values: (v: Record<string, unknown>) => Promise<unknown> } }
 
@@ -1840,9 +1840,9 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
     assert.equal(r601.ad_name, null)
     assert.match(String(r601.ad_attribution_last_error), /não pertence à conta/)
 
-    // 602: retryable (attempts=1, synced_at ainda null, erro sem token)
+    // 602: limite de uso (429): segue pendente, sem consumir tentativa, erro sem token
     assert.equal(r602.ad_attribution_synced_at, null)
-    assert.equal(r602.ad_attribution_attempts, 1)
+    assert.equal(r602.ad_attribution_attempts, 0)
     assert.equal(String(r602.ad_attribution_last_error).includes(META_TOKEN_1), false)
 
     // 603: pulado na rodada 1 após 429 da mesma conta
@@ -1860,7 +1860,7 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
     const [r602After2] = (await harness.pg.query(
       `SELECT ad_attribution_synced_at, ad_attribution_attempts FROM recovery_leads WHERE id = 602`,
     )).rows
-    assert.equal(r602After2.ad_attribution_attempts, 2)
+    assert.equal(r602After2.ad_attribution_attempts, 0)
     assert.equal(r602After2.ad_attribution_synced_at, null)
 
     const run3 = await adJobMod.runAdAttributionJob()
@@ -1868,8 +1868,141 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
     const [r602After3] = (await harness.pg.query(
       `SELECT ad_attribution_synced_at, ad_attribution_attempts FROM recovery_leads WHERE id = 602`,
     )).rows
-    assert.equal(r602After3.ad_attribution_attempts, 3)
-    assert.ok(r602After3.ad_attribution_synced_at, 'ao atingir 3 tentativas deve encerrar marcando synced_at')
+    assert.equal(r602After3.ad_attribution_attempts, 0)
+    assert.equal(r602After3.ad_attribution_synced_at, null, '429 não encerra o lead: ele continua pendente')
+  })
+
+  test('429 num anúncio com muitos leads não consome tentativa de nenhum e a rodada seguinte resolve todos', async () => {
+    await harness.pg.exec('DELETE FROM recovery_leads')
+    const db = harness.db as { insert: (t: unknown) => { values: (v: Record<string, unknown>) => Promise<unknown> } }
+    for (let i = 1; i <= 60; i++) {
+      await db.insert(recoveryLeads).values({
+        id: 900 + i, companyId: 1, phone: `551199996${String(i).padStart(4, '0')}`, name: `Lead 429 ${i}`,
+        platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'meta_ads',
+        metaAdId: '120270000000001', createdAt: new Date(Date.UTC(2026, 11, 1, 0, i)),
+      })
+    }
+    let status = 429
+    mock.method(globalThis, 'fetch', async () => status === 429
+      ? new Response(JSON.stringify({ error: { message: 'limite' } }), { status: 429 })
+      : new Response(JSON.stringify({
+        id: '120270000000001', name: 'Anúncio 429', account_id: '111222333',
+        campaign: { id: '701', name: 'Campanha 429' }, adset: { id: '702', name: 'Conjunto 429' },
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    for (let i = 0; i < 4; i++) await adJobMod.runAdAttributionJob({ limit: adJobMod.AD_ATTRIBUTION_CRON_BATCH_LIMIT })
+    const after429 = (await harness.pg.query(
+      `SELECT count(*) FILTER (WHERE ad_attribution_synced_at IS NOT NULL) AS encerrados, max(ad_attribution_attempts) AS tentativas FROM recovery_leads`,
+    )).rows[0]
+    assert.equal(Number(after429.encerrados), 0)
+    assert.equal(Number(after429.tentativas), 0)
+    status = 200
+    const ok = await adJobMod.runAdAttributionJob({ limit: adJobMod.AD_ATTRIBUTION_CRON_BATCH_LIMIT })
+    assert.equal(ok.resolved, 60)
+  })
+
+  test('teto de 300 leads por rodada vale mesmo pedindo mais, com fila maior que o teto', async () => {
+    await harness.pg.exec('DELETE FROM recovery_leads')
+    const db = harness.db as { insert: (t: unknown) => { values: (v: Record<string, unknown>) => Promise<unknown> } }
+    for (let i = 1; i <= 310; i++) {
+      await db.insert(recoveryLeads).values({
+        id: 1000 + i, companyId: 1, phone: `551199995${String(i).padStart(4, '0')}`, name: `Lead Teto ${i}`,
+        platform: 'sac', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'meta_ads',
+        metaAdId: '120270000000001', createdAt: new Date(Date.UTC(2026, 11, 1, 0, 0, i)),
+      })
+    }
+    mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+      id: '120270000000001', name: 'Anúncio Teto', account_id: '111222333',
+      campaign: { id: '701', name: 'Campanha Teto' }, adset: { id: '702', name: 'Conjunto Teto' },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    const run1 = await adJobMod.runAdAttributionJob({ limit: 100000 })
+    assert.equal(run1.candidates, 300)
+    assert.equal(run1.resolved, 300)
+  })
+
+  test('sem tempo para consultar, o grupo fica pendente sem erro nem tentativa (inclusive com referral divergente)', async () => {
+    await harness.pg.exec('DELETE FROM recovery_leads')
+    const db = harness.db as { insert: (t: unknown) => { values: (v: Record<string, unknown>) => Promise<unknown> } }
+    await db.insert(recoveryLeads).values({
+      id: 1500, companyId: 1, phone: '5511999940001', name: 'Lead Prazo', platform: 'sac', channel: 'whatsapp',
+      eventType: 'atendimento', trackingSource: 'meta_ads', metaAdId: '120270000000001',
+      rawPayload: { referral: { ad_id: '999' } }, createdAt: new Date(Date.UTC(2026, 11, 1)),
+    })
+    const fetchMock = mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 200 }))
+    const r = await adJobMod.runAdAttributionJob({ maxDurationMs: 1_500, now: (() => { let n = 0; return () => new Date(1_000_000 + (n++ < 2 ? 0 : 600)) })() })
+    assert.equal(fetchMock.mock.callCount(), 0)
+    assert.equal(r.failedPermanent, 0)
+    const row = (await harness.pg.query(`SELECT ad_attribution_attempts AS a, ad_attribution_last_error AS e, ad_attribution_synced_at AS s FROM recovery_leads WHERE id = 1500`)).rows[0]
+    assert.equal(row.a, 0)
+    assert.equal(row.e, null)
+    assert.equal(row.s, null)
+  })
+
+  test('prazo que vence durante a pré-validação impede a consulta à Meta', async () => {
+    await harness.pg.exec('DELETE FROM recovery_leads')
+    const db = harness.db as { insert: (t: unknown) => { values: (v: Record<string, unknown>) => Promise<unknown> } }
+    await db.insert(recoveryLeads).values({
+      id: 1600, companyId: 1, phone: '5511999930001', name: 'Lead Pre A', platform: 'sac', channel: 'whatsapp',
+      eventType: 'atendimento', trackingSource: 'meta_ads', metaAdId: '120270000000001',
+      rawPayload: { referral: { ad_id: '999' } }, createdAt: new Date(Date.UTC(2026, 11, 1, 0, 1)),
+    })
+    await db.insert(recoveryLeads).values({
+      id: 1601, companyId: 1, phone: '5511999930002', name: 'Lead Pre B', platform: 'sac', channel: 'whatsapp',
+      eventType: 'atendimento', trackingSource: 'meta_ads', metaAdId: '120270000000001',
+      createdAt: new Date(Date.UTC(2026, 11, 1, 0, 2)),
+    })
+    const fetchMock = mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 200 }))
+    // Relógio: início e conferências iniciais em 0 s; depois da pré-validação já passou do prazo.
+    let calls = 0
+    const r = await adJobMod.runAdAttributionJob({
+      maxDurationMs: 40_000,
+      now: () => new Date(1_000_000 + (calls++ < 3 ? 0 : 47_000)),
+    })
+    assert.equal(fetchMock.mock.callCount(), 0)
+    assert.equal(r.apiCalls, 0)
+    const rows = (await harness.pg.query(`SELECT id, ad_attribution_attempts AS a, ad_attribution_synced_at AS s FROM recovery_leads WHERE id = 1601`)).rows
+    assert.equal(rows[0].a, 0)
+    assert.equal(rows[0].s, null)
+  })
+
+  test('lote do cron resolve todos os leads do mesmo anúncio numa rodada, com uma só consulta à Meta', async () => {
+    await harness.pg.exec('DELETE FROM recovery_leads')
+    const db = harness.db as { insert: (t: unknown) => { values: (v: Record<string, unknown>) => Promise<unknown> } }
+
+    for (let i = 1; i <= 45; i++) {
+      await db.insert(recoveryLeads).values({
+        id: 800 + i,
+        companyId: 1,
+        phone: `551199997${String(i).padStart(4, '0')}`,
+        name: `Lead Cron ${i}`,
+        platform: 'sac',
+        channel: 'whatsapp',
+        eventType: 'atendimento',
+        trackingSource: 'meta_ads',
+        metaAdId: '120270000000001',
+        createdAt: new Date(Date.UTC(2026, 11, 1, 0, i)),
+      })
+    }
+
+    mock.method(globalThis, 'fetch', async () => new Response(
+      JSON.stringify({
+        id: '120270000000001',
+        name: 'Anúncio Cron',
+        account_id: '111222333',
+        campaign: { id: '701', name: 'Campanha Cron' },
+        adset: { id: '702', name: 'Conjunto Cron' },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ))
+
+    assert.equal(adJobMod.AD_ATTRIBUTION_BATCH_LIMIT, 20)
+    const run1 = await adJobMod.runAdAttributionJob({ limit: adJobMod.AD_ATTRIBUTION_CRON_BATCH_LIMIT })
+    assert.equal(run1.candidates, 45)
+    assert.equal(run1.resolved, 45)
+    assert.equal(run1.apiCalls, 1)
+
+    // Pedir mais que o teto continua limitado ao teto.
+    const teto = await adJobMod.runAdAttributionJob({ limit: 100000 })
+    assert.equal(teto.candidates, 0)
   })
 
   test('respeita limite estrito de 20 leads por rodada em ordem created_at DESC (novos primeiro)', async () => {
@@ -2110,7 +2243,7 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
     const [l951, l952] = (await harness.pg.query(
       `SELECT id, ad_attribution_attempts, ad_attribution_synced_at FROM recovery_leads WHERE id IN (951, 952) ORDER BY id ASC`,
     )).rows
-    assert.equal(l951.ad_attribution_attempts, 1)
+    assert.equal(l951.ad_attribution_attempts, 0) // limite de uso (429/80004) não consome tentativa
     assert.equal(l951.ad_attribution_synced_at, null)
     assert.equal(l952.ad_attribution_attempts, 0)
     assert.equal(l952.ad_attribution_synced_at, null)

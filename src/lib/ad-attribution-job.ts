@@ -16,6 +16,10 @@ import {
 } from '@/lib/whatsapp/ad-referral-sql'
 
 export const AD_ATTRIBUTION_BATCH_LIMIT = 20
+// Teto aceito por rodada e lote usado pelo cron: leads do mesmo anúncio compartilham a consulta à Meta,
+// então um lote maior não multiplica as chamadas (o prazo de 40 s continua limitando a rodada).
+export const AD_ATTRIBUTION_MAX_BATCH_LIMIT = 300
+export const AD_ATTRIBUTION_CRON_BATCH_LIMIT = 300
 export const AD_ATTRIBUTION_MAX_ATTEMPTS = 3
 export const AD_ATTRIBUTION_RUN_BUDGET_MS = 40_000
 const ATTRIBUTION_REVIEW = 'revisão de atribuição: ID do anúncio ausente ou divergente no referral'
@@ -140,7 +144,7 @@ export async function runAdAttributionJob(
   const fetchAttribution = options.fetchAttribution ?? fetchAdAttribution
   const now = options.now ?? (() => new Date())
   const requestedLimit = options.limit ?? AD_ATTRIBUTION_BATCH_LIMIT
-  const batchLimit = Math.min(Math.max(1, Math.floor(requestedLimit)), AD_ATTRIBUTION_BATCH_LIMIT)
+  const batchLimit = Math.min(Math.max(1, Math.floor(requestedLimit)), AD_ATTRIBUTION_MAX_BATCH_LIMIT)
   const runBudgetMs = Math.max(1_000, Math.floor(options.maxDurationMs ?? AD_ATTRIBUTION_RUN_BUDGET_MS))
   const startedAtMs = now().getTime()
   const canRetryAttribution = sql`COALESCE(${recoveryLeads.adAttributionLastError}, '')
@@ -280,19 +284,26 @@ export async function runAdAttributionJob(
       .where(and(pending, condition))
       .returning({ id: recoveryLeads.id })
 
+    // O prazo é conferido ANTES de qualquer gravação do grupo: sem tempo para a consulta,
+    // o grupo inteiro fica pendente, sem erro e sem tentativa consumida.
+    const callTimeoutMs = Math.min(AD_ATTRIBUTION_REQUEST_TIMEOUT_MS,
+      runBudgetMs - (now().getTime() - startedAtMs))
+    if (callTimeoutMs < AD_ATTRIBUTION_MIN_REMAINING_BUDGET_MS) break
+
     const reviewBeforeFetch = await markForReview(identityChanged)
     failedPermanent += reviewBeforeFetch.length
     if (reviewBeforeFetch.length === group.leadIds.length) continue
 
-    const callTimeoutMs = Math.min(AD_ATTRIBUTION_REQUEST_TIMEOUT_MS,
+    // A pré-validação é SQL e pode ter consumido o prazo: confere de novo antes de chamar a Meta.
+    const fetchTimeoutMs = Math.min(AD_ATTRIBUTION_REQUEST_TIMEOUT_MS,
       runBudgetMs - (now().getTime() - startedAtMs))
-    if (callTimeoutMs < AD_ATTRIBUTION_MIN_REMAINING_BUDGET_MS) break
+    if (fetchTimeoutMs < AD_ATTRIBUTION_MIN_REMAINING_BUDGET_MS) break
 
     const result = await fetchAttribution(
       group.metaAdsAccessToken,
       group.metaAdId,
       group.metaAdsAccountId,
-      { companyId: group.companyId, timeoutMs: callTimeoutMs },
+      { companyId: group.companyId, timeoutMs: fetchTimeoutMs },
     )
     if (isNumericId(group.metaAdId)) apiCalls += 1
 
@@ -414,7 +425,18 @@ export async function runAdAttributionJob(
       continue
     }
 
-    if (result.retryable === true) {
+    if (result.retryable === true && (result.rateLimited === true || result.statusCode === 429)) {
+      // Limite de uso da Meta: a conta pausa nesta rodada e os leads seguem PENDENTES, sem consumir
+      // tentativa (com lotes grandes, três respostas 429 esgotariam as tentativas de centenas de leads).
+      const updated = await dbClient
+        .update(recoveryLeads)
+        .set({ adAttributionLastError: safeError })
+        .where(updateCondition)
+        .returning({ id: recoveryLeads.id })
+
+      failedRetryable += updated.length
+      rateLimitedAccounts.add(group.accountKey)
+    } else if (result.retryable === true) {
       const updated = await dbClient
         .update(recoveryLeads)
         .set({
