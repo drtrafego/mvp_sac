@@ -7,6 +7,7 @@ import {
   fetchAdAttribution,
   isNumericId,
   normalizeAdAccountId,
+  redactAdAttributionTokens,
 } from '@/lib/ads-attribution'
 import { referralUrlUpdates } from '@/lib/whatsapp/ad-referral'
 import {
@@ -80,13 +81,11 @@ function attributionIdsAgree(column: SQLWrapper, referralId: SQLWrapper, incomin
 }
 
 function sanitizeErrorMessage(raw: string | null | undefined, token: string): string {
-  let msg = (raw || 'erro desconhecido na Marketing API')
+  const normalized = (raw || 'erro desconhecido na Marketing API')
     .replace(LONE_SURROGATE_RE, '')
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .trim()
-  const trimmedToken = token.trim()
-  if (token) msg = msg.split(token).join('[redacted]')
-  if (trimmedToken && trimmedToken !== token) msg = msg.split(trimmedToken).join('[redacted]')
+  let msg = redactAdAttributionTokens(normalized, token)
   msg = msg.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
   msg = msg.replace(/\bEAA[A-Za-z0-9]{10,}\b/g, '[redacted]')
   msg = msg.replace(/access_token=[^&\s]+/gi, 'access_token=[redacted]')
@@ -128,8 +127,8 @@ export async function releaseAdAttributionLock(client: ReturnType<typeof postgre
  *
  * - Seleciona somente empresas que já têm meta_ads_access_token e meta_ads_account_id
  *   configurados (não marca erro em empresas sem Marketing API ativa).
- * - Deduplica por (companyId, metaAdId) na mesma rodada para chamar a Graph API no
- *   máximo 1 vez por anúncio distinto.
+ * - Deduplica por (companyId, metaAdId) na mesma rodada para consultar a atribuição
+ *   uma vez por anúncio distinto.
  * - Valida account_id === settings.metaAdsAccountId em fetchAdAttribution (isolamento
  *   cross-tenant).
  * - Em HTTP 429 interrompe o restante daquela conta de anúncios na rodada atual.
@@ -293,7 +292,7 @@ export async function runAdAttributionJob(
       group.metaAdsAccessToken,
       group.metaAdId,
       group.metaAdsAccountId,
-      { timeoutMs: callTimeoutMs },
+      { companyId: group.companyId, timeoutMs: callTimeoutMs },
     )
     if (isNumericId(group.metaAdId)) apiCalls += 1
 

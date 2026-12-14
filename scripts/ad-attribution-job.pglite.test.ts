@@ -2442,6 +2442,49 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
     assert.equal((afterAnotherClick.referral as Record<string, unknown>).headline, 'Título Inicial Novo')
   })
 
+  test('o job redige os dois tokens ao gravar erro de autenticação', async (t) => {
+    const readToken = 'token-ficticio-leitura-job'
+    const previous = process.env.META_ADS_READ_TOKEN
+    process.env.META_ADS_READ_TOKEN = ` ${readToken} `
+    t.after(() => {
+      if (previous === undefined) delete process.env.META_ADS_READ_TOKEN
+      else process.env.META_ADS_READ_TOKEN = previous
+    })
+    await harness.pg.exec('DELETE FROM recovery_leads')
+    const db = harness.db as { insert: (t: unknown) => { values: (v: Record<string, unknown>) => Promise<unknown> } }
+    await db.insert(recoveryLeads).values({
+      id: 993,
+      companyId: 1,
+      phone: '5511999990993',
+      name: 'Lead Teste de Sanitização',
+      platform: 'sac',
+      channel: 'whatsapp',
+      eventType: 'atendimento',
+      trackingSource: 'meta_ads',
+      metaAdId: '120299400000993',
+    })
+
+    const logs = t.mock.method(console, 'error', () => {})
+    const summary = await adJobMod.runAdAttributionJob({
+      fetchAttribution: async () => ({
+        ok: false,
+        error: `Credenciais ${readToken} e ${META_TOKEN_1}`,
+        graphErrorCode: 190,
+        authInvalid: true,
+        retryable: true,
+      }),
+    })
+    assert.equal(summary.failedRetryable, 1)
+    const [lead] = (await harness.pg.query(
+      'SELECT ad_attribution_last_error FROM recovery_leads WHERE id = 993',
+    )).rows
+    assert.equal(lead.ad_attribution_last_error, 'token Meta inválido ou expirado (Credenciais [redacted] e [redacted])')
+    assert.equal(logs.mock.callCount(), 1)
+    const log = format(...logs.mock.calls[0].arguments)
+    assert.equal(log.includes(readToken), false)
+    assert.equal(log.includes(META_TOKEN_1), false)
+  })
+
   test('[Codex R3-2] erro 190 (token expirado) interrompe a conta sem consumir tentativa nem encerrar leads; após renovar token, candidatos são resolvidos', async () => {
     await harness.pg.exec('DELETE FROM recovery_leads')
     const db = harness.db as { insert: (t: unknown) => { values: (v: Record<string, unknown>) => Promise<unknown> } }
@@ -2675,6 +2718,63 @@ describe('runAdAttributionJob: lote, deduplicação, erros permanentes e 429', (
 })
 
 describe('GET v1 /leads/:leadId/ad-attribution', () => {
+  test('a rota e o job só usam o token de leitura para a empresa autorizada', async (t) => {
+    const adId = '120299600002105'
+    const readToken = 'token-ficticio-leitura-integracao'
+    const previousToken = process.env.META_ADS_READ_TOKEN
+    const previousCompanies = process.env.META_ADS_READ_COMPANIES
+    const previousAccounts = process.env.META_ADS_READ_ACCOUNTS
+    process.env.META_ADS_READ_TOKEN = readToken
+    process.env.META_ADS_READ_COMPANIES = '1'
+    process.env.META_ADS_READ_ACCOUNTS = 'act_111222333'
+    t.after(async () => {
+      if (previousToken === undefined) delete process.env.META_ADS_READ_TOKEN
+      else process.env.META_ADS_READ_TOKEN = previousToken
+      if (previousCompanies === undefined) delete process.env.META_ADS_READ_COMPANIES
+      else process.env.META_ADS_READ_COMPANIES = previousCompanies
+      if (previousAccounts === undefined) delete process.env.META_ADS_READ_ACCOUNTS
+      else process.env.META_ADS_READ_ACCOUNTS = previousAccounts
+      await harness.pg.exec("UPDATE settings SET meta_ads_account_id = 'act_444555666' WHERE company_id = 2")
+    })
+
+    await harness.pg.exec(`
+      DELETE FROM recovery_leads;
+      UPDATE settings SET meta_ads_account_id = 'act_111222333' WHERE company_id = 2;
+    `)
+    await harness.pg.query(
+      `INSERT INTO recovery_leads (id, company_id, phone, platform, channel, event_type, meta_ad_id)
+       VALUES (2105, 1, '5511999982105', 'zouti', 'checkout', 'purchase', $1),
+              (2106, 2, '5511999982106', 'zouti', 'checkout', 'purchase', $1)`,
+      [adId],
+    )
+
+    const authorizations: (string | null)[] = []
+    mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      const authorization = new Headers(init.headers).get('Authorization')
+      authorizations.push(authorization)
+      if (authorization === `Bearer ${readToken}`) {
+        return Response.json({
+          id: adId, account_id: '111222333', name: 'Anúncio da empresa 1',
+          campaign: { id: '23850005', name: 'Campanha da empresa 1' },
+        })
+      }
+      return Response.json({ error: { code: 100, message: 'Object cannot be loaded due to missing permissions' } }, { status: 400 })
+    })
+
+    const response = await readV1Attribution(2105)
+    assert.equal(response.anuncio.campaignId, '23850005')
+    assert.deepEqual(authorizations, [`Bearer ${META_TOKEN_1}`, `Bearer ${readToken}`])
+
+    adsAttrMod.clearAdAttributionCache()
+    authorizations.length = 0
+    const summary = await adJobMod.runAdAttributionJob()
+    assert.equal(summary.resolved, 1)
+    assert.equal(summary.failedPermanent, 1)
+    assert.deepEqual(authorizations.sort(), [`Bearer ${META_TOKEN_1}`, `Bearer ${META_TOKEN_2}`, `Bearer ${readToken}`].sort())
+    const { rows } = await harness.pg.query('SELECT meta_campaign_id FROM recovery_leads ORDER BY id')
+    assert.deepEqual(rows, [{ meta_campaign_id: '23850005' }, { meta_campaign_id: null }])
+  })
+
   test('expõe só UTMs da URL do clique e ignora colunas legadas e histórico', async () => {
     await harness.pg.query(
       `INSERT INTO recovery_leads (id, company_id, phone, platform, channel, event_type, tracking_source,

@@ -1,7 +1,7 @@
 // Testes unitários da Fatia 3 (CTWA referral + Marketing API retryability).
 // Uso: node --import tsx --test scripts/ctwa-capture-and-job.test.ts
 import assert from 'node:assert/strict'
-import { afterEach, describe, mock, test } from 'node:test'
+import { afterEach, beforeEach, describe, mock, test } from 'node:test'
 import {
   buildStoredReferralPayload,
   extractAdReferral,
@@ -350,7 +350,7 @@ describe('fetchAdAttribution retryable vs permanente', () => {
     assert.equal(rCrossTenant.ok, false)
     if (!rCrossTenant.ok) {
       assert.equal(rCrossTenant.retryable, false)
-      assert.match(rCrossTenant.error, /não pertence à conta/)
+      assert.equal(rCrossTenant.error, 'anúncio não pertence à conta configurada')
     }
   })
 
@@ -470,6 +470,224 @@ describe('fetchAdAttribution retryable vs permanente', () => {
       // Nunca deve entrar em cache
       await fetchAdAttribution(FAKE_TOKEN, adId, ACCOUNT_ID)
       assert.equal(calls, 2)
+    }
+  })
+})
+
+describe('fetchAdAttribution com META_ADS_READ_TOKEN', () => {
+  const COMPANY_TOKEN = 'token-ficticio-empresa-ads'
+  const READ_TOKEN = 'token-ficticio-leitura-ads'
+  const AD_ID = '120299500000001'
+  const ACCOUNT_ID = 'act_111222333'
+  const OPTIONS = { companyId: 292 }
+  const GRAPH_MESSAGE = 'Unsupported get request. Object could not be loaded due to missing permissions'
+  let previousReadToken: string | undefined
+  let previousReadCompanies: string | undefined
+  let previousReadAccounts: string | undefined
+
+  beforeEach(() => {
+    previousReadToken = process.env.META_ADS_READ_TOKEN
+    previousReadCompanies = process.env.META_ADS_READ_COMPANIES
+    previousReadAccounts = process.env.META_ADS_READ_ACCOUNTS
+    delete process.env.META_ADS_READ_TOKEN
+    process.env.META_ADS_READ_COMPANIES = ' 7, 292 '
+    process.env.META_ADS_READ_ACCOUNTS = ' act_444555666, , 111222333 '
+  })
+
+  afterEach(() => {
+    if (previousReadToken === undefined) delete process.env.META_ADS_READ_TOKEN
+    else process.env.META_ADS_READ_TOKEN = previousReadToken
+    if (previousReadCompanies === undefined) delete process.env.META_ADS_READ_COMPANIES
+    else process.env.META_ADS_READ_COMPANIES = previousReadCompanies
+    if (previousReadAccounts === undefined) delete process.env.META_ADS_READ_ACCOUNTS
+    else process.env.META_ADS_READ_ACCOUNTS = previousReadAccounts
+  })
+
+  function graphError(code = 100, status = 400, message = GRAPH_MESSAGE, errorSubcode?: number) {
+    return Response.json({ error: { code, message, error_subcode: errorSubcode } }, { status })
+  }
+
+  test('usa o token de leitura após código 100 com a mesma URL e o mesmo prazo', async () => {
+    process.env.META_ADS_READ_TOKEN = ` ${READ_TOKEN} `
+    const calls = mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      const authorization = new Headers(init.headers).get('Authorization')
+      if (authorization === `Bearer ${COMPANY_TOKEN}`) return graphError()
+      assert.equal(authorization, `Bearer ${READ_TOKEN}`)
+      return Response.json({
+        id: AD_ID,
+        account_id: '111222333',
+        campaign: { id: '101', name: 'Campanha AutonomIA' },
+        adset: { id: '201', name: 'Conjunto AutonomIA' },
+        url_tags: 'utm_campaign={{campaign.name}}',
+      })
+    })
+
+    const result = await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)
+    assert.ok(result.ok)
+    assert.equal(result.campaignId, '101')
+    assert.equal(result.adsetId, '201')
+    assert.deepEqual(result.utm, { utm_campaign: 'Campanha AutonomIA' })
+    assert.equal(calls.mock.callCount(), 2)
+    const [[companyUrl, companyInit], [readUrl, readInit]] = calls.mock.calls.map(call => call.arguments)
+    assert.ok(companyInit && readInit)
+    assert.equal(readUrl, companyUrl)
+    assert.equal(readInit.method, companyInit.method)
+    assert.equal(readInit.signal, companyInit.signal)
+
+    assert.deepEqual(await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS), result)
+    assert.equal(calls.mock.callCount(), 2)
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, { companyId: 29 })).ok, false)
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID)).ok, false)
+    assert.equal(calls.mock.callCount(), 3)
+    delete process.env.META_ADS_READ_TOKEN
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)).ok, false)
+    assert.equal(calls.mock.callCount(), 3)
+  })
+
+  test('desliga o fallback quando a lista de empresas está ausente ou vazia', async () => {
+    process.env.META_ADS_READ_TOKEN = READ_TOKEN
+    const calls = mock.method(globalThis, 'fetch', async () => graphError())
+    delete process.env.META_ADS_READ_COMPANIES
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)).ok, false)
+    process.env.META_ADS_READ_COMPANIES = ' , '
+    clearAdAttributionCache()
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)).ok, false)
+    assert.equal(calls.mock.callCount(), 2)
+  })
+
+  test('só usa o token de leitura para a conta esperada quando ela está na lista', async () => {
+    const otherAccount = '999888777'
+    process.env.META_ADS_READ_TOKEN = READ_TOKEN
+    const authorizations: (string | null)[] = []
+    mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      const authorization = new Headers(init.headers).get('Authorization')
+      authorizations.push(authorization)
+      if (authorization === `Bearer ${COMPANY_TOKEN}`) return graphError()
+      assert.equal(authorization, `Bearer ${READ_TOKEN}`)
+      return Response.json({ id: AD_ID, account_id: otherAccount })
+    })
+
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, otherAccount, OPTIONS)).ok, false)
+    assert.deepEqual(authorizations, [`Bearer ${COMPANY_TOKEN}`])
+
+    process.env.META_ADS_READ_ACCOUNTS = ` ${ACCOUNT_ID}, act_${otherAccount} `
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, otherAccount, OPTIONS)).ok, true)
+    assert.deepEqual(authorizations, [`Bearer ${COMPANY_TOKEN}`, `Bearer ${READ_TOKEN}`])
+
+    process.env.META_ADS_READ_ACCOUNTS = ACCOUNT_ID
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, otherAccount, OPTIONS)).ok, false)
+    assert.deepEqual(authorizations, [`Bearer ${COMPANY_TOKEN}`, `Bearer ${READ_TOKEN}`])
+  })
+
+  test('desliga o fallback quando a lista de contas está ausente ou vazia', async () => {
+    process.env.META_ADS_READ_TOKEN = READ_TOKEN
+    const calls = mock.method(globalThis, 'fetch', async () => graphError())
+    delete process.env.META_ADS_READ_ACCOUNTS
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)).ok, false)
+    process.env.META_ADS_READ_ACCOUNTS = ' , '
+    clearAdAttributionCache()
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)).ok, false)
+    assert.equal(calls.mock.callCount(), 2)
+  })
+
+  test('sem token de leitura retorna o mesmo erro permanente e permite o fallback se configurado depois', async () => {
+    const calls = mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      if (new Headers(init.headers).get('Authorization') === `Bearer ${COMPANY_TOKEN}`) return graphError()
+      return Response.json({ id: AD_ID, account_id: ACCOUNT_ID })
+    })
+
+    assert.deepEqual(await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS), {
+      ok: false,
+      error: GRAPH_MESSAGE,
+      statusCode: 400,
+      graphErrorCode: 100,
+      retryable: false,
+    })
+    assert.equal(calls.mock.callCount(), 1)
+    process.env.META_ADS_READ_TOKEN = READ_TOKEN
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)).ok, true)
+  })
+
+  test('recusa anúncio de outra conta retornado pelo token de leitura', async () => {
+    process.env.META_ADS_READ_TOKEN = READ_TOKEN
+    const calls = mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      if (new Headers(init.headers).get('Authorization') === `Bearer ${COMPANY_TOKEN}`) return graphError()
+      return Response.json({ id: AD_ID, account_id: '999888777', campaign: { id: '991', name: 'Campanha Alheia' } })
+    })
+
+    const result = await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)
+    assert.ok(!result.ok)
+    assert.equal(result.error, 'anúncio não pertence à conta configurada')
+    assert.equal(result.retryable, false)
+    assert.equal(calls.mock.callCount(), 2)
+  })
+
+  test('não usa o token de leitura para erros de autenticação ou rate limit', async () => {
+    process.env.META_ADS_READ_TOKEN = READ_TOKEN
+    const cases = [
+      { code: 190 }, { code: 102 }, { code: 463 }, { code: 467 },
+      { code: 100, subcode: 463 }, { code: 100, subcode: 467 },
+      { code: 4, rateLimited: true }, { code: 100, status: 429, rateLimited: true },
+    ]
+    for (const { code, status, subcode, rateLimited } of cases) {
+      const calls = mock.method(globalThis, 'fetch', async () => graphError(code, status, GRAPH_MESSAGE, subcode))
+      const result = await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)
+      assert.ok(!result.ok)
+      assert.equal(result.graphErrorCode, code)
+      assert.equal(result.retryable, true)
+      assert.equal(result.rateLimited, rateLimited)
+      assert.equal(result.authInvalid, rateLimited ? undefined : true)
+      assert.equal(calls.mock.callCount(), 1)
+      calls.mock.restore()
+    }
+  })
+
+  test('só repete HTTP 400 com código 100 e mensagem de falta de acesso', async () => {
+    process.env.META_ADS_READ_TOKEN = READ_TOKEN
+    for (const { status, message, retryable } of [
+      { status: 400, message: 'Invalid parameter', retryable: false },
+      { status: 403, message: GRAPH_MESSAGE, retryable: false },
+      { status: 408, message: GRAPH_MESSAGE, retryable: true },
+      { status: 503, message: GRAPH_MESSAGE, retryable: true },
+    ]) {
+      clearAdAttributionCache()
+      const calls = mock.method(globalThis, 'fetch', async () => graphError(100, status, message))
+      const result = await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)
+      assert.ok(!result.ok)
+      assert.equal(result.statusCode, status)
+      assert.equal(result.retryable, retryable)
+      assert.equal(calls.mock.callCount(), 1)
+      calls.mock.restore()
+    }
+
+    const calls = mock.method(globalThis, 'fetch', async () => {
+      throw new DOMException('Timeout na consulta à Graph API', 'TimeoutError')
+    })
+    const result = await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)
+    assert.ok(!result.ok)
+    assert.equal(result.retryable, true)
+    assert.equal(calls.mock.callCount(), 1)
+  })
+
+  test('redige ambos os tokens do erro do fallback e não faz uma terceira chamada', async () => {
+    process.env.META_ADS_READ_TOKEN = READ_TOKEN
+    const message = `Unsupported get request: ${READ_TOKEN}, ${COMPANY_TOKEN}`
+    const calls = mock.method(globalThis, 'fetch', async () => graphError(100, 400, message))
+
+    const result = await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)
+    assert.ok(!result.ok)
+    assert.equal(result.error, 'Unsupported get request: [redacted], [redacted]')
+    assert.equal(calls.mock.callCount(), 2)
+  })
+
+  test('não repete a chamada com token de leitura em branco ou igual ao da empresa', async () => {
+    for (const readToken of ['   ', ` ${COMPANY_TOKEN} `]) {
+      process.env.META_ADS_READ_TOKEN = readToken
+      clearAdAttributionCache()
+      const calls = mock.method(globalThis, 'fetch', async () => graphError())
+      assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)).ok, false)
+      assert.equal(calls.mock.callCount(), 1)
+      calls.mock.restore()
     }
   })
 })

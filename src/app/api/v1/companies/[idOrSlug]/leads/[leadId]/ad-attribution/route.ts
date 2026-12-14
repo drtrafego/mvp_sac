@@ -96,7 +96,9 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
     .from(settings)
     .where(eq(settings.companyId, context.company.id))
 
-  const resultado = await fetchAdAttribution(row?.metaAdsAccessToken, meta.adId, row?.metaAdsAccountId)
+  const resultado = await fetchAdAttribution(row?.metaAdsAccessToken, meta.adId, row?.metaAdsAccountId, {
+    companyId: context.company.id,
+  })
 
   if (!resultado.ok) {
     return NextResponse.json({

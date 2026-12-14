@@ -12,6 +12,7 @@
  * graph.instagram.com — confirmado lendo graph_get() no painel antigo.
  */
 
+import { createHash } from 'node:crypto'
 import { sanitizeReferralUrl } from './whatsapp/ad-referral'
 
 const GRAPH_VERSION = (process.env.META_GRAPH_VERSION || 'v21.0').trim()
@@ -60,6 +61,11 @@ export interface AdAttributionErr {
 
 export type AdAttributionResult = AdAttributionOk | AdAttributionErr
 
+type AdAttributionLookup = {
+  value: AdAttributionResult
+  allowsReadToken: boolean
+}
+
 // Cache de 1h em memória por processo: url_tags quase nunca muda e o mesmo
 // anúncio traz dezenas de leads. Mesmo TTL do painel antigo (ADS_TTL).
 // ATENÇÃO: é cache POR INSTÂNCIA de processo, sem garantia nenhuma entre
@@ -67,18 +73,37 @@ export type AdAttributionResult = AdAttributionOk | AdAttributionErr
 // numa instância fria, e a instância pode ser reciclada a qualquer momento).
 // Serve só de alívio de latência/rate limit, nunca como fonte de verdade.
 const CACHE_TTL_MS = 60 * 60 * 1000
-const cache = new Map<string, { at: number; value: AdAttributionResult }>()
+const cache = new Map<string, AdAttributionLookup & { at: number }>()
 
 export function clearAdAttributionCache(): void {
   cache.clear()
 }
 
-function sanitizeGraphError(message: string, token: string): string {
-  const cleaned = (token ? message.split(token).join('[redacted]') : message)
+export function redactAdAttributionTokens(
+  message: string,
+  token: string,
+  readToken = process.env.META_ADS_READ_TOKEN?.trim() ?? '',
+): string {
+  const tokens = [token, token.trim(), readToken].filter(Boolean).sort((a, b) => b.length - a.length)
+  for (const secret of tokens) message = message.split(secret).join('[redacted]')
+  return message
+}
+
+function sanitizeGraphError(message: string, token: string, otherToken: string): string {
+  const cleaned = message
     .replace(LONE_SURROGATE_RE, '')
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .trim()
-  return Array.from(cleaned).slice(0, 160).join('')
+  return Array.from(redactAdAttributionTokens(cleaned, token, otherToken)).slice(0, 160).join('')
+}
+
+function tokenFingerprint(token: string): string {
+  return createHash('sha256').update(token).digest('hex')
+}
+
+function cachedAttribution(key: string): AdAttributionLookup | undefined {
+  const hit = cache.get(key)
+  return hit && Date.now() - hit.at < CACHE_TTL_MS ? hit : undefined
 }
 
 export function isNumericId(v: string | null | undefined): v is string {
@@ -142,8 +167,12 @@ function resolveMacros(texto: string, ad: AdGraphNode): string {
 
 /**
  * Busca no Graph API o url_tags do anúncio, com as macros resolvidas e já
- * quebrado em utm_*. Requer um token com escopo ads_read na conta de
- * anúncios dona do anúncio (settings.metaAdsAccessToken da empresa).
+ * quebrado em utm_*. Consulta com settings.metaAdsAccessToken da empresa.
+ * Se a Graph devolver HTTP 400, código 100 e indicar falta de acesso, pode
+ * tentar uma vez com META_ADS_READ_TOKEN (ads_read na conta do anúncio),
+ * apenas se a empresa estiver em META_ADS_READ_COMPANIES e a conta esperada
+ * em META_ADS_READ_ACCOUNTS. As listas são separadas por vírgulas e as contas
+ * são comparadas após normalização. Lista de contas ausente ou vazia desativa o fallback.
  *
  * `expectedAdAccountId` (settings.metaAdsAccountId da empresa) é OBRIGATÓRIO
  * e é conferido contra o account_id que a Graph API devolve para o ad_id.
@@ -156,6 +185,7 @@ function resolveMacros(texto: string, ad: AdGraphNode): string {
  * como "não filtra": aqui o padrão seguro é rejeitar, não abrir.
  */
 export interface FetchAdAttributionOptions {
+  companyId?: number
   timeoutMs?: number
 }
 
@@ -178,9 +208,23 @@ export async function fetchAdAttribution(
     }
   }
 
-  const cacheKey = `${token.slice(-12)}:${contaEsperada}:${adId}`
-  const hit = cache.get(cacheKey)
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value
+  const readToken = process.env.META_ADS_READ_TOKEN?.trim() ?? ''
+  const companyId = options?.companyId
+  const readAllowed = companyId !== undefined
+    && process.env.META_ADS_READ_COMPANIES?.split(',').some(id => id.trim() === String(companyId))
+    && process.env.META_ADS_READ_ACCOUNTS?.split(',').some(id => normalizeAdAccountId(id) === contaEsperada)
+  const cacheKey = `${tokenFingerprint(token)}:${contaEsperada}:${adId}`
+  const readCacheKey = readAllowed && readToken && readToken !== token
+    ? `${cacheKey}:fallback:${companyId}:${tokenFingerprint(readToken)}`
+    : null
+
+  const companyHit = cachedAttribution(cacheKey)
+  const hit = (readCacheKey && (!companyHit || companyHit.allowsReadToken)
+    ? cachedAttribution(readCacheKey)
+    : companyHit)?.value
+  if (hit) {
+    return hit.ok ? hit : { ...hit, error: redactAdAttributionTokens(hit.error, token, readToken) }
+  }
 
   const effectiveTimeoutMs =
     options?.timeoutMs !== undefined && Number.isFinite(options.timeoutMs)
@@ -189,13 +233,40 @@ export async function fetchAdAttribution(
 
   const url = new URL(`${GRAPH_HOST}/${GRAPH_VERSION}/${adId}`)
   url.searchParams.set('fields', 'id,name,url_tags,account_id,campaign{id,name},adset{id,name}')
+  const requestUrl = url.toString()
+  const signal = AbortSignal.timeout(effectiveTimeoutMs)
+  let lookup = companyHit ?? await requestAdAttribution(requestUrl, token, readToken, signal, adId, contaEsperada)
+  let resultCacheKey = cacheKey
 
+  if (readCacheKey && lookup.allowsReadToken && !signal.aborted) {
+    lookup = await requestAdAttribution(requestUrl, readToken, token, signal, adId, contaEsperada)
+    resultCacheKey = readCacheKey
+  }
+
+  // Erros transitórios (429, 5xx, timeout, rede) nunca entram em cache para
+  // permitir nova tentativa na próxima execução.
+  const result = lookup.value
+  if (result.ok || (!result.retryable && !result.adIdMismatch)) {
+    cache.set(resultCacheKey, { ...lookup, at: Date.now() })
+  }
+  return result
+}
+
+async function requestAdAttribution(
+  url: string,
+  token: string,
+  otherToken: string,
+  signal: AbortSignal,
+  adId: string,
+  contaEsperada: string,
+): Promise<AdAttributionLookup> {
   let result: AdAttributionResult
+  let allowsReadToken = false
   try {
-    const res = await fetch(url.toString(), {
+    const res = await fetch(url, {
       method: 'GET',
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(effectiveTimeoutMs),
+      signal,
     })
     let data: (AdGraphNode & { error?: { message?: string; code?: number; error_subcode?: number } }) | null = null
     try {
@@ -213,6 +284,7 @@ export async function fetchAdAttribution(
       }
       data = null
     }
+    signal.throwIfAborted()
     if (!res.ok) {
       const graphErrorCode = typeof data?.error?.code === 'number' ? data.error.code : undefined
       const graphErrorSubcode = typeof data?.error?.error_subcode === 'number' ? data.error.error_subcode : undefined
@@ -223,9 +295,12 @@ export async function fetchAdAttribution(
         || (graphErrorCode !== undefined && META_GRAPH_RATE_LIMIT_CODES.has(graphErrorCode))
       )
       const retryable = authInvalid || rateLimited || res.status === 408 || res.status >= 500
+      const message = typeof data?.error?.message === 'string' ? data.error.message : ''
+      allowsReadToken = res.status === 400 && graphErrorCode === 100 && !retryable
+        && /\b(?:unsupported get request|missing permissions)\b/i.test(message)
       result = {
         ok: false,
-        error: sanitizeGraphError(data?.error?.message || `graph ${res.status}`, token),
+        error: sanitizeGraphError(message || `graph ${res.status}`, token, otherToken),
         statusCode: res.status,
         ...(graphErrorCode !== undefined ? { graphErrorCode } : {}),
         ...(rateLimited ? { rateLimited: true } : {}),
@@ -244,7 +319,7 @@ export async function fetchAdAttribution(
       if (contaDoAnuncio !== contaEsperada) {
         result = {
           ok: false,
-          error: `ad_id não pertence à conta de anúncios configurada (esperado ${contaEsperada}, recebido ${contaDoAnuncio || 'desconhecido'})`,
+          error: 'anúncio não pertence à conta configurada',
           retryable: false,
         }
       } else if (String(data.id ?? '') !== adId) {
@@ -275,17 +350,12 @@ export async function fetchAdAttribution(
   } catch (err) {
     result = {
       ok: false,
-      error: sanitizeGraphError(err instanceof Error ? err.message : 'falha na chamada à Graph API', token),
+      error: sanitizeGraphError(err instanceof Error ? err.message : 'falha na chamada à Graph API', token, otherToken),
       retryable: true,
     }
   }
 
-  // Erros transitórios (429, 5xx, timeout, rede) nunca entram em cache para
-  // permitir nova tentativa na próxima execução.
-  if (result.ok || (!result.retryable && !result.adIdMismatch)) {
-    cache.set(cacheKey, { at: Date.now(), value: result })
-  }
-  return result
+  return { value: result, allowsReadToken }
 }
 
 /**
