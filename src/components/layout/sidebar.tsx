@@ -24,6 +24,7 @@ import {
   Mail,
   PlayCircle,
   Workflow,
+  Megaphone,
 } from 'lucide-react'
 import { useUser } from '@stackframe/stack'
 import { cn } from '@/lib/utils'
@@ -181,6 +182,7 @@ export const atendimentoNav: Array<{
   { label: 'Conversas', href: '/inbox', icon: MessageSquare, configKey: 'showConversas' },
   { label: 'CRM', href: '/pipeline', icon: Columns3, configKey: 'showPipeline' },
   { label: 'Leads', href: '/leads', icon: Users, configKey: 'showLeads' },
+  { label: 'Origem dos leads', href: '/origem-leads', icon: Megaphone, configKey: 'showLeads' },
   { label: 'Automações de venda', href: '/automacoes', icon: Workflow, configKey: 'showAutomacoesVenda' },
   // Ordem do Gastão em 04/12/2026: Comentário → DM fica só dentro do submenu Instagram, não no principal.
   { label: 'Agente', href: '/agente', icon: Bot, configKey: 'showAgente' },

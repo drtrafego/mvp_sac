@@ -2724,9 +2724,11 @@ describe('GET v1 /leads/:leadId/ad-attribution', () => {
     const previousToken = process.env.META_ADS_READ_TOKEN
     const previousCompanies = process.env.META_ADS_READ_COMPANIES
     const previousAccounts = process.env.META_ADS_READ_ACCOUNTS
+    const previousPairs = process.env.META_ADS_READ_PAIRS
     process.env.META_ADS_READ_TOKEN = readToken
     process.env.META_ADS_READ_COMPANIES = '1'
     process.env.META_ADS_READ_ACCOUNTS = 'act_111222333'
+    process.env.META_ADS_READ_PAIRS = '1:111222333'
     t.after(async () => {
       if (previousToken === undefined) delete process.env.META_ADS_READ_TOKEN
       else process.env.META_ADS_READ_TOKEN = previousToken
@@ -2734,6 +2736,8 @@ describe('GET v1 /leads/:leadId/ad-attribution', () => {
       else process.env.META_ADS_READ_COMPANIES = previousCompanies
       if (previousAccounts === undefined) delete process.env.META_ADS_READ_ACCOUNTS
       else process.env.META_ADS_READ_ACCOUNTS = previousAccounts
+      if (previousPairs === undefined) delete process.env.META_ADS_READ_PAIRS
+      else process.env.META_ADS_READ_PAIRS = previousPairs
       await harness.pg.exec("UPDATE settings SET meta_ads_account_id = 'act_444555666' WHERE company_id = 2")
     })
 

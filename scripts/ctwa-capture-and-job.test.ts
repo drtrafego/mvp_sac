@@ -484,14 +484,17 @@ describe('fetchAdAttribution com META_ADS_READ_TOKEN', () => {
   let previousReadToken: string | undefined
   let previousReadCompanies: string | undefined
   let previousReadAccounts: string | undefined
+  let previousReadPairs: string | undefined
 
   beforeEach(() => {
     previousReadToken = process.env.META_ADS_READ_TOKEN
     previousReadCompanies = process.env.META_ADS_READ_COMPANIES
     previousReadAccounts = process.env.META_ADS_READ_ACCOUNTS
+    previousReadPairs = process.env.META_ADS_READ_PAIRS
     delete process.env.META_ADS_READ_TOKEN
     process.env.META_ADS_READ_COMPANIES = ' 7, 292 '
     process.env.META_ADS_READ_ACCOUNTS = ' act_444555666, , 111222333 '
+    process.env.META_ADS_READ_PAIRS = ' 7:act_444555666, 292:111222333 '
   })
 
   afterEach(() => {
@@ -501,6 +504,8 @@ describe('fetchAdAttribution com META_ADS_READ_TOKEN', () => {
     else process.env.META_ADS_READ_COMPANIES = previousReadCompanies
     if (previousReadAccounts === undefined) delete process.env.META_ADS_READ_ACCOUNTS
     else process.env.META_ADS_READ_ACCOUNTS = previousReadAccounts
+    if (previousReadPairs === undefined) delete process.env.META_ADS_READ_PAIRS
+    else process.env.META_ADS_READ_PAIRS = previousReadPairs
   })
 
   function graphError(code = 100, status = 400, message = GRAPH_MESSAGE, errorSubcode?: number) {
@@ -561,6 +566,7 @@ describe('fetchAdAttribution com META_ADS_READ_TOKEN', () => {
   test('só usa o token de leitura para a conta esperada quando ela está na lista', async () => {
     const otherAccount = '999888777'
     process.env.META_ADS_READ_TOKEN = READ_TOKEN
+    process.env.META_ADS_READ_PAIRS += `,292:${otherAccount}`
     const authorizations: (string | null)[] = []
     mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
       const authorization = new Headers(init.headers).get('Authorization')
@@ -591,6 +597,21 @@ describe('fetchAdAttribution com META_ADS_READ_TOKEN', () => {
     clearAdAttributionCache()
     assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)).ok, false)
     assert.equal(calls.mock.callCount(), 2)
+  })
+
+  test('desliga o fallback sem o par empresa:conta, inclusive com sucesso anterior em cache', async () => {
+    process.env.META_ADS_READ_TOKEN = READ_TOKEN
+    const calls = mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      if (new Headers(init.headers).get('Authorization') === `Bearer ${COMPANY_TOKEN}`) return graphError()
+      return Response.json({ id: AD_ID, account_id: ACCOUNT_ID })
+    })
+
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)).ok, true)
+    delete process.env.META_ADS_READ_PAIRS
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)).ok, false)
+    process.env.META_ADS_READ_PAIRS = '7:111222333, 292:act_444555666'
+    assert.equal((await fetchAdAttribution(COMPANY_TOKEN, AD_ID, ACCOUNT_ID, OPTIONS)).ok, false)
+    assert.equal(calls.mock.callCount(), 3)
   })
 
   test('sem token de leitura retorna o mesmo erro permanente e permite o fallback se configurado depois', async () => {

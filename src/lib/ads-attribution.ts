@@ -22,6 +22,8 @@ const REQUEST_TIMEOUT_MS = AD_ATTRIBUTION_REQUEST_TIMEOUT_MS
 
 export interface AdAttributionOk {
   ok: true
+  // Presente nas respostas da Graph validadas por fetchAdAttribution.
+  accountId?: string
   adId: string
   adName: string | null
   adsetId: string | null
@@ -101,9 +103,9 @@ function tokenFingerprint(token: string): string {
   return createHash('sha256').update(token).digest('hex')
 }
 
-function cachedAttribution(key: string): AdAttributionLookup | undefined {
+function cachedAttribution(key: string, cacheFailures: boolean): AdAttributionLookup | undefined {
   const hit = cache.get(key)
-  return hit && Date.now() - hit.at < CACHE_TTL_MS ? hit : undefined
+  return hit && (hit.value.ok || cacheFailures) && Date.now() - hit.at < CACHE_TTL_MS ? hit : undefined
 }
 
 export function isNumericId(v: string | null | undefined): v is string {
@@ -171,9 +173,9 @@ function resolveMacros(texto: string, ad: AdGraphNode): string {
  * quebrado em utm_*. Consulta com settings.metaAdsAccessToken da empresa.
  * Se a Graph devolver HTTP 400, código 100 e indicar falta de acesso, pode
  * tentar uma vez com META_ADS_READ_TOKEN (ads_read na conta do anúncio),
- * apenas se a empresa estiver em META_ADS_READ_COMPANIES e a conta esperada
- * em META_ADS_READ_ACCOUNTS. As listas são separadas por vírgulas e as contas
- * são comparadas após normalização. Lista de contas ausente ou vazia desativa o fallback.
+ * apenas se a empresa estiver em META_ADS_READ_COMPANIES, a conta esperada
+ * em META_ADS_READ_ACCOUNTS e o par empresa:conta em META_ADS_READ_PAIRS.
+ * As listas são separadas por vírgulas e as contas são comparadas após normalização.
  *
  * `expectedAdAccountId` (settings.metaAdsAccountId da empresa) é OBRIGATÓRIO
  * e é conferido contra o account_id que a Graph API devolve para o ad_id.
@@ -188,6 +190,8 @@ function resolveMacros(texto: string, ad: AdGraphNode): string {
 export interface FetchAdAttributionOptions {
   companyId?: number
   timeoutMs?: number
+  cacheFailures?: boolean
+  canUseFallback?: () => boolean
 }
 
 export async function fetchAdAttribution(
@@ -214,14 +218,20 @@ export async function fetchAdAttribution(
   const readAllowed = companyId !== undefined
     && process.env.META_ADS_READ_COMPANIES?.split(',').some(id => id.trim() === String(companyId))
     && process.env.META_ADS_READ_ACCOUNTS?.split(',').some(id => normalizeAdAccountId(id) === contaEsperada)
+    && process.env.META_ADS_READ_PAIRS?.split(',').some(pair => {
+      const separator = pair.indexOf(':')
+      return separator > 0 && pair.slice(0, separator).trim() === String(companyId)
+        && normalizeAdAccountId(pair.slice(separator + 1)) === contaEsperada
+    })
   const cacheKey = `${tokenFingerprint(token)}:${contaEsperada}:${adId}`
   const readCacheKey = readAllowed && readToken && readToken !== token
     ? `${cacheKey}:fallback:${companyId}:${tokenFingerprint(readToken)}`
     : null
 
-  const companyHit = cachedAttribution(cacheKey)
+  const cacheFailures = options?.cacheFailures !== false
+  const companyHit = cachedAttribution(cacheKey, cacheFailures)
   const hit = (readCacheKey && (!companyHit || companyHit.allowsReadToken)
-    ? cachedAttribution(readCacheKey)
+    ? cachedAttribution(readCacheKey, cacheFailures)
     : companyHit)?.value
   if (hit) {
     return hit.ok ? hit : { ...hit, error: redactAdAttributionTokens(hit.error, token, readToken) }
@@ -239,7 +249,7 @@ export async function fetchAdAttribution(
   let lookup = companyHit ?? await requestAdAttribution(requestUrl, token, readToken, signal, adId, contaEsperada)
   let resultCacheKey = cacheKey
 
-  if (readCacheKey && lookup.allowsReadToken && !signal.aborted) {
+  if (readCacheKey && lookup.allowsReadToken && !signal.aborted && options?.canUseFallback?.() !== false) {
     lookup = await requestAdAttribution(requestUrl, readToken, token, signal, adId, contaEsperada)
     resultCacheKey = readCacheKey
   }
@@ -247,7 +257,7 @@ export async function fetchAdAttribution(
   // Erros transitórios (429, 5xx, timeout, rede) nunca entram em cache para
   // permitir nova tentativa na próxima execução.
   const result = lookup.value
-  if (result.ok || (!result.retryable && !result.adIdMismatch)) {
+  if (result.ok || (cacheFailures && !result.retryable && !result.adIdMismatch)) {
     cache.set(resultCacheKey, { ...lookup, at: Date.now() })
   }
   return result
@@ -263,12 +273,14 @@ async function requestAdAttribution(
 ): Promise<AdAttributionLookup> {
   let result: AdAttributionResult
   let allowsReadToken = false
+  let received429 = false
   try {
     const res = await fetch(url, {
       method: 'GET',
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
       signal,
     })
+    received429 = res.status === 429
     let data: (AdGraphNode & { error?: { message?: string; code?: number; error_subcode?: number } }) | null = null
     try {
       const parsed: unknown = await res.json()
@@ -317,7 +329,7 @@ async function requestAdAttribution(
       }
     } else {
       const contaDoAnuncio = normalizeAdAccountId(data.account_id)
-      if (contaDoAnuncio !== contaEsperada) {
+      if (!contaDoAnuncio || contaDoAnuncio !== contaEsperada) {
         result = {
           ok: false,
           error: 'anúncio não pertence à conta configurada',
@@ -337,6 +349,7 @@ async function requestAdAttribution(
         const resolvido = resolveMacros(cru, data)
         result = {
           ok: true,
+          accountId: contaDoAnuncio,
           adId,
           adName: data.name ?? null,
           adsetId: data.adset?.id ?? null,
@@ -354,6 +367,7 @@ async function requestAdAttribution(
     result = {
       ok: false,
       error: sanitizeGraphError(err instanceof Error ? err.message : 'falha na chamada à Graph API', token, otherToken),
+      ...(received429 ? { statusCode: 429, rateLimited: true } : {}),
       retryable: true,
     }
   }
