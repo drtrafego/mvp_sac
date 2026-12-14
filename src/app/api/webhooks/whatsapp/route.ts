@@ -27,19 +27,65 @@ import { isWhatsAppOptOutButtonLabel, isWhatsAppOptOutExactText, isWhatsAppOptOu
 import { normalizeWhatsAppPhone } from '@/lib/whatsapp/jid'
 import { extractUazapi, readUazapiInstanceToken } from '@/lib/whatsapp/uazapi-webhook'
 import { phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
+import { brazilianMobilePhoneAlternatives } from '@/lib/whatsapp/sheet-lead-phone'
 import { stopAutomationEnrollmentsForPhone } from '@/lib/automations/enroll'
 import { applyOptOutForLead, OPT_OUT_TAG } from '@/lib/opt-out-tag'
 
 // O erro do Drizzle pode incluir os parâmetros da consulta, inclusive o CLID.
-function safeLeadUpsertError(err: unknown): Error {
+function safeSqlErrorCode(err: unknown): string | null {
   for (let depth = 0; depth < 4 && err && typeof err === 'object'; depth++) {
     const { code, cause } = err as { code?: unknown; cause?: unknown }
-    if (typeof code === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(code)) {
-      return new Error(`Falha no upsert do lead WhatsApp (${code})`)
+    if (typeof code === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(code) && !/\d{6,}/.test(code)) {
+      return code
     }
     err = cause
   }
-  return new Error('Falha no upsert do lead WhatsApp')
+  return null
+}
+
+function safeLeadUpsertError(err: unknown): Error {
+  const code = safeSqlErrorCode(err)
+  return new Error(code ? `Falha no upsert do lead WhatsApp (${code})` : 'Falha no upsert do lead WhatsApp')
+}
+
+// Reconcilia um celular brasileiro com DDI 55 (12 ↔ 13 dígitos, sem/com o nono dígito)
+// com um lead único já trazido por planilha (`import_planilha`) na mesma empresa, sem
+// alterar `parsed.phone`. Telefone exato sempre vence; múltiplas candidatas, empresas sem
+// planilha ou erro de banco caem no telefone literal de hoje.
+async function resolveSheetLeadUpsertPhone(companyId: number, inboundPhone: string): Promise<string> {
+  const alternatives = brazilianMobilePhoneAlternatives(inboundPhone)
+  if (alternatives.length === 0) return inboundPhone
+
+  try {
+    const candidates = await db
+      .select({
+        phone: recoveryLeads.phone,
+        platform: recoveryLeads.platform,
+        channel: recoveryLeads.channel,
+      })
+      .from(recoveryLeads)
+      .where(and(
+        eq(recoveryLeads.companyId, companyId),
+        sql`${recoveryLeads.platform} in ('instagram', 'sac', 'hermes', 'import_planilha')`,
+        inArray(recoveryLeads.phone, [inboundPhone, ...alternatives]),
+      ))
+
+    if (candidates.some(row => row.phone === inboundPhone)) return inboundPhone
+    if (candidates.length !== 1) return inboundPhone
+
+    const [candidate] = candidates
+    if (candidate.channel && candidate.channel !== 'whatsapp') return inboundPhone
+    if (candidate.platform === 'import_planilha') return candidate.phone
+
+    return inboundPhone
+  } catch (err) {
+    const code = safeSqlErrorCode(err)
+    console.error('[WhatsApp Webhook] falha na consulta de variante de lead importado; seguindo com telefone literal', {
+      companyId,
+      ...(code ? { code } : {}),
+    })
+    return inboundPhone
+  }
 }
 
 // A compatibilidade e o preenchimento usam a linha bloqueada pelo upsert.
@@ -396,6 +442,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // essa corrida no banco. Nome só é sobrescrito se o lead ainda não tinha
     // um (mesma regra de antes: NULLIF trata string vazia como "sem nome").
     const inheritedPause = await getInheritedPauseFields(companyId, 'whatsapp')
+    const upsertPhone = await resolveSheetLeadUpsertPhone(companyId, phone)
     // Os campos sanitizados entram no mesmo INSERT/ON CONFLICT do lead,
     // antes que outra entrega ou o cron possam ver sua atribuição.
     const storedReferral = adReferral && buildStoredReferralPayload(adReferral)
@@ -404,7 +451,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       .values({
         ...inheritedPause,
         companyId,
-        phone,
+        phone: upsertPhone,
         name: name || `WhatsApp ${phone.slice(-4)}`,
         platform: 'sac',
         channel: 'whatsapp',
@@ -508,8 +555,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       ? isWhatsAppOptOutText(content)
       : isWhatsAppOptOutExactText(content))
     // O mesmo celular pode estar gravado com ou sem o 9: o pedido de parar vale para as duas formas.
-    const phoneForms = phoneLookupVariants(phone)
+    const basePhoneForms = phoneLookupVariants(phone)
+    const phoneForms = upsertPhone === phone
+      ? basePhoneForms
+      : Array.from(new Set([...basePhoneForms, ...phoneLookupVariants(upsertPhone)]))
     const phoneFormsSql = sql.join(phoneForms.map(form => sql`${form}`), sql`, `)
+    const automationPhones = upsertPhone === phone ? [phone] : [phone, upsertPhone]
     if (optOutRequested || textOptOut) {
       // Opt-out é persistente por telefone/empresa. A atualização cobre todos
       // os eventos de checkout do mesmo contato e cancela a fila antes de
@@ -562,7 +613,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         )
           AND status IN ('pending', 'processing')
       `)
-      await stopAutomationEnrollmentsForPhone({ companyId, companySlug: companyForOptOut?.slug, phone, reason: 'opt_out' }).catch(error => console.error('[WhatsApp Webhook] falha ao parar automações no opt-out', { companyId, error: error instanceof Error ? error.message : String(error) }))
+      for (const targetPhone of automationPhones) {
+        await stopAutomationEnrollmentsForPhone({ companyId, companySlug: companyForOptOut?.slug, phone: targetPhone, reason: 'opt_out' }).catch(error => console.error('[WhatsApp Webhook] falha ao parar automações no opt-out', { companyId, error: error instanceof Error ? error.message : String(error) }))
+      }
       await db.insert(sacAuditEvents).values({
         companyId,
         leadId,
@@ -603,7 +656,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         )
           AND status = 'pending'
       `)
-      await stopAutomationEnrollmentsForPhone({ companyId, companySlug: companyForOptOut?.slug, phone, reason: 'opt_out_revisao' }).catch(error => console.error('[WhatsApp Webhook] falha ao parar automações no possível opt-out', { companyId, error: error instanceof Error ? error.message : String(error) }))
+      for (const targetPhone of automationPhones) {
+        await stopAutomationEnrollmentsForPhone({ companyId, companySlug: companyForOptOut?.slug, phone: targetPhone, reason: 'opt_out_revisao' }).catch(error => console.error('[WhatsApp Webhook] falha ao parar automações no possível opt-out', { companyId, error: error instanceof Error ? error.message : String(error) }))
+      }
       return NextResponse.json({ ok: true, optOutReview: true })
     }
 
