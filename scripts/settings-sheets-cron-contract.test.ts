@@ -33,6 +33,8 @@ const EXISTING_CRONS: ReadonlyArray<VercelCronEntry> = [
 const NEW_CRONS: ReadonlyArray<VercelCronEntry> = [
   { path: '/api/cron/resolve-ad-attribution', schedule: '*/10 0-1,9-23 * * *' },
   { path: '/api/cron/sync-sheets', schedule: '*/10 0-1,9-23 * * *' },
+  // Fatia 4 (14/12/2026): busca agendada de leads de formulário da Meta.
+  { path: '/api/cron/sync-meta-leadforms', schedule: '*/10 0-1,9-23 * * *' },
 ]
 
 function readRepoFile(relPath: string): string {

@@ -83,6 +83,9 @@ interface SettingsData {
   instagramAccessToken: string
   instagramVerifyToken: string
   facebookPageId: string
+  metaLeadsPageId: string
+  metaLeadsPageAccessToken: string
+  metaLeadsEnabled: boolean
   instagramAppSecret: string
   instagramInboxPlacement: 'general' | 'exclusive'
   // Tela inicial da empresa (Configurações > Tela inicial). Nulo = a primeira tela de sempre.
@@ -163,16 +166,20 @@ const defaults: SettingsData = {
   instagramAccessToken: '',
   instagramVerifyToken: '',
   facebookPageId: '',
+  metaLeadsPageId: '',
+  metaLeadsPageAccessToken: '',
+  metaLeadsEnabled: false,
   instagramAppSecret: '',
   instagramInboxPlacement: 'general',
   homeLayout: null,
 }
 
-function SecretInput({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
+function SecretInput({ id, value, onChange, placeholder }: { id?: string; value: string; onChange: (v: string) => void; placeholder?: string }) {
   const [show, setShow] = useState(false)
   return (
     <div className="relative">
       <Input
+        id={id}
         type={show ? 'text' : 'password'}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -1097,6 +1104,9 @@ export default function ConfiguracoesPage() {
         instagramAccessToken: data.instagramAccessToken ?? '',
         instagramVerifyToken: data.instagramVerifyToken ?? '',
         facebookPageId: data.facebookPageId ?? data.instagramPageId ?? '',
+        metaLeadsPageId: data.metaLeadsPageId ?? '',
+        metaLeadsPageAccessToken: data.metaLeadsPageAccessToken ?? '',
+        metaLeadsEnabled: data.metaLeadsEnabled === true,
         instagramAppSecret: data.instagramAppSecret ?? '',
         instagramInboxPlacement: data.instagramInboxPlacement === 'exclusive' ? 'exclusive' : 'general',
         homeLayout: homeLayoutFromRow(data.homeLayout),
@@ -1173,10 +1183,16 @@ export default function ConfiguracoesPage() {
     setSaving(true)
     setSaveError(null)
     try {
+      const settingsToSave: Partial<SettingsData> = { ...form }
+      if (!canManageIntegrations) {
+        delete settingsToSave.metaLeadsPageId
+        delete settingsToSave.metaLeadsPageAccessToken
+        delete settingsToSave.metaLeadsEnabled
+      }
       const res = await fetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify(settingsToSave),
       })
       if (res.ok) {
         await loadSettings()
@@ -2011,6 +2027,39 @@ export default function ConfiguracoesPage() {
             O valor existente é preservado para integrações específicas da Página. O SAC não o usa para operar o Instagram.
           </p>
         </div>
+        {canManageIntegrations && (
+          <div className="space-y-3 border-t border-line-subtle pt-4">
+            <div className="flex items-center gap-3">
+              <Switch
+                id="meta-leads-enabled"
+                checked={form.metaLeadsEnabled}
+                onCheckedChange={value => set('metaLeadsEnabled', value)}
+              />
+              <Label htmlFor="meta-leads-enabled">Buscar leads de formulário</Label>
+            </div>
+            <p className="text-micro text-fg-subtle max-w-[var(--w-form)]">
+              O SAC consulta os formulários desta Página por agendamento. Use um token da Página com a permissão leads_retrieval.
+            </p>
+            <div className="space-y-1.5">
+              <Label htmlFor="meta-leads-page-id">ID da Página dos formulários</Label>
+              <Input
+                id="meta-leads-page-id"
+                inputMode="numeric"
+                value={form.metaLeadsPageId}
+                onChange={event => set('metaLeadsPageId', event.target.value)}
+                className="bg-surface-inset border-line-subtle h-11 lg:h-9 max-w-[var(--w-form)]"
+              />
+            </div>
+            <div className="space-y-1.5 max-w-[var(--w-form)]">
+              <Label htmlFor="meta-leads-page-token">Token da Página dos formulários</Label>
+              <SecretInput
+                id="meta-leads-page-token"
+                value={form.metaLeadsPageAccessToken}
+                onChange={value => set('metaLeadsPageAccessToken', value)}
+              />
+            </div>
+          </div>
+        )}
       </section>
 
       {/* No celular a barra de salvar fica fixa logo acima da barra de abas, com o mesmo deslocamento do editor de automações (components/automations/save-bar.tsx); no computador volta a ser a linha de sempre. */}

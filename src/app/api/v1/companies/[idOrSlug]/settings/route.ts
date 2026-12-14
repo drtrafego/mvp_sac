@@ -1,12 +1,15 @@
 export const dynamic = 'force-dynamic'
 
 import { NextRequest, NextResponse } from 'next/server'
-import { db } from '@/lib/db'
-import { companies, settings } from '@/lib/db/schema'
+import { db, ensureMetaLeadFormsSettingsReady } from '@/lib/db'
+import { baseSettingsColumns, isMetaLeadPageConflict, META_LEAD_PAGE_CONFLICT, normalizeMetaLeadPageId, settingsReadColumns } from '@/lib/db/meta-leadforms-settings'
+import { companies, settings, settingsTableForWrite } from '@/lib/db/schema'
 import { authenticateAgentRequest } from '@/lib/agent-auth'
 import { eq } from 'drizzle-orm'
 import { maskSettingsRow, shouldWriteSettingsField } from '@/lib/settings-mask'
 import { parseAgentDisplayName } from '@/lib/agent-display-name'
+import { getCompanyAccess } from '@/lib/auth'
+import { roleSatisfies } from '@/lib/company-role'
 
 type Params = { params: Promise<{ idOrSlug: string }> }
 
@@ -22,7 +25,7 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
   if (error || !context) return error!
 
   const [row] = await db
-    .select()
+    .select(settingsReadColumns)
     .from(settings)
     .where(eq(settings.companyId, context.company.id))
 
@@ -56,6 +59,14 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
     return NextResponse.json({ error: 'O corpo da requisição deve ser um objeto JSON.' }, { status: 400 })
   }
   const body = parsedBody as Record<string, unknown>
+  const touchesMetaLeads = ['metaLeadsEnabled', 'metaLeadsPageId', 'metaLeadsPageAccessToken']
+    .some(key => key in body)
+  if (touchesMetaLeads && !context.isSuperAdmin) {
+    const access = context.isAgentApiKey ? null : await getCompanyAccess().catch(() => null)
+    if (!access || access.company.id !== context.company.id || !roleSatisfies(access.role, 'admin')) {
+      return NextResponse.json({ error: 'Apenas administradores da empresa podem alterar a integração de formulários.' }, { status: 403 })
+    }
+  }
   let agentDisplayName: string | undefined
   try {
     agentDisplayName = parseAgentDisplayName(body.agentDisplayName)
@@ -89,6 +100,8 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
       'instagramAccessToken',
       'instagramVerifyToken',
       'facebookPageId',
+      'metaLeadsPageId',
+      'metaLeadsPageAccessToken',
       'agentBiaApiKey',
       'agentLuanaApiKey',
       'agentRenatoApiKey',
@@ -104,7 +117,7 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
     if (invalidField) {
       return NextResponse.json({ error: `O campo ${invalidField} deve ser um texto.` }, { status: 400 })
     }
-    const booleanKeys = ['hotmartEnabled', 'greennEnabled', 'kiwifyEnabled', 'zoutiEnabled', 'ga4Enabled'] as const
+    const booleanKeys = ['hotmartEnabled', 'greennEnabled', 'kiwifyEnabled', 'zoutiEnabled', 'ga4Enabled', 'metaLeadsEnabled'] as const
     const invalidBooleanField = booleanKeys.find(key => body[key] != null && typeof body[key] !== 'boolean')
     if (invalidBooleanField) {
       return NextResponse.json({ error: `O campo ${invalidBooleanField} deve ser um booleano.` }, { status: 400 })
@@ -129,6 +142,19 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
     for (const key of booleanKeys) {
       if (typeof body[key] === 'boolean') updateData[key] = body[key]
     }
+    if (typeof updateData.metaLeadsPageId === 'string') {
+      const pageId = updateData.metaLeadsPageId.trim()
+      const normalized = normalizeMetaLeadPageId(pageId)
+      if (pageId && !normalized) return NextResponse.json({ error: 'Informe um ID de Página numérico.' }, { status: 400 })
+      updateData.metaLeadsPageId = normalized
+    }
+
+    const changesMetaLeads = Object.keys(updateData).some(key => key.startsWith('metaLeads'))
+    if (changesMetaLeads) await ensureMetaLeadFormsSettingsReady()
+    const [updated] = await db.insert(settingsTableForWrite(updateData))
+      .values({ companyId: context.company.id, ...updateData })
+      .onConflictDoUpdate({ target: settings.companyId, set: updateData })
+      .returning(changesMetaLeads ? settingsReadColumns : baseSettingsColumns)
 
     if (agentDisplayName !== undefined) {
       await db
@@ -137,15 +163,6 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
         .where(eq(companies.id, context.company.id))
     }
 
-    // Upsert em settings
-    const [existing] = await db.select().from(settings).where(eq(settings.companyId, context.company.id))
-    if (!existing) {
-      await db.insert(settings).values({ companyId: context.company.id, ...updateData })
-    } else {
-      await db.update(settings).set(updateData).where(eq(settings.companyId, context.company.id))
-    }
-
-    const [updated] = await db.select().from(settings).where(eq(settings.companyId, context.company.id))
     const warnings = body.metaPhoneNumberId !== undefined && hasFilledValue(body.metaPhoneNumberId) && !hasFilledValue(updated?.metaAppSecret)
       ? [WHATSAPP_SEM_SECRET_WARNING]
       : []
@@ -162,7 +179,7 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
       ...(warnings.length > 0 ? { warnings } : {}),
     })
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Erro ao atualizar configurações'
-    return NextResponse.json({ error: message }, { status: 500 })
+    if (isMetaLeadPageConflict(err)) return NextResponse.json({ error: META_LEAD_PAGE_CONFLICT }, { status: 409 })
+    return NextResponse.json({ error: 'Erro ao atualizar configurações' }, { status: 500 })
   }
 }

@@ -49,10 +49,9 @@ function safeLeadUpsertError(err: unknown): Error {
 }
 
 // Reconcilia um celular brasileiro com DDI 55 (12 ↔ 13 dígitos, sem/com o nono dígito)
-// com um lead único já trazido por planilha (`import_planilha`) na mesma empresa, sem
-// alterar `parsed.phone`. Telefone exato sempre vence; múltiplas candidatas, empresas sem
-// planilha ou erro de banco caem no telefone literal de hoje.
-async function resolveSheetLeadUpsertPhone(companyId: number, inboundPhone: string): Promise<string> {
+// com uma ficha de planilha ou formulário Meta da mesma empresa. O opt-out
+// tem precedência sobre o telefone exato; erro de banco cai no telefone literal.
+async function resolveImportedLeadUpsertPhone(companyId: number, inboundPhone: string): Promise<string> {
   const alternatives = brazilianMobilePhoneAlternatives(inboundPhone)
   if (alternatives.length === 0) return inboundPhone
 
@@ -62,6 +61,9 @@ async function resolveSheetLeadUpsertPhone(companyId: number, inboundPhone: stri
         phone: recoveryLeads.phone,
         platform: recoveryLeads.platform,
         channel: recoveryLeads.channel,
+        eventType: recoveryLeads.eventType,
+        metaLeadgenId: recoveryLeads.metaLeadgenId,
+        whatsappConsentStatus: recoveryLeads.whatsappConsentStatus,
       })
       .from(recoveryLeads)
       .where(and(
@@ -70,12 +72,17 @@ async function resolveSheetLeadUpsertPhone(companyId: number, inboundPhone: stri
         inArray(recoveryLeads.phone, [inboundPhone, ...alternatives]),
       ))
 
+    const optedOut = candidates.find(row => row.whatsappConsentStatus === 'opted_out'
+      && (!row.channel || row.channel === 'whatsapp'))
+    if (optedOut) return optedOut.phone
     if (candidates.some(row => row.phone === inboundPhone)) return inboundPhone
     if (candidates.length !== 1) return inboundPhone
 
     const [candidate] = candidates
     if (candidate.channel && candidate.channel !== 'whatsapp') return inboundPhone
-    if (candidate.platform === 'import_planilha') return candidate.phone
+    if (candidate.platform === 'import_planilha' ||
+        candidate.metaLeadgenId ||
+        (candidate.platform === 'sac' && candidate.eventType === 'meta_lead_ads')) return candidate.phone
 
     return inboundPhone
   } catch (err) {
@@ -307,7 +314,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const challenge = searchParams.get('hub.challenge')
 
   if (mode === 'subscribe' && token && challenge) {
-    const [config] = await db.select().from(settings).where(eq(settings.metaVerifyToken, token))
+    const [config] = await db.select({ companyId: settings.companyId }).from(settings).where(eq(settings.metaVerifyToken, token))
     if (config) return new NextResponse(challenge, { status: 200 })
     return NextResponse.json({ error: 'Token inválido' }, { status: 403 })
   }
@@ -367,7 +374,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         if (!cleanToken) {
           return NextResponse.json({ error: 'Não autorizado (token em branco)' }, { status: 401 })
         }
-        const cfgs = await db.select().from(settings).where(eq(settings.uazapiInstanceToken, cleanToken))
+        const cfgs = await db.select({ companyId: settings.companyId }).from(settings).where(eq(settings.uazapiInstanceToken, cleanToken))
         if (cfgs.length > 1) {
           console.error('[WhatsApp Webhook AMBIGUIDADE CRÍTICA] Múltiplas empresas com uazapiInstanceToken. Fail-closed 409.')
           return NextResponse.json({ error: 'Ambiguous uazapiInstanceToken' }, { status: 409 })
@@ -405,7 +412,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     if (parsed.provider === 'meta' && 'phoneNumberId' in parsed && parsed.phoneNumberId && parsed.phoneNumberId.trim()) {
       const cleanPhoneId = parsed.phoneNumberId.trim()
-      const cfgs = await db.select().from(settings).where(eq(settings.metaPhoneNumberId, cleanPhoneId))
+      const cfgs = await db.select({ companyId: settings.companyId }).from(settings).where(eq(settings.metaPhoneNumberId, cleanPhoneId))
       if (cfgs.length > 1) {
         console.error(`[WhatsApp Webhook AMBIGUIDADE CRÍTICA] Múltiplas empresas com metaPhoneNumberId="${cleanPhoneId}". Fail-closed 409.`)
         return NextResponse.json({ error: 'Ambiguous metaPhoneNumberId' }, { status: 409 })
@@ -413,7 +420,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       companyId = cfgs[0]?.companyId ?? null
     } else if (parsed.provider === 'uazapi' && 'instanceToken' in parsed && parsed.instanceToken && parsed.instanceToken.trim()) {
       const cleanToken = parsed.instanceToken.trim()
-      const cfgs = await db.select().from(settings).where(eq(settings.uazapiInstanceToken, cleanToken))
+      const cfgs = await db.select({ companyId: settings.companyId }).from(settings).where(eq(settings.uazapiInstanceToken, cleanToken))
       if (cfgs.length > 1) {
         console.error(`[WhatsApp Webhook AMBIGUIDADE CRÍTICA] Múltiplas empresas com uazapiInstanceToken. Fail-closed 409.`)
         return NextResponse.json({ error: 'Ambiguous uazapiInstanceToken' }, { status: 409 })
@@ -442,7 +449,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // essa corrida no banco. Nome só é sobrescrito se o lead ainda não tinha
     // um (mesma regra de antes: NULLIF trata string vazia como "sem nome").
     const inheritedPause = await getInheritedPauseFields(companyId, 'whatsapp')
-    const upsertPhone = await resolveSheetLeadUpsertPhone(companyId, phone)
+    const upsertPhone = await resolveImportedLeadUpsertPhone(companyId, phone)
     // Os campos sanitizados entram no mesmo INSERT/ON CONFLICT do lead,
     // antes que outra entrega ou o cron possam ver sua atribuição.
     const storedReferral = adReferral && buildStoredReferralPayload(adReferral)
@@ -668,7 +675,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // entra no handler: nesse caso o fluxo só recupera a transcrição para o
     // humano ler e não envia resposta. Antes, o gate aqui descartava o áudio
     // antes de chegar ao caminho transcribePausedAudio da Nara.
-    if (!lead.botPaused || messageType === 'audio') {
+    if ((!lead.botPaused && lead.whatsappConsentStatus !== 'opted_out') || messageType === 'audio') {
       after(() =>
         generateAndSendAiReply(leadId).catch((err) => console.error('[AI Reply] erro no after() do webhook WhatsApp:', err)),
       )

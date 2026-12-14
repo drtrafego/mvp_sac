@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { db } from '@/lib/db'
-import { companies, settings } from '@/lib/db/schema'
+import { db, ensureMetaLeadFormsSettingsReady } from '@/lib/db'
+import { baseSettingsColumns, isMetaLeadPageConflict, META_LEAD_PAGE_CONFLICT, normalizeMetaLeadPageId, settingsReadColumns } from '@/lib/db/meta-leadforms-settings'
+import { companies, settings, settingsTableForWrite } from '@/lib/db/schema'
 import { eq } from 'drizzle-orm'
 import { requireCompany, getCurrentUser, getCompanyAccess, forbiddenResponse } from '@/lib/auth'
 import { roleSatisfies } from '@/lib/company-role'
@@ -80,6 +81,9 @@ const WRITABLE_SETTING_FIELDS = [
   ['instagramAccessToken', 'string'],
   ['instagramVerifyToken', 'string'],
   ['facebookPageId', 'string'],
+  ['metaLeadsPageId', 'string'],
+  ['metaLeadsPageAccessToken', 'string'],
+  ['metaLeadsEnabled', 'boolean'],
   ['instagramAppSecret', 'string'],
   ['instagramInboxPlacement', 'string'],
   ['sidebarConfig', 'present'],
@@ -116,7 +120,7 @@ export async function GET(): Promise<NextResponse> {
   const company = await requireCompany()
   const canManageIntegrations = await canManageCompanyIntegrations()
   const webhookUrlToken = webhookTokenParaAdmin(canManageIntegrations)
-  const [row] = await db.select().from(settings).where(eq(settings.companyId, company.id))
+  const [row] = await db.select(settingsReadColumns).from(settings).where(eq(settings.companyId, company.id))
 
   if (!row) {
     return NextResponse.json({
@@ -163,6 +167,9 @@ export async function GET(): Promise<NextResponse> {
       instagramAccessToken: '',
       instagramVerifyToken: '',
       facebookPageId: '',
+      metaLeadsPageId: '',
+      metaLeadsPageAccessToken: '',
+      metaLeadsEnabled: false,
       instagramAppSecret: '',
       instagramInboxPlacement: 'general',
     })
@@ -184,6 +191,7 @@ export async function GET(): Promise<NextResponse> {
     instagramAccountId: row.instagramAccountId ?? '',
     instagramVerifyToken: row.instagramVerifyToken ?? '',
     facebookPageId: row.facebookPageId ?? '',
+    metaLeadsPageId: row.metaLeadsPageId ?? '',
     sidebarConfig: row.sidebarConfig ?? null,
     homeLayout: homeLayoutFromRow(row.homeLayout),
   })
@@ -232,35 +240,48 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
     )
   }
 
-  if (agentDisplayName !== undefined) {
-    await db
-      .update(companies)
-      .set({ agentDisplayName, agentDisplayNameManual: true, updatedAt: new Date() })
-      .where(eq(companies.id, company.id))
-  }
-
   // O body passa por uma única barreira antes de chegar a qualquer escrita.
   // O mesmo objeto parcial alimenta INSERT e UPDATE, então placeholders
   // mascarados não podem escapar por um caminho diferente.
   const writableFields = buildWritableSettingsFields(body)
   const updatedAt = new Date()
+  if (typeof writableFields.metaLeadsPageId === 'string') {
+    const pageId = writableFields.metaLeadsPageId.trim()
+    const normalized = normalizeMetaLeadPageId(pageId)
+    if (pageId && !normalized) return NextResponse.json({ error: 'Informe um ID de Página numérico.' }, { status: 400 })
+    writableFields.metaLeadsPageId = normalized
+  }
 
-  const [saved] = await db
-    .insert(settings)
-    .values({
-      companyId: company.id,
-      hotmartEnabled: true,
-      greennEnabled: true,
-      zoutiEnabled: true,
-      kiwifyEnabled: true,
-      whatsappProvider: 'meta',
-      ...writableFields,
-      updatedAt,
-    })
-    .onConflictDoUpdate({
-      target: settings.companyId,
-      set: { ...writableFields, updatedAt },
-    })
-    .returning()
-  return NextResponse.json({ ...maskSettingsRow(saved), agentDisplayName: agentDisplayName ?? company.agentDisplayName ?? '' })
+  const changesMetaLeads = Object.keys(writableFields).some(key => key.startsWith('metaLeads'))
+  try {
+    if (changesMetaLeads) await ensureMetaLeadFormsSettingsReady()
+    const [saved] = await db
+      .insert(settingsTableForWrite(writableFields))
+      .values({
+        companyId: company.id,
+        hotmartEnabled: true,
+        greennEnabled: true,
+        zoutiEnabled: true,
+        kiwifyEnabled: true,
+        whatsappProvider: 'meta',
+        ...writableFields,
+        updatedAt,
+      })
+      .onConflictDoUpdate({
+        target: settings.companyId,
+        set: { ...writableFields, updatedAt },
+      })
+      .returning(changesMetaLeads ? settingsReadColumns : baseSettingsColumns)
+    if (!saved) return NextResponse.json({ error: 'Erro ao atualizar configurações.' }, { status: 500 })
+
+    if (agentDisplayName !== undefined) {
+      await db.update(companies)
+        .set({ agentDisplayName, agentDisplayNameManual: true, updatedAt })
+        .where(eq(companies.id, company.id))
+    }
+    return NextResponse.json({ ...maskSettingsRow(saved), agentDisplayName: agentDisplayName ?? company.agentDisplayName ?? '' })
+  } catch (error) {
+    if (isMetaLeadPageConflict(error)) return NextResponse.json({ error: META_LEAD_PAGE_CONFLICT }, { status: 409 })
+    return NextResponse.json({ error: 'Erro ao atualizar configurações.' }, { status: 500 })
+  }
 }

@@ -137,7 +137,13 @@ export async function authenticateAgentRequest(
         const [compSettings] = await db
           .select({
             company: companies,
-            settings: settings,
+            settings: {
+              id: settings.id,
+              agentBiaApiKey: settings.agentBiaApiKey,
+              agentLuanaApiKey: settings.agentLuanaApiKey,
+              agentRenatoApiKey: settings.agentRenatoApiKey,
+              agentPublicadorApiKey: settings.agentPublicadorApiKey,
+            },
           })
           .from(companies)
           .leftJoin(settings, eq(settings.companyId, companies.id))

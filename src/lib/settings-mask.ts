@@ -44,6 +44,7 @@ const SETTINGS_SECRET_FIELDS = [
   'metaAppSecret',
   'metaAdsAccessToken',
   'metaPageAccessToken',
+  'metaLeadsPageAccessToken',
   'ga4ApiSecret',
   'uazapiInstanceToken',
   'brevoApiKey',
@@ -77,7 +78,9 @@ export function maskSettingsRow<T extends Record<string, unknown>>(row: T): T {
 const SETTINGS_SECRET_FIELD_SET: ReadonlySet<string> = new Set(SETTINGS_SECRET_FIELDS)
 
 function isMaskedPlaceholderOrEmpty(val: unknown): boolean {
-  return typeof val !== 'string' || val.length === 0 || val.startsWith('****')
+  if (typeof val !== 'string') return true
+  const compact = val.trim().replace(/[\s\p{Default_Ignorable_Code_Point}]/gu, '')
+  return compact.length === 0 || compact.startsWith('****')
 }
 
 /**

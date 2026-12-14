@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/neon-http'
 import { randomBytes } from 'crypto'
 import * as schema from './schema'
 import { createNeonDbPair } from './neon-client'
+import { migrateMetaLeadFormsSettings } from './meta-leadforms-settings'
 import { NINA_SOUL } from '../souls/nina'
 
 type Db = ReturnType<typeof drizzle<typeof schema>>
@@ -12,6 +13,7 @@ let _rawDb: Db | undefined
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let _rawClient: any
 let _migrationPromise: Promise<void> | null = null
+let _metaLeadFormsMigration: Promise<void> | null = null
 
 // ─── Consolidação AutonomIA: transferência + delete ATÔMICOS ─────────────────
 // (26/09/2026, achado A07 P0 da auditoria Codex/gpt-6-astra). Antes, isto
@@ -645,7 +647,118 @@ export function triggerCrmParityNonCritical(
   return run
 }
 
-export function ensureSchema(client: any): Promise<void> {
+const _leadFormAuditNonCriticalState: CrmParityNonCriticalState = {
+  done: false,
+  inFlight: null,
+  lastFailureAt: null,
+}
+
+// Etapa não crítica: a unicidade por referência vale só para submissões da Meta.
+export async function ensureLeadFormAuditUniqueIndex(client: SchemaSqlClient): Promise<void> {
+  const tables = (await client`
+    SELECT to_regclass('public.sac_audit_events') IS NOT NULL AS available
+  `) as Array<{ available: boolean }>
+  if (!tables?.[0]?.available) return
+
+  const existingIndexRows = (await client`
+    SELECT
+      pi.indexname,
+      pi.tablename,
+      ix.indisunique AS is_unique,
+      ix.indisvalid AS is_valid
+    FROM pg_indexes pi
+    JOIN pg_namespace n ON n.nspname = pi.schemaname
+    JOIN pg_class c ON c.relname = pi.indexname AND c.relnamespace = n.oid
+    JOIN pg_index ix ON ix.indexrelid = c.oid
+    WHERE pi.schemaname = 'public'
+      AND pi.indexname IN (
+        'sac_audit_events_company_meta_leadgen_ref_unique',
+        'sac_audit_events_company_lead_form_ref_unique'
+      )
+  `) as CatalogIndexRow[]
+
+  const existing = existingIndexRows?.find(row => row.indexname === 'sac_audit_events_company_meta_leadgen_ref_unique')
+  const legacy = existingIndexRows?.find(row => row.indexname === 'sac_audit_events_company_lead_form_ref_unique')
+  if (existing) {
+    if (existing.tablename !== 'sac_audit_events' || !existing.is_unique || !existing.is_valid) {
+      throw new Error('Índice sac_audit_events_company_meta_leadgen_ref_unique incompatível')
+    }
+    if (legacy?.tablename !== 'sac_audit_events') return
+  }
+
+  await client`
+    DO $$
+    DECLARE
+      v_tablename text;
+      v_is_unique boolean;
+      v_is_valid boolean;
+    BEGIN
+      SET LOCAL lock_timeout = '3s';
+      PERFORM pg_advisory_xact_lock(hashtext('sac_lead_form_audit_unique_v1'));
+
+      SELECT pi.tablename, ix.indisunique, ix.indisvalid
+      INTO v_tablename, v_is_unique, v_is_valid
+      FROM pg_indexes pi
+      JOIN pg_namespace n ON n.nspname = pi.schemaname
+      JOIN pg_class c ON c.relname = pi.indexname AND c.relnamespace = n.oid
+      JOIN pg_index ix ON ix.indexrelid = c.oid
+      WHERE pi.schemaname = 'public'
+        AND pi.indexname = 'sac_audit_events_company_meta_leadgen_ref_unique';
+
+      IF FOUND THEN
+        IF v_tablename <> 'sac_audit_events' OR NOT v_is_unique OR NOT v_is_valid THEN
+          RAISE EXCEPTION 'Índice sac_audit_events_company_meta_leadgen_ref_unique incompatível';
+        END IF;
+      ELSE
+        CREATE UNIQUE INDEX sac_audit_events_company_meta_leadgen_ref_unique
+        ON public.sac_audit_events (company_id, reference_id)
+        WHERE type = 'lead_form_submitted' AND reference_type = 'meta_leadgen' AND reference_id IS NOT NULL;
+      END IF;
+
+      IF EXISTS (
+        SELECT 1 FROM pg_indexes
+        WHERE schemaname = 'public' AND tablename = 'sac_audit_events'
+          AND indexname = 'sac_audit_events_company_lead_form_ref_unique'
+      ) THEN
+        DROP INDEX public.sac_audit_events_company_lead_form_ref_unique;
+      END IF;
+    END
+    $$
+  `
+}
+
+export function triggerLeadFormAuditNonCritical(
+  client: SchemaSqlClient,
+  options?: {
+    state?: CrmParityNonCriticalState
+    now?: () => number
+    cooldownMs?: number
+  },
+): Promise<void> | null {
+  const state = options?.state ?? _leadFormAuditNonCriticalState
+  if (state.done || state.inFlight) return state.inFlight
+  const now = options?.now ?? Date.now
+  const cooldownMs = options?.cooldownMs ?? CRM_PARITY_NON_CRITICAL_COOLDOWN_MS
+  if (state.lastFailureAt !== null && now() - state.lastFailureAt < cooldownMs) {
+    return null
+  }
+  const run = ensureLeadFormAuditUniqueIndex(client)
+    .then(() => {
+      state.done = true
+      state.lastFailureAt = null
+    })
+    .catch(() => {
+      state.lastFailureAt = now()
+      console.error('[DB Schema Sync Error] Falha no índice de submissões Meta. Nova tentativa após o cooldown de 60s.')
+    })
+    .finally(() => {
+      state.inFlight = null
+    })
+  state.inFlight = run
+  return run
+}
+
+function ensureCoreSchema(client: SchemaSqlClient): Promise<void> {
   if (!_migrationPromise) {
     _migrationPromise = (async () => {
       try {
@@ -2075,13 +2188,14 @@ export function ensureSchema(client: any): Promise<void> {
       throw error
     })
   }
-  // Etapa NÃO CRÍTICA (sheets_integrations + 4 índices): executada fora do
+  // Etapas não críticas de CRM e Meta: executadas fora do
   // caminho crítico do boot após as colunas críticas existirem; nunca bloqueia
   // nem faz falhar requisições, e em caso de erro tenta novamente no máximo a
   // cada 60s (cooldown em memória).
   void _migrationPromise
     .then(() => {
       triggerCrmParityNonCritical(client)
+      triggerLeadFormAuditNonCritical(client)
     })
     .catch(() => {
       // Erro do boot crítico já é propagado pela promessa retornada abaixo.
@@ -2089,20 +2203,47 @@ export function ensureSchema(client: any): Promise<void> {
   return _migrationPromise
 }
 
+function ensureMetaLeadFormsSchema(client: SchemaSqlClient): Promise<void> {
+  _metaLeadFormsMigration ??= migrateMetaLeadFormsSettings(client).catch(error => {
+    _metaLeadFormsMigration = null
+    console.error('[DB Schema Sync Error] Falha na migração de formulários Meta.')
+    throw error
+  })
+  return _metaLeadFormsMigration
+}
+
+export async function ensureSchema(client: SchemaSqlClient): Promise<void> {
+  await ensureCoreSchema(client)
+  await ensureMetaLeadFormsSchema(client)
+}
+
+export async function ensureSchemaForQueries(client: SchemaSqlClient): Promise<void> {
+  await ensureCoreSchema(client)
+  // As consultas que precisam das colunas Meta aguardam a etapa crítica antes de usar o db.
+  void ensureMetaLeadFormsSchema(client).catch(() => {})
+}
+
+function rawSchemaClient() {
+  _rawClient ??= neon(process.env.DATABASE_URL!)
+  return _rawClient
+}
+
+export function ensureMetaLeadFormsSettingsReady(): Promise<void> {
+  return ensureSchema(rawSchemaClient())
+}
+
 export const db = new Proxy({} as Db, {
   get(_, prop) {
     if (!_db) {
-      const rawClient: any = neon(process.env.DATABASE_URL!)
-
-      const pair = createNeonDbPair(rawClient, ensureSchema)
+      const rawClient = rawSchemaClient()
+      const pair = createNeonDbPair(rawClient, ensureSchemaForQueries)
       _db = pair.wrapped
       _rawDb = pair.raw
-      _rawClient = rawClient
     }
     if (prop === 'batch') {
       // batch precisa do cliente neon sem embrulho (ver neon-client.ts).
       return async (queries: Parameters<Db['batch']>[0]) => {
-        await ensureSchema(_rawClient)
+        await ensureSchemaForQueries(_rawClient)
         return _rawDb!.batch(queries)
       }
     }

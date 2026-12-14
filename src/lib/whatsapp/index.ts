@@ -50,7 +50,13 @@ export async function sendWhatsAppMessage(
   // em nenhuma linha da empresa. A conferência vem ANTES de ler a configuração e de chamar qualquer provedor.
   await assertWhatsAppSendAllowed({ companyId, phone, origin: options?.origin })
 
-  const [config] = await db.select().from(settings).where(eq(settings.companyId, companyId))
+  const [config] = await db.select({
+    whatsappProvider: settings.whatsappProvider,
+    metaPhoneNumberId: settings.metaPhoneNumberId,
+    metaAccessToken: settings.metaAccessToken,
+    uazapiBaseUrl: settings.uazapiBaseUrl,
+    uazapiInstanceToken: settings.uazapiInstanceToken,
+  }).from(settings).where(eq(settings.companyId, companyId))
   if (!config) throw new Error('WhatsApp não configurado para esta empresa')
 
   const normalized = formatBrazilianPhone(phone)

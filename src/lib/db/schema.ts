@@ -28,7 +28,7 @@ export const companies = pgTable('companies', {
 })
 
 // ─── Configurações (uma por empresa) ─────────────────────────────────────────
-export const settings = pgTable('settings', {
+const baseSettingsFields = () => ({
   id: serial('id').primaryKey(),
   companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }).notNull().unique(),
   // Liga/desliga o PROCESSAMENTO do webhook da Hotmart para esta empresa,
@@ -159,12 +159,31 @@ export const settings = pgTable('settings', {
   metaPageAccessToken: text('meta_page_access_token'),
   metaLeadgenVerifyToken: text('meta_leadgen_verify_token'),
   updatedAt: timestamp('updated_at').defaultNow(),
+})
+
+const metaLeadFormsSettingsFields = () => ({
+  metaLeadsPageId: text('meta_leads_page_id'),
+  metaLeadsPageAccessToken: text('meta_leads_page_access_token'),
+  metaLeadsEnabled: boolean('meta_leads_enabled').notNull().default(false),
+})
+
+export const settings = pgTable('settings', {
+  ...baseSettingsFields(),
+  ...metaLeadFormsSettingsFields(),
 }, (table) => [
   uniqueIndex('settings_meta_phone_number_id_unique').on(table.metaPhoneNumberId),
   uniqueIndex('settings_uazapi_instance_token_unique').on(table.uazapiInstanceToken),
   uniqueIndex('settings_instagram_account_id_unique').on(table.instagramAccountId),
   uniqueIndex('settings_instagram_page_id_unique').on(table.facebookPageId),
 ])
+
+// O INSERT do Drizzle inclui DEFAULT para as colunas do modelo omitidas do body.
+// Use uma projeção da tabela que só inclui os campos Meta graváveis nesta requisição.
+export function settingsTableForWrite(values: Record<string, unknown>) {
+  const fields = Object.fromEntries(Object.entries(metaLeadFormsSettingsFields())
+    .filter(([key]) => values[key] !== undefined))
+  return pgTable('settings', { ...baseSettingsFields(), ...fields })
+}
 
 // ─── Cursores de sincronização incremental dos Agents/CRM ───────────────────
 export const syncCursors = pgTable('sync_cursors', {
@@ -1187,6 +1206,9 @@ export const sacAuditEvents = pgTable('sac_audit_events', {
   occurredAt: timestamp('occurred_at').defaultNow(),
 }, (table) => [
   index('sac_audit_events_company_lead_occurred_idx').on(table.companyId, table.leadId, table.occurredAt),
+  uniqueIndex('sac_audit_events_company_meta_leadgen_ref_unique')
+    .on(table.companyId, table.referenceId)
+    .where(sql`${table.type} = 'lead_form_submitted' and ${table.referenceType} = 'meta_leadgen' and ${table.referenceId} is not null`),
 ])
 
 // Arquivos de áudio enviados explicitamente ao painel do SAC. O conteúdo fica
