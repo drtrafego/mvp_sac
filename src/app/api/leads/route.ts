@@ -6,6 +6,7 @@ import { leadTags, recoveryLeads, recoverySequences, sacAuditEvents, sequenceMes
 import { eq, desc, and, gte, lte, inArray, or, sql, getTableColumns } from 'drizzle-orm'
 import { LIST_AS_OF_HEADER, parseLeadSort, parseListAsOf } from '@/lib/lead-list-sort'
 import { LAST_CONTACT_ALIAS, lastContactAtSql, leadOrderBy } from '@/lib/lead-list-sort-sql'
+import { drizzleExecutor, loadLeadAdOrigins } from '@/lib/lead-origin-loader'
 import { requireCompany } from '@/lib/auth'
 import { getDateRange } from '@/lib/date-utils'
 import { channelWhereCondition } from '@/lib/inbox-channel-filter'
@@ -307,20 +308,26 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
 
   const leads = await query
+  const [leadTagRows, adOrigins] = await Promise.all([
+    leads.length
+      ? db.select({ leadId: leadTags.leadId, tag: leadTags.tag })
+        .from(leadTags)
+        .where(inArray(leadTags.leadId, leads.map(lead => lead.id)))
+      : [],
+    loadLeadAdOrigins(drizzleExecutor(db), company.id, leads),
+  ])
   const tagsByLead = new Map<number, string[]>()
-  if (leads.length) {
-    const tags = await db
-      .select({ leadId: leadTags.leadId, tag: leadTags.tag })
-      .from(leadTags)
-      .where(inArray(leadTags.leadId, leads.map(lead => lead.id)))
-    for (const row of tags) {
-      const current = tagsByLead.get(row.leadId) ?? []
-      current.push(row.tag)
-      tagsByLead.set(row.leadId, current)
-    }
+  for (const row of leadTagRows) {
+    const current = tagsByLead.get(row.leadId) ?? []
+    current.push(row.tag)
+    tagsByLead.set(row.leadId, current)
   }
 
-  return NextResponse.json(leads.map(lead => ({ ...stripSensitiveLeadFields(lead), tags: tagsByLead.get(lead.id) ?? [] })), { headers: { [LIST_AS_OF_HEADER]: asOf.toISOString() } })
+  return NextResponse.json(leads.map(lead => ({
+    ...stripSensitiveLeadFields(lead),
+    tags: tagsByLead.get(lead.id) ?? [],
+    adOrigin: adOrigins.get(lead.id) ?? null,
+  })), { headers: { [LIST_AS_OF_HEADER]: asOf.toISOString() } })
 }
 
 /**

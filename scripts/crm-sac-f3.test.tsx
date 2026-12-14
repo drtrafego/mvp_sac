@@ -97,11 +97,52 @@ test('[A] card do Kanban: copiar nome/WhatsApp/e-mail, selo clicável e atalho p
   for (const label of ['Copiar nome', 'Copiar WhatsApp', 'Copiar e-mail']) assert.ok(html.includes(`aria-label="${label}"`), label)
   assert.match(html, /href="\/inbox\/73837"/)
   assert.match(html, /data-testid="lead-origin-badge"/)
-  // Nada da origem é buscado ao renderizar a lista: o resumo só existe depois do clique.
+  // Popover e histórico continuam sob demanda.
   assert.doesNotMatch(html, /lead-origin-popover/)
   // Lead sem e-mail não ganha botão vazio.
   const noEmail = renderToStaticMarkup(<KanbanBoard initialLeads={[{ ...LEAD, email: null }]} />)
   assert.ok(!noEmail.includes('aria-label="Copiar e-mail"'))
+})
+
+test('Kanban e Leads mostram os nomes confirmados com tooltip e omitem os campos ausentes', async () => {
+  const { KanbanBoard } = await import('../src/components/pipeline/kanban-board')
+  const { kanbanLeadFromRow } = await import('../src/components/pipeline/kanban-card-save')
+  const { LeadAdOriginLines } = await import('../src/components/leads/lead-ad-origin')
+  const adOrigin = { campaign: 'Captação de dezembro', adset: 'Público da Serra', ad: 'Vídeo da reserva' }
+  const row = { ...LEAD, utmCampaign: 'utm-legada' }
+  const lead = kanbanLeadFromRow({ ...row, adOrigin })
+  assert.deepEqual(lead.adOrigin, adOrigin)
+  const html = renderToStaticMarkup(<KanbanBoard initialLeads={[lead]} />)
+  for (const [label, name] of [['Campanha', adOrigin.campaign], ['Conjunto', adOrigin.adset], ['Anúncio', adOrigin.ad]]) {
+    assert.ok(html.includes(`${label}</dt><dd class="min-w-0 truncate" title="${name}">${name}</dd>`))
+  }
+  assert.equal(html.split(`title="${adOrigin.campaign}"`).length - 1, 2, 'campanha também no selo')
+  assert.doesNotMatch(html, /utm-legada/)
+
+  const withoutOrigin = renderToStaticMarkup(<KanbanBoard initialLeads={[kanbanLeadFromRow(row)]} />)
+  assert.match(withoutOrigin, /title="utm-legada"/)
+  assert.doesNotMatch(withoutOrigin, /<dl|Campanha<\/dt>/)
+  assert.equal(renderToStaticMarkup(<LeadAdOriginLines origin={null} />), '')
+  const partial = renderToStaticMarkup(<LeadAdOriginLines origin={{ ...adOrigin, campaign: null, adset: null }} />)
+  assert.match(partial, /Anúncio<\/dt>/)
+  assert.doesNotMatch(partial, /Campanha|Conjunto/)
+  const leadsPage = read('src/app/(dashboard)/leads/page.tsx')
+  assert.equal(leadsPage.match(/<LeadAdOriginLines origin=\{lead\.adOrigin\} \/>/g)?.length, 2, 'desktop e celular')
+})
+
+test('Pipeline cresce no main com snap horizontal no celular e alvos de arrastar nas colunas', async () => {
+  const { KanbanBoard } = await import('../src/components/pipeline/kanban-board')
+  const html = renderToStaticMarkup(<KanbanBoard initialLeads={[LEAD]} />)
+  assert.match(html, /class="pipeline-scroll-chain [^"]*overflow-x-auto[^"]*max-sm:snap-x max-sm:snap-mandatory/)
+  assert.match(html, /class="studio-pipeline-column [^"]*snap-start/)
+  assert.doesNotMatch(html, /overflow-y-auto|h-full|dvh/)
+  assert.match(html, /draggable="true"/)
+  assert.match(read('src/components/pipeline/kanban-board.tsx'), /onDrop=\{\(\) => handleDrop\(stage\.id\)\}/)
+  assert.doesNotMatch(read('src/app/(dashboard)/pipeline/page.tsx'), /h-full|dvh|overflow-hidden/)
+  const css = read('src/app/globals.css')
+  assert.doesNotMatch(css, /\.workspace-page\[data-page-mode=['"]board/)
+  assert.match(css, /\.scroll-thin\.pipeline-scroll-chain \{[^}]*overscroll-behavior-y: auto/)
+  assert.match(read('src/app/(dashboard)/layout.tsx'), /'flex-1 min-h-0 overflow-y-auto/)
 })
 
 test('[A] diálogo do Kanban: abas, Empresa e Observações gravadas, Fonte sem inventar "Meta Ads", origem só ao abrir Rastreio/Histórico', () => {
@@ -122,7 +163,7 @@ test('[A] diálogo do Kanban: abas, Empresa e Observações gravadas, Fonte sem 
   // Uma busca por abertura; erro anterior busca de novo (fatia 3.1).
   assert.match(tools, /if \(!state \|\| !state\.details \|\| state\.error\) await load\(\)/)
   const page = read('src/app/(dashboard)/pipeline/page.tsx')
-  assert.match(page, /rawLeads\.map\(kanbanLeadFromRow\)/)
+  assert.match(page, /rawLeads\.map\(lead => kanbanLeadFromRow\(\{ \.\.\.lead, adOrigin: adOrigins\.get\(lead\.id\) \}\)\)/)
   assert.match(save, /company: row\.company \?\? null,\n\s+notes: row\.notes \?\? null,/)
 })
 

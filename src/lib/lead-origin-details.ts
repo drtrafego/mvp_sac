@@ -156,6 +156,18 @@ export interface LeadOriginSummary {
   notes: string[]
 }
 
+export interface LeadAdOrigin {
+  campaign: string | null
+  adset: string | null
+  ad: string | null
+}
+
+export type LeadAdInput = Pick<LeadOriginInput,
+  'platform' | 'utmCampaign' | 'adsetName' | 'adName' | 'metaAdId' | 'storedReferral' |
+  'metaFormId' | 'metaLeadgenId' | 'metaFormName' | 'formIsOrganic' | 'createdAt' |
+  'acceptedReferralAt' | 'acceptedReferralCreatedLead' | 'firstInboundAt' | 'firstInboundLegacy'
+>
+
 export type LeadTimelineKind =
   | 'entrada'
   | 'anuncio'
@@ -502,7 +514,7 @@ export function hasConfirmedAdEvidence(e: { acceptedReferral: boolean; acceptedR
 export const AD_AT_CREATION_WINDOW_MS = 10 * 60_000
 export const AD_AT_CREATION_EARLY_MS = 5_000
 
-function conversationAtCreation(input: LeadOriginInput): boolean {
+function conversationAtCreation(input: LeadAdInput): boolean {
   const adId = numericId(input.metaAdId)
   const referralId = numericId(input.storedReferral?.sourceId)
   // Referral gravado de OUTRO anúncio que o do lead: não amarra.
@@ -523,9 +535,24 @@ function conversationAtCreation(input: LeadOriginInput): boolean {
   return Math.abs(delta) <= AD_AT_CREATION_WINDOW_MS
 }
 
-export function adEvidence(input: LeadOriginInput) {
+function hasAdIdentity(input: Pick<LeadAdInput, 'metaAdId' | 'adName'>): boolean {
+  return Boolean(numericId(input.metaAdId) || cleanText(input.adName))
+}
+
+type LeadFormIdentity = Pick<LeadAdInput, 'metaFormId' | 'metaLeadgenId' | 'metaFormName' | 'platform'>
+
+function hasMetaLeadForm(input: LeadFormIdentity): boolean {
+  return Boolean(cleanText(input.metaFormId) || cleanText(input.metaLeadgenId) || cleanText(input.metaFormName))
+    || norm(input.platform) === 'meta_lead_ads'
+}
+
+export function canHaveLeadAdOrigin(input: LeadFormIdentity & Pick<LeadAdInput, 'metaAdId' | 'adName'>): boolean {
+  return hasAdIdentity(input) || hasMetaLeadForm(input)
+}
+
+export function adEvidence(input: LeadAdInput) {
   const acceptedReferral = Boolean(input.acceptedReferralAt)
-  const adIdentity = Boolean(numericId(input.metaAdId) || cleanText(input.adName))
+  const adIdentity = hasAdIdentity(input)
   const synced = adIdentity && conversationAtCreation(input)
   const creative = hasConfirmedAdEvidence({ acceptedReferral, acceptedReferralCreatedLead: Boolean(input.acceptedReferralCreatedLead), adIdentity, conversationAtCreation: synced })
   return { acceptedReferral, adIdentity, synced, creative, clickOnly: acceptedReferral && !creative }
@@ -584,12 +611,10 @@ function classifyExplicit(input: LeadOriginInput): Classification | null {
 
 export function classifyLeadOrigin(input: LeadOriginInput): Classification {
   const source = norm(input.trackingSource)
-  const platform = norm(input.platform)
-  const hasFormIds = Boolean(cleanText(input.metaFormId) || cleanText(input.metaLeadgenId) || cleanText(input.metaFormName)) || platform === 'meta_lead_ads'
   const hasMetaIds = Boolean(numericId(input.metaAdId) || numericId(input.metaAdsetId) || numericId(input.metaCampaignId))
   const evidence = adEvidence(input)
 
-  if (hasFormIds) {
+  if (hasMetaLeadForm(input)) {
     return input.formIsOrganic === true
       ? { kind: 'lead_form', title: 'Formulário do Meta (orgânico)', paid: false }
       : { kind: 'lead_form', title: 'Formulário de anúncio do Meta (Lead Ads)', paid: true }
@@ -654,9 +679,30 @@ function formatDate(iso: string | null): string | null {
   return date.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })
 }
 
+function matchingAdReferral(input: LeadAdInput): LeadOriginStoredReferral | null {
+  const stored = input.storedReferral
+  const adId = numericId(input.metaAdId)
+  return stored && adId && numericId(stored.sourceId) === adId ? stored : null
+}
+
+// A mesma precedência das linhas campaign, adset e ad em Detalhes.
+function leadAdNames(input: LeadAdInput, referral: LeadOriginStoredReferral | null): LeadAdOrigin {
+  return {
+    campaign: cleanText(input.utmCampaign) || cleanText(referral?.campaignName),
+    adset: cleanText(input.adsetName) || cleanText(referral?.adsetName),
+    ad: cleanText(input.adName) || cleanText(referral?.adName),
+  }
+}
+
+export function buildConfirmedLeadAdOrigin(input: LeadAdInput): LeadAdOrigin | null {
+  const paidForm = hasMetaLeadForm(input) && input.formIsOrganic !== true
+  if (!paidForm && !adEvidence(input).creative) return null
+  const names = leadAdNames(input, matchingAdReferral(input))
+  return names.campaign || names.adset || names.ad ? names : null
+}
+
 export function buildLeadOriginSummary(input: LeadOriginInput): LeadOriginSummary {
   const { kind, title, paid } = classifyLeadOrigin(input)
-  const stored = input.storedReferral
   const rows: LeadOriginRow[] = []
   const notes: string[] = []
   const push = (key: string, label: string, value: string | null, extra?: Pick<LeadOriginRow, 'href' | 'hint'>) => {
@@ -668,16 +714,13 @@ export function buildLeadOriginSummary(input: LeadOriginInput): LeadOriginSummar
   const showAd = kind === 'lead_form' || evidence.creative
 
   const adId = numericId(input.metaAdId)
-  const fromStored = stored && adId && numericId(stored.sourceId) === adId ? stored : null
-  const campaign = cleanText(input.utmCampaign) || cleanText(fromStored?.campaignName)
-  const adset = cleanText(input.adsetName) || cleanText(fromStored?.adsetName)
-  const adName = cleanText(input.adName) || cleanText(fromStored?.adName)
+  const fromStored = matchingAdReferral(input)
+  const { campaign, adset, ad: adName } = leadAdNames(input, fromStored)
   const headline = cleanText(fromStored?.headline)
   const body = cleanText(fromStored?.body, 200)
   // O referral do sync só entra se é do MESMO anúncio gravado no lead.
-  const storedMatches = Boolean(stored && adId && numericId(stored.sourceId) === adId)
-  const sourceUrl = storedMatches ? safeMetaUrl(stored?.sourceUrl) : null
-  const sourceHost = storedMatches && !sourceUrl ? attributionUrlText(sanitizeReferralUrl(stored?.sourceUrl)) : null
+  const sourceUrl = safeMetaUrl(fromStored?.sourceUrl)
+  const sourceHost = fromStored && !sourceUrl ? attributionUrlText(sanitizeReferralUrl(fromStored.sourceUrl)) : null
 
   if (showAd) {
     push('campaign', 'Campanha', idLabel(campaign, numericId(input.metaCampaignId)))

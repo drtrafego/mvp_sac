@@ -69,7 +69,7 @@ test('[1] código do Kanban: versão no arrastar e no salvar; 409 recarrega o le
   // Salvamento de colunas continua o mesmo caminho atômico.
   assert.match(src, /savePipelineColumns/)
   const page = read('src/app/(dashboard)/pipeline/page.tsx')
-  assert.match(page, /rawLeads\.map\(kanbanLeadFromRow\)/)
+  assert.match(page, /rawLeads\.map\(lead => kanbanLeadFromRow\(\{ \.\.\.lead, adOrigin: adOrigins\.get\(lead\.id\) \}\)\)/)
   const save = read('src/components/pipeline/kanban-card-save.ts')
   assert.match(save, /contextVersion: row\.contextVersion \?\? 1/)
 })

@@ -13,6 +13,7 @@ import { kanbanLeadFromRow } from '@/components/pipeline/kanban-card-save'
 import { Suspense } from 'react'
 import Link from 'next/link'
 import { channelWhereCondition } from '@/lib/inbox-channel-filter'
+import { drizzleExecutor, loadLeadAdOrigins } from '@/lib/lead-origin-loader'
 
 interface PageProps {
   searchParams: Promise<{ from?: string; to?: string; period?: string; source?: string }>
@@ -58,10 +59,11 @@ export default async function PipelinePage({ searchParams }: PageProps) {
 
   // Mapear eventos e status para as etapas do Pipeline (mesmo mapa do card
   // recarregado depois de um 409; inclui a versão usada nas gravações).
-  const leads: KanbanLead[] = rawLeads.map(kanbanLeadFromRow)
+  const adOrigins = await loadLeadAdOrigins(drizzleExecutor(db), company.id, rawLeads)
+  const leads: KanbanLead[] = rawLeads.map(lead => kanbanLeadFromRow({ ...lead, adOrigin: adOrigins.get(lead.id) }))
 
   return (
-    <div className="flex flex-col gap-[var(--space-gutter)] pb-1 lg:min-h-0 lg:flex-1">
+    <div className="flex min-w-0 flex-col gap-[var(--space-gutter)] pb-1">
       {/* Cabeçalho do Pipeline */}
       <PageHeader
         icon={<Columns3 size={22} />}
@@ -98,10 +100,7 @@ export default async function PipelinePage({ searchParams }: PageProps) {
         )}
       </PageHeader>
 
-      {/* Kanban Board Full Height Adaptativo */}
-      <div className="flex h-[calc(100dvh-8rem)] min-h-[30rem] flex-col lg:h-full lg:min-h-0 lg:flex-1">
-        <KanbanBoard initialLeads={leads} companySlug={company.slug} />
-      </div>
+      <KanbanBoard initialLeads={leads} companySlug={company.slug} />
     </div>
   )
 }

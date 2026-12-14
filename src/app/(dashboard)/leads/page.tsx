@@ -43,6 +43,8 @@ import { resolvePeriod } from '@/lib/period'
 import { cn } from '@/lib/utils'
 import Link from 'next/link'
 import { LeadFilterMultiSelect, type LeadFilterOption } from '@/components/leads/LeadFilterMultiSelect'
+import { LeadAdOriginLines } from '@/components/leads/lead-ad-origin'
+import type { LeadAdOrigin } from '@/lib/lead-origin-details'
 import type { DispatchEligibility } from '@/lib/mass-dispatch-eligibility'
 
 interface Lead extends LeadForEdit {
@@ -61,6 +63,7 @@ interface Lead extends LeadForEdit {
   createdAt: string | null
   lastContactAt?: string | null
   tags?: string[]
+  adOrigin?: LeadAdOrigin | null
 }
 
 const eventLabels: Record<string, string> = {
@@ -943,6 +946,8 @@ export default function LeadsPage() {
                   }
                 />
 
+                <LeadAdOriginLines origin={lead.adOrigin} />
+
                 <div className="flex items-center justify-between pt-2 border-t border-line-subtle/40">
                   <span className="text-[10px] text-fg-subtle font-mono">
                     ID #{lead.id}
@@ -1046,6 +1051,11 @@ export default function LeadsPage() {
                       <td className="px-4 py-3 max-w-[260px]">
                         <p className="font-semibold text-fg truncate">{lead.name ?? 'Cliente'}</p>
                         {lead.email && <p className="text-micro text-fg-subtle truncate">{lead.email}</p>}
+                        {lead.adOrigin && (
+                          <div className="mt-1 max-w-[240px]">
+                            <LeadAdOriginLines origin={lead.adOrigin} />
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3"><TagPills tags={lead.tags} /></td>
                       <td className="px-4 py-3 whitespace-nowrap">

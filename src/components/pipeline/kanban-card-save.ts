@@ -122,7 +122,7 @@ export function kanbanLeadFromRow(row: {
   id: number; name: string | null; phone: string; email?: string | null; company?: string | null; jobTitle?: string | null; notes?: string | null
   productName?: string | null; productValue?: number | null; eventType: string; platform?: string | null; status?: string | null
   pipelineStage?: string | null; priority?: number | null; channel?: string | null; rawPayload?: unknown
-  trackingSource?: string | null; utmCampaign?: string | null; utmContent?: string | null
+  trackingSource?: string | null; utmCampaign?: string | null; utmContent?: string | null; adOrigin?: KanbanLead['adOrigin']
   followUpDate?: DateLike; followUpHasTime?: boolean | null; followUpNote?: string | null; responsibleAgent?: string | null
   lastActionBy?: string | null; lastActionAt?: DateLike; updatedAt?: DateLike; contextVersion?: number | null
 }): KanbanLead {
@@ -146,6 +146,7 @@ export function kanbanLeadFromRow(row: {
     trackingSource: row.trackingSource ?? null,
     utmCampaign: row.utmCampaign ?? null,
     utmContent: row.utmContent ?? null,
+    adOrigin: row.adOrigin ?? null,
     followUpDate: iso(row.followUpDate),
     followUpHasTime: Boolean(row.followUpHasTime),
     followUpNote: row.followUpNote ?? null,

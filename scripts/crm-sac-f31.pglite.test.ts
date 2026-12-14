@@ -116,6 +116,70 @@ before(async () => {
 
 after(async () => { await harness?.close() })
 
+test('lista de Leads entrega os mesmos nomes de Detalhes, com evidência restrita à empresa', async () => {
+  const db = harness.db
+  await db.insert(companies).values({ id: 2, name: 'Empresa 2', slug: 'empresa-2' })
+  const createdAt = new Date('2026-12-12T10:00:00Z')
+  const names = { campaign: 'Captação de dezembro', adset: 'Público da Serra', ad: 'Vídeo da reserva' }
+  const adId = '120250239095140691'
+  const secret = 'token-ficticio-do-referral'
+  const insertLead = (id: number, extra: Record<string, unknown>) => db.insert(recoveryLeads).values({
+    id, companyId: 1, phone: `5511999900${id}`, platform: 'sac', channel: 'whatsapp',
+    eventType: 'atendimento', trackingSource: 'meta_ads', metaAdId: adId, createdAt,
+    ...extra,
+  })
+  const rawPayload = {
+    referral: {
+      source_id: adId, campaign_name: 'Campanha do referral', adset_name: names.adset,
+      ad_name: names.ad, source_url: `https://example.invalid/?access_token=${secret}`,
+      body: 'Telefone alternativo 5511999912345',
+    },
+  }
+  await insertLead(701, { utmCampaign: names.campaign, ctwaClid: secret, rawPayload })
+  await insertLead(702, { utmCampaign: 'Campanha emprestada', adName: 'Criativo emprestado' })
+  await insertLead(703, { companyId: 2, utmCampaign: 'Campanha da empresa 2', adName: 'Outro criativo' })
+  await insertLead(704, {
+    platform: 'meta_lead_ads', metaLeadgenId: '1234', metaFormId: '4321',
+    utmCampaign: 'Campanha do formulário orgânico', adName: 'Criativo do formulário',
+  })
+  await insertLead(705, { rawPayload, adName: names.ad })
+
+  const click = (leadId: number, companyId: number) => db.insert(sacAuditEvents).values({
+    leadId, companyId, type: 'whatsapp_inbound_referral_check', actorType: 'system',
+    payload: { accepted: true, leadIsNew: true }, occurredAt: createdAt,
+  })
+  await click(701, 1)
+  await click(702, 2)
+  await click(703, 2)
+  await db.insert(sacAuditEvents).values({
+    leadId: 704, companyId: 1, type: 'lead_form_submitted', actorType: 'system',
+    payload: { source: 'meta_leadgen', leadgenId: '1234', isOrganic: true }, occurredAt: createdAt,
+  })
+  for (const [companyId, phone] of [[2, '5511999900702'], [1, '5511999900705']] as const) {
+    await db.insert(whatsappMessages).values({
+      companyId, phone, channel: 'whatsapp', direction: 'inbound', sentBy: 'user',
+      content: 'Olá', createdAt,
+    })
+  }
+
+  const response = await leadsRoute.GET(new NextRequest('http://localhost/api/leads?from=2026-12-01&to=2026-12-31'))
+  assert.equal(response.status, 200)
+  const rows = await response.json() as { id: number; adOrigin: unknown }[]
+  const byId = new Map(rows.map(row => [row.id, row.adOrigin]))
+  assert.deepEqual(byId.get(701), names)
+  assert.equal(byId.get(702), null, 'auditoria e mensagem de outra empresa não confirmam')
+  assert.equal(byId.has(703), false, 'lead da outra empresa fica fora da lista')
+  assert.equal(byId.get(704), null, 'formulário orgânico na auditoria')
+  assert.deepEqual(byId.get(705), { ...names, campaign: 'Campanha do referral' })
+
+  const detail = await originRoute.GET(new Request('http://localhost/api/inbox/701/origin'), { params: Promise.resolve({ leadId: '701' }) })
+  assert.equal(detail.status, 200)
+  const originRows = (await detail.json()).details.origin.rows as { key: string; value: string }[]
+  for (const key of ['campaign', 'adset', 'ad'] as const) {
+    assert.equal(originRows.find(row => row.key === key)?.value.split(' · ID ')[0], names[key])
+  }
+})
+
 describe('fatia 3.1', () => {
   test('[1] corrida Kanban x Inbox: card velho recebe 409 e não sobrescreve "Agendado" (arrastar nem editar só Observações)', async () => {
     const v1 = await version(501)

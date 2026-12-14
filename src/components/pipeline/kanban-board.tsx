@@ -27,6 +27,8 @@ import {
   Briefcase,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { LeadAdOriginLines } from '@/components/leads/lead-ad-origin'
+import type { LeadAdOrigin } from '@/lib/lead-origin-details'
 import { followupDayKey, formatFollowUpLocal, isFollowUpOverdue, isFollowUpToday } from '@/lib/sac-followup-date'
 import { savePipelineColumns } from './pipeline-column-save'
 import { CopyButton, LeadDialogOrigin, LeadOriginBadgeButton, OpenConversationLink, phoneForCopy } from './lead-card-tools'
@@ -62,6 +64,7 @@ export interface KanbanLead {
   trackingSource?: string | null
   utmCampaign?: string | null
   utmContent?: string | null
+  adOrigin?: LeadAdOrigin | null
   followUpDate?: string | null
   followUpHasTime?: boolean
   followUpNote?: string | null
@@ -128,13 +131,17 @@ function getLeadOriginBadge(lead: KanbanLead) {
   }
 
   // 2. Meta Ads / Tráfego Pago
-  if (!src.includes('unattributed') && (src.includes('meta') || src.includes('facebook') || src.includes('ads') || lead.utmCampaign) && !seenKeys.has('meta')) {
-    seenKeys.add('meta')
-    const label = lead.utmCampaign ? lead.utmCampaign.slice(0, 18) : (lead.trackingSource || 'Meta Ads')
+  const legacyAdBadge = !src.includes('unattributed')
+    && (src.includes('meta') || src.includes('facebook') || src.includes('ads') || Boolean(lead.utmCampaign))
+  if (lead.adOrigin || legacyAdBadge) {
+    const title = lead.adOrigin
+      ? lead.adOrigin.campaign || 'Meta Ads'
+      : lead.utmCampaign || lead.trackingSource || 'Meta Ads'
+    const label = !lead.adOrigin && lead.utmCampaign ? lead.utmCampaign.slice(0, 18) : title
     badges.push(
       <span
         key="meta"
-        title={lead.utmCampaign || lead.trackingSource || 'Meta Ads'}
+        title={title}
         className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/30"
       >
         <Megaphone size={11} className="text-blue-400" />
@@ -621,7 +628,7 @@ export function KanbanBoard({
   const PRESET_COLORS = ['#3987e5', '#199e70', '#d95926', '#9085e9', '#008300', '#e11d48', '#06b6d4', '#eab308']
 
   return (
-    <div className="flex flex-col h-full w-full gap-3 overflow-hidden">
+    <div className="flex w-full min-w-0 flex-col gap-3">
       {/* Toast Notification */}
       {savedToast && (
         <div className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom)+8px)] right-6 lg:bottom-6 z-[10000] bg-surface-panel border border-brand-solid/40 text-brand-ink px-4 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 text-body font-medium animate-in fade-in slide-in-from-bottom-3">
@@ -698,8 +705,7 @@ export function KanbanBoard({
         </div>
       </div>
 
-      {/* Quadro de Colunas Kanban com Altura Total e Rolagem Suave */}
-      <div className="pipeline-scroll-chain flex-1 min-h-0 flex gap-3 overflow-x-auto pb-2 scroll-thin items-stretch max-sm:snap-x max-sm:snap-mandatory">
+      <div className="pipeline-scroll-chain flex min-w-0 items-stretch gap-3 overflow-x-auto pb-2 scroll-thin max-sm:snap-x max-sm:snap-mandatory">
         {stages.map((stage, index) => {
           const stageLeads = filteredLeads.filter((l) => l.stage === stage.id)
           const stageTotalValue = stageLeads.reduce((acc, curr) => acc + (curr.productValue || 0), 0)
@@ -710,11 +716,11 @@ export function KanbanBoard({
               key={stage.id}
               onDragOver={handleDragOver}
               onDrop={() => handleDrop(stage.id)}
-              className="studio-pipeline-column flex flex-[1_1_0%] min-w-[78vw] sm:min-w-[240px] snap-start shrink-0 flex-col rounded-[var(--r-md)] bg-surface-base border border-line-subtle h-full overflow-hidden shadow-xs"
+              className="studio-pipeline-column flex flex-[1_0_0%] min-w-[78vw] sm:min-w-[240px] snap-start flex-col rounded-[var(--r-md)] bg-surface-base border border-line-subtle shadow-xs"
             >
               {/* Topo da Coluna com Controles de Reordenação e Edição */}
               <div
-                className="p-3 border-b border-line-subtle flex items-center justify-between shrink-0 bg-surface-raised/40"
+                className="p-3 border-b border-line-subtle flex items-center justify-between shrink-0 rounded-t-[inherit] bg-surface-raised/40"
                 style={{ borderTop: `3px solid ${stage.color}` }}
               >
                 <div className="min-w-0 pr-1 flex-1">
@@ -813,8 +819,7 @@ export function KanbanBoard({
                 </div>
               </div>
 
-              {/* Lista de Cards da Coluna com rolagem independente */}
-              <div className="pipeline-scroll-chain flex-1 p-2 space-y-2 overflow-y-auto scroll-thin">
+              <div className="space-y-2 p-2">
                 {stageLeads.length === 0 ? (
                   <div className="flex items-center justify-center h-28 border border-dashed border-line-subtle rounded-[var(--r-sm)] text-micro text-fg-faint select-none">
                     Arraste leads para cá
@@ -883,6 +888,8 @@ export function KanbanBoard({
                         )}
                       </div>
 
+                      <LeadAdOriginLines origin={lead.adOrigin} />
+
                       {/* Follow-up / Lembrete (se configurado) */}
                       {lead.followUpDate && (() => {
                         const isOverdue = isFollowUpOverdue(lead.followUpDate, lead.followUpHasTime)
@@ -946,22 +953,13 @@ export function KanbanBoard({
                   ))
                 )}
 
-                {/* Sentinela real no DOM que compensa a bottom tab bar mobile.
-                    Esta coluna tem scroll PRÓPRIO (overflow-y-auto) e não herda
-                    o BottomNavSpacer do Shell em (dashboard)/layout.tsx, que só
-                    cobre o <main> externo. Sem isto o último card nasce embaixo
-                    do viewport e fica inacessível via toque/scroll. */}
-                <div
-                  aria-hidden
-                  className="shrink-0 h-[calc(4rem+1px+env(safe-area-inset-bottom)+24px)] lg:hidden"
-                />
               </div>
             </div>
           )
         })}
 
         {/* Botão para Criar Nova Etapa no Final do Kanban */}
-        <div className="min-w-[200px] shrink-0 flex items-start pt-2">
+        <div className="min-w-[200px] shrink-0 snap-start flex items-start pt-2">
           <button
             onClick={() => setShowAddStageModal(true)}
             className="w-full flex items-center justify-center gap-2 p-4 rounded-xl border border-dashed border-line-subtle hover:border-brand-solid text-fg-subtle hover:text-brand-ink text-body font-semibold transition-all hover:bg-surface-raised/40 cursor-pointer"

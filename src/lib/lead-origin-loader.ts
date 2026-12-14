@@ -11,14 +11,19 @@
 // atribuição do site, campo a campo. O texto das mensagens não é lido.
 
 import { sql, type SQL } from 'drizzle-orm'
+import type { recoveryLeads } from './db/schema'
 import { OUTBOUND_EVIDENCE_STATES } from './email/brevo-history'
 import {
+  buildConfirmedLeadAdOrigin,
   buildLeadOriginSummary,
   buildLeadTimeline,
+  canHaveLeadAdOrigin,
   cleanText,
   parseFormData,
   parseFormEventAnswers,
   toIso,
+  type LeadAdInput,
+  type LeadAdOrigin,
   type LeadOriginDetails,
   type LeadOriginInput,
   type LeadTimelineSources,
@@ -84,6 +89,129 @@ function firstMessage(link: SQL, direction: SQL, extra: SQL, legacy = false): SQ
                order by m.created_at asc nulls last, m.id asc limit 1)`
 }
 
+const ACCEPTED_REFERRALS = sql`
+  from sac_audit_events e
+ where e.company_id = r.company_id and e.lead_id = r.id and e.type = 'whatsapp_inbound_referral_check'
+   and e.payload ->> 'accepted' = 'true'`
+// O webhook audita logo depois do upsert. leadIsNew exige proximidade
+// com o cadastro, pois a auditoria não guarda o ID do anúncio.
+const AD_EVIDENCE_COLUMNS = sql`
+  (select min(e.occurred_at) ${ACCEPTED_REFERRALS}) as accepted_referral_at,
+  (select bool_or(e.payload ->> 'leadIsNew' = 'true' and abs(extract(epoch from (e.occurred_at - r.created_at))) <= 2)
+     ${ACCEPTED_REFERRALS}) as accepted_referral_created_lead,
+  (select json_build_object('at', x.created_at, 'type', x.message_type, 'legacy', x.legacy) from (
+     ${firstMessage(sql`m.lead_id = r.id`, sql`m.direction = 'inbound'`, sql`m.message_type`)}
+     union all ${firstMessage(BY_PHONE, sql`m.direction = 'inbound'`, sql`m.message_type`, true)}
+     union all ${firstMessage(BY_DIGITS, sql`m.direction = 'inbound'`, sql`m.message_type`, true)}
+   ) x order by x.created_at asc nulls last, x.id asc limit 1) as first_inbound`
+
+function recentAudit(companyId: SQL, leadId: SQL, limit: number) {
+  return sql`
+    select id, type, actor_type, actor_name, payload, occurred_at
+      from sac_audit_events
+     where company_id = ${companyId} and lead_id = ${leadId}
+       and type not in ('ai_reply_started', 'ai_reply_interpreted', 'ai_reply_sent')
+     order by occurred_at desc nulls last, id desc
+     limit ${limit}`
+}
+
+function auditFormOrganic(metaLeadgenId: string | null, events: { type: string; payload: Row | null }[]): boolean | null {
+  if (!metaLeadgenId) return null
+  const value = events.find(({ type, payload }) =>
+    type === 'lead_form_submitted' && payload?.source === 'meta_leadgen'
+    && str(payload.leadgenId) === metaLeadgenId && typeof payload.isOrganic === 'boolean',
+  )?.payload?.isOrganic
+  return typeof value === 'boolean' ? value : null
+}
+
+type LeadAdRow = Pick<typeof recoveryLeads.$inferSelect,
+  'id' | 'companyId' | 'platform' | 'utmCampaign' | 'adsetName' | 'adName' | 'metaAdId' |
+  'metaFormId' | 'metaLeadgenId' | 'metaFormName' | 'createdAt' | 'rawPayload' | 'formData'
+>
+
+type LeadAdFields = Pick<LeadAdInput, 'platform' | 'utmCampaign' | 'adsetName' | 'adName' | 'metaAdId' |
+  'metaFormId' | 'metaLeadgenId' | 'metaFormName' | 'storedReferral' | 'createdAt'>
+
+function readAdFields(lead: Record<Exclude<keyof LeadAdFields, 'storedReferral'>, unknown>, referral: Row | null, site: Row | null): LeadAdFields {
+  return {
+    platform: str(lead.platform),
+    utmCampaign: str(lead.utmCampaign) ?? str(site?.utm_campaign),
+    adsetName: str(lead.adsetName),
+    adName: str(lead.adName),
+    metaAdId: str(lead.metaAdId),
+    metaFormId: str(lead.metaFormId),
+    metaLeadgenId: str(lead.metaLeadgenId),
+    metaFormName: str(lead.metaFormName),
+    createdAt: toIso(lead.createdAt),
+    storedReferral: referral ? {
+      campaignName: str(referral.campaign_name),
+      adsetName: str(referral.adset_name),
+      adName: str(referral.ad_name) ?? str(referral.titulo),
+      headline: str(referral.headline),
+      body: str(referral.body) ?? str(referral.texto),
+      sourceUrl: str(referral.source_url) ?? str(referral.url),
+      sourceId: str(referral.source_id) ?? str(referral.anuncio_id),
+      mediaType: mediaType(referral.media_type),
+      imageUrl: rawMediaUrl(referral.image_url),
+      thumbnailUrl: rawMediaUrl(referral.thumbnail_url),
+    } : null,
+  }
+}
+
+function readAdEvidence(row: Row) {
+  const firstInbound = obj(row.first_inbound)
+  return {
+    acceptedReferralAt: toIso(row.accepted_referral_at),
+    acceptedReferralCreatedLead: row.accepted_referral_created_lead === true || row.accepted_referral_created_lead === 't',
+    firstInboundAt: toIso(firstInbound?.at),
+    firstInboundLegacy: firstInbound?.legacy === true,
+  }
+}
+
+/** Reaproveita os campos da lista e carrega a evidência dos candidatos em uma consulta. */
+export async function loadLeadAdOrigins(run: LeadOriginQuery, companyId: number, leads: readonly LeadAdRow[]): Promise<Map<number, LeadAdOrigin>> {
+  const candidates = new Map<number, LeadAdFields & Pick<LeadAdInput, 'formIsOrganic'>>()
+  for (const lead of leads) {
+    if (lead.companyId !== companyId) continue
+    const payload = obj(lead.rawPayload)
+    const referral = typeof payload?.referral === 'object' ? obj(payload.referral) : null
+    const site = typeof payload?.attribution === 'object' ? obj(payload.attribution) : null
+    const input = readAdFields(lead, referral, site)
+    if (canHaveLeadAdOrigin(input)) {
+      candidates.set(lead.id, { ...input, formIsOrganic: parseFormData(lead.formData).isOrganic })
+    }
+  }
+
+  const origins = new Map<number, LeadAdOrigin>()
+  if (!candidates.size) return origins
+  const evidence = await run(sql`
+    select r.id, ${AD_EVIDENCE_COLUMNS},
+           case when r.meta_leadgen_id is not null then (
+             select json_agg(json_build_object(
+               'type', e.type,
+               'payload', json_build_object('source', e.payload -> 'source',
+                 'leadgenId', e.payload -> 'leadgenId', 'isOrganic', e.payload -> 'isOrganic')
+             ) order by e.occurred_at desc nulls last, e.id desc)
+               from (${recentAudit(sql`r.company_id`, sql`r.id`, AUDIT_LIMIT)}) e
+              where e.type = 'lead_form_submitted'
+           ) end as form_events
+      from recovery_leads r
+     where r.company_id = ${companyId} and r.id = any(${sql.param([...candidates.keys()])}::integer[])`)
+  for (const row of evidence) {
+    const id = num(row.id)
+    const input = candidates.get(id)
+    if (!input) continue
+    const formEvents = Array.isArray(row.form_events) ? row.form_events : []
+    const origin = buildConfirmedLeadAdOrigin({
+      ...input,
+      ...readAdEvidence(row),
+      formIsOrganic: input.formIsOrganic ?? auditFormOrganic(input.metaLeadgenId, formEvents),
+    })
+    if (origin) origins.set(id, origin)
+  }
+  return origins
+}
+
 /**
  * No máximo 5 consultas por abertura da aba, todas por índice existente
  * (recovery_leads pk; whatsapp_messages (company_id, lead_id, created_at) e
@@ -103,23 +231,7 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
               from sac_audit_events e
              where e.company_id = r.company_id and e.lead_id = r.id and e.type = 'whatsapp_inbound_referral_check'
              order by e.occurred_at asc nulls last, e.id asc limit 1) as first_referral,
-           (select min(e.occurred_at)
-              from sac_audit_events e
-             where e.company_id = r.company_id and e.lead_id = r.id and e.type = 'whatsapp_inbound_referral_check'
-               and e.payload ->> 'accepted' = 'true') as accepted_referral_at,
-           -- Prova de inserção: leadIsNew (cadastro < 20 s) E a auditoria até 2 s
-           -- do created_at (o webhook audita logo depois do upsert que criou o
-           -- lead). A auditoria não guarda o ID do anúncio, então a
-           -- correspondência por ID não é possível com os dados atuais.
-           (select bool_or(e.payload ->> 'leadIsNew' = 'true' and abs(extract(epoch from (e.occurred_at - r.created_at))) <= 2)
-              from sac_audit_events e
-             where e.company_id = r.company_id and e.lead_id = r.id and e.type = 'whatsapp_inbound_referral_check'
-               and e.payload ->> 'accepted' = 'true') as accepted_referral_created_lead,
-           (select json_build_object('at', x.created_at, 'type', x.message_type, 'legacy', x.legacy) from (
-              ${firstMessage(sql`m.lead_id = r.id`, sql`m.direction = 'inbound'`, sql`m.message_type`)}
-              union all ${firstMessage(BY_PHONE, sql`m.direction = 'inbound'`, sql`m.message_type`, true)}
-              union all ${firstMessage(BY_DIGITS, sql`m.direction = 'inbound'`, sql`m.message_type`, true)}
-            ) x order by x.created_at asc nulls last, x.id asc limit 1) as first_inbound,
+           ${AD_EVIDENCE_COLUMNS},
            (select json_build_object('at', x.created_at, 'sentBy', x.sent_by) from (
               ${firstMessage(sql`m.lead_id = r.id`, OUTBOUND_SENT, sql`m.sent_by`)}
               union all ${firstMessage(BY_PHONE, OUTBOUND_SENT, sql`m.sent_by`)}
@@ -141,13 +253,7 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
   const firstOutbound = obj(leadRow.first_outbound)
 
   const [auditRows, activityRows, tagRows, conversionRows] = await Promise.all([
-    run(sql`
-      select id, type, actor_type, actor_name, payload, occurred_at
-        from sac_audit_events
-       where company_id = ${companyId} and lead_id = ${leadId}
-         and type not in ('ai_reply_started', 'ai_reply_interpreted', 'ai_reply_sent')
-       order by occurred_at desc nulls last, id desc
-       limit ${AUDIT_LIMIT + 1}`),
+    run(recentAudit(sql`${companyId}`, sql`${leadId}`, AUDIT_LIMIT + 1)),
     run(sql`
       select id, action, agent_name, details, created_at
         from agent_activity_logs
@@ -189,31 +295,31 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
       formAnswers: type === 'lead_form_submitted' ? parseFormEventAnswers(payload) : undefined,
     }
   })
-  const metaLeadgenId = str(lead.meta_leadgen_id)
-  const organicFlag = metaLeadgenId ? auditEvents.find(({ type, payload }) =>
-    type === 'lead_form_submitted' && payload?.source === 'meta_leadgen'
-    && str(payload.leadgenId) === metaLeadgenId && typeof payload.isOrganic === 'boolean',
-  )?.payload?.isOrganic : null
+  const adFields = readAdFields({
+    platform: lead.platform,
+    utmCampaign: lead.utm_campaign,
+    adsetName: lead.adset_name,
+    adName: lead.ad_name,
+    metaAdId: lead.meta_ad_id,
+    metaFormId: lead.meta_form_id,
+    metaLeadgenId: lead.meta_leadgen_id,
+    metaFormName: lead.meta_form_name,
+    createdAt: lead.created_at,
+  }, referral, site)
 
   const input: LeadOriginInput = {
-    platform: str(lead.platform),
+    ...adFields,
+    ...readAdEvidence(leadRow),
     channel: str(lead.channel),
     eventType: str(lead.event_type),
     trackingSource: str(lead.tracking_source),
     utmMedium: str(lead.utm_medium) ?? str(site?.utm_medium),
-    utmCampaign: str(lead.utm_campaign) ?? str(site?.utm_campaign),
     utmContent: str(lead.utm_content) ?? str(site?.utm_content),
     utmTerm: str(lead.utm_term) ?? str(site?.utm_term),
     utmPlacement: str(lead.utm_placement),
-    adsetName: str(lead.adset_name),
-    adName: str(lead.ad_name),
     metaCampaignId: str(lead.meta_campaign_id) ?? str(referral?.campaign_id),
     metaAdsetId: str(lead.meta_adset_id) ?? str(referral?.adset_id),
-    metaAdId: str(lead.meta_ad_id),
-    metaFormId: str(lead.meta_form_id),
-    metaLeadgenId,
-    metaFormName: str(lead.meta_form_name),
-    formIsOrganic: parsedForm.isOrganic ?? (typeof organicFlag === 'boolean' ? organicFlag : null),
+    formIsOrganic: parsedForm.isOrganic ?? auditFormOrganic(adFields.metaLeadgenId, auditEvents),
     // Colunas do lead e a atribuição do quiz (raw_payload.attribution): só a presença.
     googleClickIdTypes: [
       ...(str(lead.google_click_id) || str(site?.gclid) ? ['gclid'] : []),
@@ -223,23 +329,10 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
     hasGoogleClickId: false,
     landingPage: str(lead.attribution_landing_page) ?? str(site?.landing_page),
     referrer: str(lead.attribution_referrer) ?? str(site?.referrer),
-    createdAt: toIso(lead.created_at),
     firstContactAt: toIso(lead.first_contact_at),
     firstHumanMessageAt: toIso(lead.first_human_message_at),
     firstHumanMessageChannel: str(lead.first_human_message_channel),
     adAccountId: str(leadRow.ad_account),
-    storedReferral: referral ? {
-      campaignName: str(referral.campaign_name),
-      adsetName: str(referral.adset_name),
-      adName: str(referral.ad_name) ?? str(referral.titulo),
-      headline: str(referral.headline),
-      body: str(referral.body) ?? str(referral.texto),
-      sourceUrl: str(referral.source_url) ?? str(referral.url),
-      sourceId: str(referral.source_id) ?? str(referral.anuncio_id),
-      mediaType: mediaType(referral.media_type),
-      imageUrl: rawMediaUrl(referral.image_url),
-      thumbnailUrl: rawMediaUrl(referral.thumbnail_url),
-    } : null,
     referralEvent: firstReferralPayload ? {
       present: typeof firstReferralPayload.present === 'boolean' ? firstReferralPayload.present : null,
       accepted: typeof firstReferralPayload.accepted === 'boolean' ? firstReferralPayload.accepted : null,
@@ -248,10 +341,6 @@ export async function loadLeadOriginDetails(run: LeadOriginQuery, companyId: num
       leadIsNew: typeof firstReferralPayload.leadIsNew === 'boolean' ? firstReferralPayload.leadIsNew : null,
       occurredAt: toIso(firstReferral?.at),
     } : null,
-    acceptedReferralAt: toIso(leadRow.accepted_referral_at),
-    firstInboundAt: firstInbound ? toIso(firstInbound.at) : null,
-    firstInboundLegacy: firstInbound ? firstInbound.legacy === true : false,
-    acceptedReferralCreatedLead: leadRow.accepted_referral_created_lead === true || leadRow.accepted_referral_created_lead === 't',
     hasAnyMessage: leadRow.has_any_message === true || leadRow.has_any_message === 't',
     hasInbound: Boolean(firstInbound),
     hasOutbound: Boolean(firstOutbound),
