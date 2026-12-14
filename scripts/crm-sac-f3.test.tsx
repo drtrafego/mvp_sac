@@ -157,38 +157,25 @@ test('Pipeline cresce no main com snap horizontal no celular e alvos de arrastar
   assert.match(read('src/app/(dashboard)/layout.tsx'), /'flex-1 min-h-0 overflow-y-auto/)
 })
 
-test('[A] diálogo do Kanban: abas, Empresa e Observações gravadas, Fonte sem inventar "Meta Ads", origem só ao abrir Rastreio/Histórico', () => {
+test('[A] diálogo do Kanban abre o Histórico pelo selo e usa a origem compartilhada ao abrir', () => {
   const src = read('src/components/pipeline/kanban-board.tsx')
-  for (const tab of ['dados', 'rastreio', 'historico']) assert.ok(src.includes(`data-testid={\`lead-dialog-tab-\${tab}\`}`) || src.includes(`['${tab}',`), tab)
-  assert.match(src, /\['dados', 'Dados do contato'\], \['rastreio', 'Rastreio'\], \['historico', 'Histórico'\]/)
-  // Fatia 3.1: o formulário vem de kanban-card-save (Empresa e Observações incluídas; Fonte vazia não vira "Meta Ads").
+  assert.match(src, /onOpenHistory=\{\(\) => openEditModal\(lead, 'historico'\)\}/)
+  assert.match(src, /tab === 'rastreio' \? 'detalhes' : tab/)
+  assert.match(src, /<LeadDialogSections [^>]*leadId=\{selectedLead.id\} initialTab=\{initialDialogTab\}/)
+  assert.match(src, /<form onSubmit=\{handleSaveModal\}[\s\S]*<LeadDialogOrigin state=\{origin\}>/)
+  const sections = read('src/components/leads/lead-dialog-sections.tsx')
+  assert.equal(sections.match(/useLeadOrigin\(leadId\)/g)?.length, 1)
+  assert.match(sections, /<Tabs.Panel value="detalhes" keepMounted/)
   const save = read('src/components/pipeline/kanban-card-save.ts')
   assert.match(save, /'company', 'notes'/)
   assert.match(save, /trackingSource: lead\.trackingSource \|\| ''/)
   assert.doesNotMatch(src + save, /(setModalTrackingSource\(|trackingSource: )lead\.trackingSource \|\| 'Meta Ads'|useState<string>\('Meta Ads'\)/)
-  assert.match(src, /\{originRequested && \(/)
-  assert.match(src, /<LeadDialogOrigin leadId=\{selectedLead\.id\}/)
-  assert.equal(src.match(/<LeadDialogOrigin /g)?.length, 1, 'uma busca compartilhada por Rastreio e Histórico')
+  assert.match(save, /company: row\.company \?\? null,\n\s+notes: row\.notes \?\? null,/)
   const tools = read('src/components/pipeline/lead-card-tools.tsx')
-  // O resumo do selo usa a origem da fatia 1 (regra de evidência), nunca adName/metaAdId cru do card.
   assert.doesNotMatch(tools, /lead\.adName|metaAdId/)
-  // Uma busca por abertura; erro anterior busca de novo (fatia 3.1).
   assert.match(tools, /if \(!state \|\| !state\.details \|\| state\.error\) await load\(\)/)
   const page = read('src/app/(dashboard)/pipeline/page.tsx')
   assert.match(page, /rawLeads\.map\(lead => kanbanLeadFromRow\(\{ \.\.\.lead, adOrigin: adOrigins\.get\(lead\.id\) \}\)\)/)
-  assert.match(save, /company: row\.company \?\? null,\n\s+notes: row\.notes \?\? null,/)
-})
-
-test('[A] Rastreio só com linhas da origem confirmada; Histórico reaproveita LeadOriginView', async () => {
-  const { pickRows, TRACKING_KEYS, LeadDialogOrigin } = await import('../src/components/pipeline/lead-card-tools')
-  const details = { leadId: 1, timeline: [], timelineTruncated: false, origin: { kind: 'ctwa', title: 'Anúncio', paid: true, confirmedAdName: 'A', notes: [], rows: [
-    { key: 'platform', label: 'Plataforma', value: 'SAC' }, { key: 'ad', label: 'Anúncio', value: 'A' }, { key: 'utms', label: 'UTMs', value: 'utm_source=x' }, { key: 'created', label: 'Entrada', value: 'ontem' },
-  ] } }
-  assert.deepEqual(pickRows(details as never, TRACKING_KEYS).map(r => r.key), ['ad', 'utms', 'platform'])
-  assert.deepEqual(pickRows({ origin: {} } as never, TRACKING_KEYS), [], 'formato inesperado não derruba')
-  assert.deepEqual(pickRows(null, TRACKING_KEYS), [])
-  const html = renderToStaticMarkup(<LeadDialogOrigin leadId={1} tab="rastreio" />)
-  assert.match(html, /Carregando rastreio/)
 })
 
 test('[B] Leads: cabeçalhos clicáveis com aria-sort, ordem enviada ao servidor e Copiar telefone na linha', () => {

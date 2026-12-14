@@ -1,16 +1,13 @@
 'use client'
 
-// Ferramentas do card e do diálogo do Kanban (fatia 3: "essa parte dos cards,
-// copiar a parte do histórico lá do CRM"). Reaproveita a origem da fatia 1
-// (/api/inbox/[leadId]/origin): o anúncio só aparece quando a regra de
-// evidência da fatia 1 confirmou, nunca direto das colunas do lead.
+// Ferramentas do card do Kanban. O selo usa a origem confirmada pelo SAC.
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { Loader2, Megaphone, MessageSquareText } from 'lucide-react'
 import { cn } from '@/lib/utils'
 export { CopyButton, copyToClipboard, phoneForCopy } from '@/components/shared/copy-button'
-import { CreativeMediaPreview, fetchLeadOrigin, useLeadOrigin, LeadOriginView } from '@/components/inbox/LeadOrigin'
+import { fetchLeadOrigin } from '@/components/inbox/LeadOrigin'
 import type { LeadOriginDetails, LeadOriginRow } from '@/lib/lead-origin-details'
 
 export function OpenConversationLink({ leadId, compact = false }: { leadId: number; compact?: boolean }) {
@@ -34,10 +31,8 @@ export function OpenConversationLink({ leadId, compact = false }: { leadId: numb
 
 /** Linhas do anúncio que o selo do card resume (na ordem). */
 const AD_SUMMARY_KEYS = ['ad', 'campaign', 'adset', 'headline', 'ad_body', 'source_url']
-/** Linhas do Rastreio (só leitura, vindas da integração). */
-export const TRACKING_KEYS = ['campaign', 'adset', 'ad', 'headline', 'ad_body', 'source_url', 'placement', 'form_name', 'form', 'leadgen', 'landing', 'referrer', 'utms', 'gclid', 'platform', 'channel']
 
-export function pickRows(details: LeadOriginDetails | null | undefined, keys: string[]): LeadOriginRow[] {
+function pickRows(details: LeadOriginDetails | null | undefined, keys: string[]): LeadOriginRow[] {
   const rows = Array.isArray(details?.origin?.rows) ? details.origin.rows : []
   return keys.flatMap(key => rows.filter(row => row && row.key === key))
 }
@@ -158,51 +153,5 @@ export function LeadOriginBadgeButton({ leadId, children, onOpenHistory }: { lea
         document.body,
       )}
     </div>
-  )
-}
-
-/**
- * Rastreio e Histórico do diálogo do Kanban: UMA busca por abertura de diálogo
- * (montado só quando a pessoa abre uma dessas abas), compartilhada pelas duas.
- */
-export function LeadDialogOrigin({ leadId, tab }: { leadId: number; tab: 'rastreio' | 'historico' }) {
-  const origin = useLeadOrigin(leadId)
-  if (tab === 'historico') {
-    return <LeadOriginView details={origin.details} loading={origin.loading} error={origin.error} onRetry={origin.retry} />
-  }
-  const rows = pickRows(origin.details, TRACKING_KEYS)
-  return (
-    <section aria-label="Rastreio da origem" data-testid="lead-tracking" className="space-y-2">
-      {origin.loading && !origin.details ? (
-        <p className="flex items-center gap-1.5 text-micro text-fg-subtle"><Loader2 size={12} className="animate-spin" /> Carregando rastreio...</p>
-      ) : origin.error && !origin.details ? (
-        <p className="text-micro text-fg-subtle">{origin.error} <button type="button" onClick={origin.retry} className="font-semibold text-brand-ink underline cursor-pointer">Tentar de novo</button></p>
-      ) : (
-        <>
-          {origin.details?.origin?.title && <p className="text-body font-semibold text-fg">{origin.details.origin.title}</p>}
-          {origin.details?.origin?.creativeMedia && (
-            <div className="max-w-xs">
-              <CreativeMediaPreview media={origin.details.origin.creativeMedia} />
-            </div>
-          )}
-          {rows.length ? (
-            <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {rows.map(row => (
-                <div key={row.key} className="rounded-lg border border-line-subtle bg-surface-inset px-3 py-2">
-                  <dt className="text-[10px] font-bold uppercase tracking-wider text-fg-faint">{row.label}</dt>
-                  <dd className="break-words text-micro text-fg">
-                    {row.href ? <a href={row.href} target="_blank" rel="noopener noreferrer" className="text-brand-ink underline">{row.value}</a> : row.value}
-                  </dd>
-                  {row.hint && <p className="mt-0.5 text-[10px] text-fg-subtle">{row.hint}</p>}
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className="text-micro text-fg-subtle">Nenhum dado de campanha, anúncio, página ou UTM registrado para este lead.</p>
-          )}
-          <p className="text-[10px] text-fg-subtle">Campanha, anúncio, criativo, página e UTMs vêm da integração e ficam só para leitura. O anúncio só aparece quando a origem foi confirmada.</p>
-        </>
-      )}
-    </section>
   )
 }

@@ -28,10 +28,12 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { LeadAdOriginLines } from '@/components/leads/lead-ad-origin'
+import { LeadDialogOrigin, LeadDialogSections, type LeadDialogTab } from '@/components/leads/lead-dialog-sections'
+import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import type { LeadAdOrigin } from '@/lib/lead-origin-details'
 import { followupDayKey, formatFollowUpLocal, isFollowUpOverdue, isFollowUpToday } from '@/lib/sac-followup-date'
 import { savePipelineColumns } from './pipeline-column-save'
-import { CopyButton, LeadDialogOrigin, LeadOriginBadgeButton, OpenConversationLink, phoneForCopy } from './lead-card-tools'
+import { CopyButton, LeadOriginBadgeButton, OpenConversationLink, phoneForCopy } from './lead-card-tools'
 import { KANBAN_CONFLICT_MESSAGE, applyKanbanEdits, kanbanDirtyFields, kanbanFormFromLead, kanbanLeadFromRow, kanbanPatchBody, rebaseKanbanForm, type KanbanForm } from './kanban-card-save'
 
 const subscribeHydration = () => () => {}
@@ -75,8 +77,6 @@ export interface KanbanLead {
   /** Versão do card (recovery_leads.context_version) enviada em toda gravação. */
   contextVersion?: number | null
 }
-
-type LeadDialogTab = 'dados' | 'rastreio' | 'historico'
 
 export interface KanbanStage {
   id: string
@@ -277,10 +277,7 @@ export function KanbanBoard({
   const [modalCompany, setModalCompany] = useState<string>('')
   const [modalJobTitle, setModalJobTitle] = useState<string>('')
   const [modalNotes, setModalNotes] = useState<string>('')
-  // Abas do diálogo. Rastreio e Histórico buscam a origem (fatia 1) só quando
-  // uma delas é aberta pela primeira vez, uma vez por abertura do diálogo.
-  const [dialogTab, setDialogTab] = useState<LeadDialogTab>('dados')
-  const [originRequested, setOriginRequested] = useState(false)
+  const [initialDialogTab, setInitialDialogTab] = useState<LeadDialogTab>('detalhes')
   const [isSaving, setIsSaving] = useState(false)
   const [savedToast, setSavedToast] = useState<string | null>(null)
   // Formulário como estava ao abrir o card: só o que mudar em relação a ele é enviado.
@@ -538,10 +535,9 @@ export function KanbanBoard({
     stage: modalStage, followUpDate: modalFollowUpDate, followUpTime: modalFollowUpTime, followUpNote: modalFollowUpNote, responsibleAgent: modalResponsibleAgent,
   })
 
-  const openEditModal = (lead: KanbanLead, tab: LeadDialogTab = 'dados') => {
+  const openEditModal = (lead: KanbanLead, tab: LeadDialogTab | 'rastreio' = 'detalhes') => {
     setSelectedLead(lead)
-    setDialogTab(tab)
-    setOriginRequested(tab !== 'dados')
+    setInitialDialogTab(tab === 'rastreio' ? 'detalhes' : tab)
     const form = kanbanFormFromLead(lead)
     setDialogConflict(false)
     setModalOriginal(form)
@@ -836,7 +832,7 @@ export function KanbanBoard({
                       {/* Selos de Origem, Canal e Agente */}
                       <div className="flex items-center justify-between gap-1 flex-wrap">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <LeadOriginBadgeButton leadId={lead.id} onOpenHistory={() => openEditModal(lead, 'rastreio')}>
+                          <LeadOriginBadgeButton leadId={lead.id} onOpenHistory={() => openEditModal(lead, 'historico')}>
                             {getLeadOriginBadge(lead)}
                           </LeadOriginBadgeButton>
                           {lead.responsibleAgent && (
@@ -970,371 +966,339 @@ export function KanbanBoard({
         </div>
       </div>
 
-      {/* MODAL DE EDIÇÃO 100% COMPLETO E EDITÁVEL DO LEAD */}
-      {mounted &&
-        selectedLead &&
-        createPortal(
-          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150">
-            <div className="bg-surface-panel border border-line-subtle rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-              {/* Topo do Modal */}
-              <div className="p-4 sm:p-5 border-b border-line-subtle flex items-center justify-between bg-surface-raised/50">
-                <div className="min-w-0 pr-2">
-                  <p className="text-[11px] uppercase tracking-wider text-brand-ink font-bold">Editar Lead no Funil</p>
-                  <h3 className="text-h3 text-fg font-bold truncate mt-0.5">{selectedLead.name || 'Contato'}</h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedLead(null)}
-                  aria-label="Fechar"
-                  className="p-1.5 text-fg-subtle hover:text-fg hover:bg-surface-inset rounded-lg transition-colors cursor-pointer"
-                >
-                  <X size={18} />
-                </button>
+      {mounted && selectedLead && (
+        <Dialog open disablePointerDismissal onOpenChange={open => { if (!open && !isSaving) setSelectedLead(null) }}>
+          <DialogContent showCloseButton={false} className="z-[9999] flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl bg-surface-panel p-0 sm:max-w-xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-line-subtle bg-surface-raised/50 p-4 sm:p-5">
+              <div className="min-w-0 pr-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-brand-ink">Editar Lead no Funil</p>
+                <DialogTitle className="mt-0.5 truncate text-h3 font-bold text-fg">{selectedLead.name || 'Contato'}</DialogTitle>
               </div>
+              <DialogClose
+                aria-label="Fechar"
+                className="cursor-pointer rounded-lg p-1.5 text-fg-subtle transition-colors hover:bg-surface-inset hover:text-fg"
+              >
+                <X size={18} />
+              </DialogClose>
+            </div>
 
-              {/* Abas do diálogo (CRM antigo): Dados do contato, Rastreio e Histórico */}
-              <div role="tablist" aria-label="Seções do lead" className="flex shrink-0 gap-1 border-b border-line-subtle bg-surface-raised/30 px-3 py-2">
-                {([['dados', 'Dados do contato'], ['rastreio', 'Rastreio'], ['historico', 'Histórico']] as const).map(([tab, label]) => (
-                  <button
-                    key={tab}
-                    type="button"
-                    role="tab"
-                    aria-selected={dialogTab === tab}
-                    data-testid={`lead-dialog-tab-${tab}`}
-                    onClick={() => { setDialogTab(tab); if (tab !== 'dados') setOriginRequested(true) }}
-                    className={cn(
-                      'min-h-9 flex-1 rounded-lg px-2 text-[12px] font-bold transition-colors cursor-pointer',
-                      dialogTab === tab ? 'bg-brand-glow text-brand-ink border border-brand-solid/30' : 'text-fg-subtle hover:text-fg hover:bg-surface-inset'
+            <LeadDialogSections key={selectedLead.id} leadId={selectedLead.id} initialTab={initialDialogTab}>
+              {origin => (
+                <form onSubmit={handleSaveModal} className="flex min-h-0 flex-1 flex-col">
+                  <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 scroll-thin sm:p-5">
+                    {dialogConflict && (
+                      <div role="alert" data-testid="kanban-conflict" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] font-medium text-amber-800 dark:text-amber-200">
+                        {KANBAN_CONFLICT_MESSAGE}
+                      </div>
                     )}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+                    {/* Linha 1: Nome e Telefone */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
+                          <User size={12} className="text-fg-subtle" />
+                          Nome do Contato
+                          <CopyButton compact value={modalName} label="Copiar nome" className="ml-auto -my-2" />
+                        </label>
+                        <input
+                          type="text"
+                          value={modalName}
+                          onChange={(e) => setModalName(e.target.value)}
+                          placeholder="Nome completo..."
+                          className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
+                        />
+                      </div>
 
-              {/* Formulário com todos os campos 100% editáveis */}
-              <form onSubmit={handleSaveModal} className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 scroll-thin">
-                {dialogConflict && (
-                  <div role="alert" data-testid="kanban-conflict" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] font-medium text-amber-800 dark:text-amber-200">
-                    {KANBAN_CONFLICT_MESSAGE}
+                      <div>
+                        <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
+                          <Phone size={12} className="text-fg-subtle" />
+                          Telefone / WhatsApp
+                          <CopyButton compact value={phoneForCopy(modalPhone)} label="Copiar WhatsApp" className="ml-auto -my-2" />
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={modalPhone}
+                          onChange={(e) => setModalPhone(e.target.value)}
+                          placeholder="5575999999999"
+                          className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid font-mono text-[13px]"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Linha 2: Empresa, Cargo e E-mail (a Origem foi para a aba Rastreio) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="kanban-lead-company" className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
+                          <Building2 size={12} className="text-fg-subtle" />
+                          Empresa
+                        </label>
+                        <input
+                          id="kanban-lead-company"
+                          type="text"
+                          maxLength={200}
+                          value={modalCompany}
+                          onChange={(e) => setModalCompany(e.target.value)}
+                          placeholder="Empresa do contato"
+                          className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="kanban-lead-job-title" className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
+                          <Briefcase size={12} className="text-fg-subtle" />
+                          Cargo
+                        </label>
+                        <input
+                          id="kanban-lead-job-title"
+                          type="text"
+                          maxLength={120}
+                          value={modalJobTitle}
+                          onChange={(e) => setModalJobTitle(e.target.value)}
+                          placeholder="Ex: Diretor Comercial"
+                          className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
+                          <Mail size={12} className="text-fg-subtle" />
+                          E-mail (opcional)
+                          <CopyButton compact value={modalEmail} label="Copiar e-mail" className="ml-auto -my-2" />
+                        </label>
+                        <input
+                          type="email"
+                          value={modalEmail}
+                          onChange={(e) => setModalEmail(e.target.value)}
+                          placeholder="contato@exemplo.com"
+                          className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Linha 3: Valor e Produto/Interesse */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
+                          <DollarSign size={12} className="text-emerald-400" />
+                          Valor Previsto / Fechamento (R$)
+                        </label>
+                        <input
+                          type="text"
+                          value={modalProductValue}
+                          onChange={(e) => setModalProductValue(e.target.value)}
+                          placeholder="Ex: 450,00"
+                          className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid font-mono font-bold text-emerald-400"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
+                          <ShoppingBag size={12} className="text-fg-subtle" />
+                          Produto / Interesse
+                        </label>
+                        <input
+                          type="text"
+                          value={modalProductName}
+                          onChange={(e) => setModalProductName(e.target.value)}
+                          placeholder="Ex: Consulta Dermatológica..."
+                          className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Linha 4: Etapa do CRM */}
+                    <div>
+                      <label className="block text-micro font-bold text-fg mb-1">
+                        Etapa do CRM
+                      </label>
+                      <select
+                        value={modalStage}
+                        onChange={(e) => setModalStage(e.target.value)}
+                        className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid cursor-pointer"
+                      >
+                        {stages.map((st) => (
+                          <option key={st.id} value={st.id} className="bg-surface-panel text-fg">
+                            {st.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Bloco de Follow-up / Lembrete de Retorno com Atalhos */}
+                    <div className="p-3.5 bg-blue-500/5 border border-blue-500/20 rounded-xl space-y-3">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <span className="text-micro font-bold text-blue-400 flex items-center gap-1.5 uppercase tracking-wider">
+                          <Clock size={13} />
+                          Lembrete de Retorno (Follow-up)
+                        </span>
+                        {modalFollowUpDate && (
+                          <button
+                            type="button"
+                            onClick={() => { setModalFollowUpDate(''); setModalFollowUpTime('') }}
+                            className="text-[11px] text-red-400 hover:underline cursor-pointer"
+                          >
+                            Limpar lembrete
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Atalhos Rápidos */}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] text-fg-subtle">Atalhos:</span>
+                        <button
+                          type="button"
+                          onClick={() => setFollowUpShortcut(0)}
+                          className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-surface-raised hover:bg-surface-inset border border-line-subtle text-fg cursor-pointer transition-colors"
+                        >
+                          Hoje
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFollowUpShortcut(1)}
+                          className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-surface-raised hover:bg-surface-inset border border-line-subtle text-fg cursor-pointer transition-colors"
+                        >
+                          Amanhã
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFollowUpShortcut(3)}
+                          className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-surface-raised hover:bg-surface-inset border border-line-subtle text-fg cursor-pointer transition-colors"
+                        >
+                          Em 3 dias
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFollowUpShortcut(7)}
+                          className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-surface-raised hover:bg-surface-inset border border-line-subtle text-fg cursor-pointer transition-colors"
+                        >
+                          Próxima semana
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFollowUpShortcut(15)}
+                          className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-surface-raised hover:bg-surface-inset border border-line-subtle text-fg cursor-pointer transition-colors"
+                        >
+                          Em 15 dias
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label htmlFor="kanban-followup-date" className="block text-[11px] font-bold text-fg mb-1">
+                            Data agendada:
+                          </label>
+                          <input
+                            id="kanban-followup-date"
+                            type="date"
+                            value={modalFollowUpDate}
+                            onChange={(e) => {
+                              setModalFollowUpDate(e.target.value)
+                              if (!e.target.value) setModalFollowUpTime('')
+                            }}
+                            className="w-full bg-surface-base border border-line-subtle rounded-xl px-3 py-1.5 text-body text-fg focus:outline-none focus:border-brand-solid"
+                          />
+                        </div>
+
+                        <div>
+                          <label htmlFor="kanban-followup-time" className="block text-[11px] font-bold text-fg mb-1">
+                            Horário (opcional):
+                          </label>
+                          <input
+                            id="kanban-followup-time"
+                            type="time"
+                            value={modalFollowUpTime}
+                            disabled={!modalFollowUpDate}
+                            onChange={(e) => setModalFollowUpTime(e.target.value)}
+                            className="w-full bg-surface-base border border-line-subtle rounded-xl px-3 py-1.5 text-body text-fg focus:outline-none focus:border-brand-solid disabled:opacity-50"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label htmlFor="kanban-followup-note" className="block text-[11px] font-bold text-fg mb-1">
+                          Motivo do retorno:
+                        </label>
+                        <input
+                          id="kanban-followup-note"
+                          type="text"
+                          value={modalFollowUpNote}
+                          onChange={(e) => setModalFollowUpNote(e.target.value)}
+                          placeholder="Ex: Ligar para confirmar procedimento..."
+                          className="w-full bg-surface-base border border-line-subtle rounded-xl px-3 py-1.5 text-body text-fg focus:outline-none focus:border-brand-solid placeholder:text-fg-faint"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Observações */}
+                    <div>
+                      <label htmlFor="kanban-lead-notes" className="block text-micro font-bold text-fg mb-1">Observações</label>
+                      <textarea
+                        id="kanban-lead-notes"
+                        rows={3}
+                        maxLength={5000}
+                        value={modalNotes}
+                        onChange={(e) => setModalNotes(e.target.value)}
+                        placeholder="Anotações sobre o contato..."
+                        className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid placeholder:text-fg-faint"
+                      />
+                    </div>
+                    <LeadDialogOrigin state={origin}>
+                      <div>
+                        <label htmlFor="kanban-lead-source" className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
+                          <Megaphone size={12} className="text-fg-subtle" />
+                          Fonte
+                        </label>
+                        <input
+                          id="kanban-lead-source"
+                          type="text"
+                          value={modalTrackingSource}
+                          onChange={(e) => setModalTrackingSource(e.target.value)}
+                          placeholder="Ex: meta_ads, google_ads, instagram..."
+                          className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
+                        />
+                      </div>
+                    </LeadDialogOrigin>
                   </div>
-                )}
-                {dialogTab === 'dados' && (<>
-                {/* Linha 1: Nome e Telefone */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
-                      <User size={12} className="text-fg-subtle" />
-                      Nome do Contato
-                      <CopyButton compact value={modalName} label="Copiar nome" className="ml-auto -my-2" />
-                    </label>
-                    <input
-                      type="text"
-                      value={modalName}
-                      onChange={(e) => setModalName(e.target.value)}
-                      placeholder="Nome completo..."
-                      className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
-                    />
-                  </div>
 
-                  <div>
-                    <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
-                      <Phone size={12} className="text-fg-subtle" />
-                      Telefone / WhatsApp
-                      <CopyButton compact value={phoneForCopy(modalPhone)} label="Copiar WhatsApp" className="ml-auto -my-2" />
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={modalPhone}
-                      onChange={(e) => setModalPhone(e.target.value)}
-                      placeholder="5575999999999"
-                      className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid font-mono text-[13px]"
-                    />
-                  </div>
-                </div>
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line-subtle bg-surface-panel px-4 py-3 sm:px-5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <OpenConversationLink leadId={selectedLead.id} />
+                      {phoneForCopy(modalPhone) && (
+                        <a
+                          href={`https://wa.me/${phoneForCopy(modalPhone)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-[12px] text-emerald-400 hover:text-emerald-300 font-bold px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 transition-colors"
+                        >
+                          <MessageSquare size={14} />
+                          Abrir WhatsApp
+                        </a>
+                      )}
+                    </div>
 
-                {/* Linha 2: Empresa, Cargo e E-mail (a Origem foi para a aba Rastreio) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="kanban-lead-company" className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
-                      <Building2 size={12} className="text-fg-subtle" />
-                      Empresa
-                    </label>
-                    <input
-                      id="kanban-lead-company"
-                      type="text"
-                      maxLength={200}
-                      value={modalCompany}
-                      onChange={(e) => setModalCompany(e.target.value)}
-                      placeholder="Empresa do contato"
-                      className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="kanban-lead-job-title" className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
-                      <Briefcase size={12} className="text-fg-subtle" />
-                      Cargo
-                    </label>
-                    <input
-                      id="kanban-lead-job-title"
-                      type="text"
-                      maxLength={120}
-                      value={modalJobTitle}
-                      onChange={(e) => setModalJobTitle(e.target.value)}
-                      placeholder="Ex: Diretor Comercial"
-                      className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
-                      <Mail size={12} className="text-fg-subtle" />
-                      E-mail (opcional)
-                      <CopyButton compact value={modalEmail} label="Copiar e-mail" className="ml-auto -my-2" />
-                    </label>
-                    <input
-                      type="email"
-                      value={modalEmail}
-                      onChange={(e) => setModalEmail(e.target.value)}
-                      placeholder="contato@exemplo.com"
-                      className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
-                    />
-                  </div>
-                </div>
-
-                {/* Linha 3: Valor e Produto/Interesse */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
-                      <DollarSign size={12} className="text-emerald-400" />
-                      Valor Previsto / Fechamento (R$)
-                    </label>
-                    <input
-                      type="text"
-                      value={modalProductValue}
-                      onChange={(e) => setModalProductValue(e.target.value)}
-                      placeholder="Ex: 450,00"
-                      className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid font-mono font-bold text-emerald-400"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
-                      <ShoppingBag size={12} className="text-fg-subtle" />
-                      Produto / Interesse
-                    </label>
-                    <input
-                      type="text"
-                      value={modalProductName}
-                      onChange={(e) => setModalProductName(e.target.value)}
-                      placeholder="Ex: Consulta Dermatológica..."
-                      className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
-                    />
-                  </div>
-                </div>
-
-                {/* Linha 4: Etapa do CRM */}
-                <div>
-                  <label className="block text-micro font-bold text-fg mb-1">
-                    Etapa do CRM
-                  </label>
-                  <select
-                    value={modalStage}
-                    onChange={(e) => setModalStage(e.target.value)}
-                    className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid cursor-pointer"
-                  >
-                    {stages.map((st) => (
-                      <option key={st.id} value={st.id} className="bg-surface-panel text-fg">
-                        {st.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Bloco de Follow-up / Lembrete de Retorno com Atalhos */}
-                <div className="p-3.5 bg-blue-500/5 border border-blue-500/20 rounded-xl space-y-3">
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <span className="text-micro font-bold text-blue-400 flex items-center gap-1.5 uppercase tracking-wider">
-                      <Clock size={13} />
-                      Lembrete de Retorno (Follow-up)
-                    </span>
-                    {modalFollowUpDate && (
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => { setModalFollowUpDate(''); setModalFollowUpTime('') }}
-                        className="text-[11px] text-red-400 hover:underline cursor-pointer"
+                        onClick={() => setSelectedLead(null)}
+                        className="px-4 py-2 rounded-xl text-body font-medium text-fg-subtle hover:bg-surface-inset transition-colors cursor-pointer"
                       >
-                        Limpar lembrete
+                        Cancelar
                       </button>
-                    )}
-                  </div>
-
-                  {/* Atalhos Rápidos */}
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[11px] text-fg-subtle">Atalhos:</span>
-                    <button
-                      type="button"
-                      onClick={() => setFollowUpShortcut(0)}
-                      className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-surface-raised hover:bg-surface-inset border border-line-subtle text-fg cursor-pointer transition-colors"
-                    >
-                      Hoje
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFollowUpShortcut(1)}
-                      className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-surface-raised hover:bg-surface-inset border border-line-subtle text-fg cursor-pointer transition-colors"
-                    >
-                      Amanhã
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFollowUpShortcut(3)}
-                      className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-surface-raised hover:bg-surface-inset border border-line-subtle text-fg cursor-pointer transition-colors"
-                    >
-                      Em 3 dias
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFollowUpShortcut(7)}
-                      className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-surface-raised hover:bg-surface-inset border border-line-subtle text-fg cursor-pointer transition-colors"
-                    >
-                      Próxima semana
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFollowUpShortcut(15)}
-                      className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-surface-raised hover:bg-surface-inset border border-line-subtle text-fg cursor-pointer transition-colors"
-                    >
-                      Em 15 dias
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label htmlFor="kanban-followup-date" className="block text-[11px] font-bold text-fg mb-1">
-                        Data agendada:
-                      </label>
-                      <input
-                        id="kanban-followup-date"
-                        type="date"
-                        value={modalFollowUpDate}
-                        onChange={(e) => {
-                          setModalFollowUpDate(e.target.value)
-                          if (!e.target.value) setModalFollowUpTime('')
-                        }}
-                        className="w-full bg-surface-base border border-line-subtle rounded-xl px-3 py-1.5 text-body text-fg focus:outline-none focus:border-brand-solid"
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="kanban-followup-time" className="block text-[11px] font-bold text-fg mb-1">
-                        Horário (opcional):
-                      </label>
-                      <input
-                        id="kanban-followup-time"
-                        type="time"
-                        value={modalFollowUpTime}
-                        disabled={!modalFollowUpDate}
-                        onChange={(e) => setModalFollowUpTime(e.target.value)}
-                        className="w-full bg-surface-base border border-line-subtle rounded-xl px-3 py-1.5 text-body text-fg focus:outline-none focus:border-brand-solid disabled:opacity-50"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label htmlFor="kanban-followup-note" className="block text-[11px] font-bold text-fg mb-1">
-                      Motivo do retorno:
-                    </label>
-                    <input
-                      id="kanban-followup-note"
-                      type="text"
-                      value={modalFollowUpNote}
-                      onChange={(e) => setModalFollowUpNote(e.target.value)}
-                      placeholder="Ex: Ligar para confirmar procedimento..."
-                      className="w-full bg-surface-base border border-line-subtle rounded-xl px-3 py-1.5 text-body text-fg focus:outline-none focus:border-brand-solid placeholder:text-fg-faint"
-                    />
-                  </div>
-                </div>
-
-                {/* Observações */}
-                <div>
-                  <label htmlFor="kanban-lead-notes" className="block text-micro font-bold text-fg mb-1">Observações</label>
-                  <textarea
-                    id="kanban-lead-notes"
-                    rows={3}
-                    maxLength={5000}
-                    value={modalNotes}
-                    onChange={(e) => setModalNotes(e.target.value)}
-                    placeholder="Anotações sobre o contato..."
-                    className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid placeholder:text-fg-faint"
-                  />
-                </div>
-                </>)}
-
-                {dialogTab === 'rastreio' && (
-                  <div>
-                    <label htmlFor="kanban-lead-source" className="block text-micro font-bold text-fg mb-1 flex items-center gap-1">
-                      <Megaphone size={12} className="text-fg-subtle" />
-                      Fonte (origem gravada, editável)
-                    </label>
-                    <input
-                      id="kanban-lead-source"
-                      type="text"
-                      value={modalTrackingSource}
-                      onChange={(e) => setModalTrackingSource(e.target.value)}
-                      placeholder="Ex: meta_ads, google_ads, instagram..."
-                      className="w-full bg-surface-inset border border-line-subtle rounded-xl px-3 py-2 text-body text-fg focus:outline-none focus:border-brand-solid"
-                    />
-                  </div>
-                )}
-                {/* Montado na primeira abertura de Rastreio/Histórico e mantido até fechar o diálogo: uma busca só. */}
-                {originRequested && (
-                  <div className={dialogTab === 'dados' ? 'hidden' : undefined}>
-                    <LeadDialogOrigin leadId={selectedLead.id} tab={dialogTab === 'historico' ? 'historico' : 'rastreio'} />
-                  </div>
-                )}
-
-                {/* Rodapé com Ações: Abrir conversa, Abrir WhatsApp, Cancelar, Salvar */}
-                <div className="pt-3 border-t border-line-subtle flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <OpenConversationLink leadId={selectedLead.id} />
-                    {phoneForCopy(modalPhone) && (
-                      <a
-                        href={`https://wa.me/${phoneForCopy(modalPhone)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-[12px] text-emerald-400 hover:text-emerald-300 font-bold px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 transition-colors"
+                      <button
+                        type="submit"
+                        disabled={isSaving}
+                        className="px-5 py-2 rounded-xl text-body font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-all disabled:opacity-50 cursor-pointer shadow-md"
                       >
-                        <MessageSquare size={14} />
-                        Abrir WhatsApp
-                      </a>
-                    )}
+                        {isSaving ? 'Salvando...' : 'Salvar Alterações'}
+                      </button>
+                    </div>
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedLead(null)}
-                      className="px-4 py-2 rounded-xl text-body font-medium text-fg-subtle hover:bg-surface-inset transition-colors cursor-pointer"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isSaving}
-                      className="px-5 py-2 rounded-xl text-body font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-all disabled:opacity-50 cursor-pointer shadow-md"
-                    >
-                      {isSaving ? 'Salvando...' : 'Salvar Alterações'}
-                    </button>
-                  </div>
-                </div>
-              </form>
-            </div>
-          </div>,
-          document.body
-        )}
+                </form>
+              )}
+            </LeadDialogSections>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* MODAL DE CRIAÇÃO DE NOVA ETAPA */}
       {mounted &&

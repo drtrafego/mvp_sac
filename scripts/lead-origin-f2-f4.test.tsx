@@ -11,7 +11,7 @@ import {
   LeadOriginView,
   isLeadOriginDetails,
 } from '../src/components/inbox/LeadOrigin'
-import { TRACKING_KEYS, pickRows } from '../src/components/pipeline/lead-card-tools'
+import { LeadDialogOrigin } from '../src/components/leads/lead-dialog-sections'
 import {
   buildLeadOriginSummary,
   buildLeadTimeline,
@@ -516,9 +516,7 @@ test('[5] LeadOriginView exibe miniatura segura, respostas em data-testid="lead-
   assert.match(originSrc, /Miniatura expirada na Meta; use o link do Gerenciador ou do post/)
 })
 
-test('[6] lead-card-tools inclui form_name e leadgen em TRACKING_KEYS e renderiza miniatura na aba Rastreio', () => {
-  assert.ok(TRACKING_KEYS.includes('form_name'))
-  assert.ok(TRACKING_KEYS.includes('leadgen'))
+test('[6] bloco Rastreio mostra o formulário e os dados do criativo', () => {
   const sample: LeadOriginDetails = {
     leadId: 9,
     timeline: [],
@@ -528,7 +526,7 @@ test('[6] lead-card-tools inclui form_name e leadgen em TRACKING_KEYS e renderiz
       title: 'Formulário de anúncio do Meta (Lead Ads)',
       paid: true,
       confirmedAdName: null,
-      creativeMedia: null,
+      creativeMedia: { mediaType: 'image', thumbnailUrl: 'https://scontent.xx.fbcdn.net/creative.jpg' },
       notes: [],
       rows: [
         { key: 'form_name', label: 'Formulário', value: 'Diagnóstico Comercial' },
@@ -537,7 +535,9 @@ test('[6] lead-card-tools inclui form_name e leadgen em TRACKING_KEYS e renderiz
       ],
     },
   }
-  assert.deepEqual(pickRows(sample, TRACKING_KEYS).map(r => r.key), ['form_name', 'form', 'leadgen'])
-  const toolsSrc = readFileSync(new URL('../src/components/pipeline/lead-card-tools.tsx', import.meta.url), 'utf8')
-  assert.match(toolsSrc, /CreativeMediaPreview/)
+  const html = renderToStaticMarkup(<LeadDialogOrigin state={{ details: sample, loading: false, error: null, retry() {} }} />)
+  assert.match(html, /data-testid="lead-tracking"/)
+  for (const label of ['Diagnóstico Comercial', '998877', '55443322', 'Imagem do criativo do anúncio']) {
+    assert.ok(html.includes(label), label)
+  }
 })

@@ -20,14 +20,16 @@ import {
   Edit,
   Trash2,
   Briefcase,
+  X,
 } from "lucide-react"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SOURCE_OPTIONS } from "./AddLeadModal"
 import { LeadTagsField } from "./LeadTagsField"
+import { LeadDialogOrigin, LeadDialogSections } from "./lead-dialog-sections"
 import { normalizeTag } from "@/lib/lead-tags"
 import { followupDayKey, followupTimeKey, parseFollowUpDateTime } from "@/lib/sac-followup-date"
 import Link from "next/link"
@@ -513,19 +515,19 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
 
   return (
     <Dialog open={open} onOpenChange={handleModalOpenChange}>
-      <DialogContent className="sm:max-w-2xl md:max-w-3xl w-[96vw] bg-surface-overlay border border-line-subtle p-0 overflow-hidden shadow-2xl rounded-2xl max-h-[92vh] flex flex-col">
+      <DialogContent showCloseButton={false} className="flex max-h-[calc(100dvh-2rem)] w-[96vw] flex-col gap-0 overflow-hidden rounded-2xl border border-line-subtle bg-surface-overlay p-0 shadow-2xl sm:max-w-2xl md:max-w-3xl">
         {/* Header com ações rápidas */}
         <DialogHeader className="px-5 py-4 sm:px-6 sm:py-4.5 bg-surface-panel border-b border-line-subtle shrink-0">
-          <div className="flex items-center justify-between gap-3 pr-8">
-            <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center justify-between gap-2 pr-7 sm:gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <div className="h-10 w-10 rounded-xl bg-brand-glow border border-brand-solid/30 flex items-center justify-center text-brand-ink shrink-0">
                 <Edit size={20} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <DialogTitle className="text-base sm:text-lg text-fg font-bold leading-tight">
                   Editar Lead #{lead.id}
                 </DialogTitle>
-                <p className="text-micro text-fg-subtle mt-0.5 font-mono">
+                <p className="mt-0.5 truncate font-mono text-micro text-fg-subtle">
                   {lead.phone} {lead.name ? `• ${lead.name}` : ""}
                 </p>
               </div>
@@ -533,342 +535,352 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
 
             <Link
               href={`/inbox/${lead.id}`}
+              aria-label="Abrir no Inbox"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-raised border border-line-subtle text-micro font-semibold text-brand-ink hover:bg-surface-inset transition-colors shrink-0"
             >
               <MessageSquare size={14} />
-              <span>Abrir no Inbox</span>
-              <ExternalLink size={12} />
+              <span className="max-[400px]:sr-only">Abrir no Inbox</span>
+              <ExternalLink size={12} className="max-[400px]:hidden" />
             </Link>
           </div>
+          <DialogClose aria-label="Fechar" className="absolute right-2 top-2 cursor-pointer rounded-lg p-2 text-fg-subtle hover:bg-surface-inset hover:text-fg">
+            <X size={18} />
+          </DialogClose>
         </DialogHeader>
 
-        {/* Formulário com Scroll */}
-        <form id="edit-lead-form" onSubmit={handleSubmit} className="px-5 py-4 sm:px-6 sm:py-5 space-y-4 overflow-y-auto flex-1 overscroll-contain">
-          {error && (
-            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-micro flex items-center gap-2">
-              <AlertCircle size={15} className="shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
+        <LeadDialogSections key={lead.id} leadId={lead.id}>
+          {origin => (
+            <>
+              <form id="edit-lead-form" onSubmit={handleSubmit} className="px-5 py-4 sm:px-6 sm:py-5 min-h-0 space-y-4 overflow-y-auto flex-1 overscroll-contain">
+                {error && (
+                  <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-micro flex items-center gap-2">
+                    <AlertCircle size={15} className="shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                )}
 
-          {successMsg && (
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-micro flex items-center gap-2">
-              <CheckCircle2 size={15} className="shrink-0" />
-              <span>{successMsg}</span>
-            </div>
-          )}
+                {successMsg && (
+                  <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-micro flex items-center gap-2">
+                    <CheckCircle2 size={15} className="shrink-0" />
+                    <span>{successMsg}</span>
+                  </div>
+                )}
 
-          {/* Seção 1: Contato e Identificação */}
-          <div className="p-3.5 sm:p-4 rounded-xl bg-surface-panel border border-line-subtle space-y-3">
-            <span className="text-[11px] font-bold text-brand-ink uppercase tracking-wider block">
-              1. Dados do Contato
-            </span>
+                {/* Seção 1: Contato e Identificação */}
+                <div className="p-3.5 sm:p-4 rounded-xl bg-surface-panel border border-line-subtle space-y-3">
+                  <span className="text-[11px] font-bold text-brand-ink uppercase tracking-wider block">
+                    1. Dados do Contato
+                  </span>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5 sm:col-span-1">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <User size={13} className="text-fg-subtle" /> Nome
-                </Label>
-                <Input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Nome do cliente"
-                  className="bg-surface-inset border-line-subtle h-10 text-sm"
-                />
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5 sm:col-span-1">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <User size={13} className="text-fg-subtle" /> Nome
+                      </Label>
+                      <Input
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="Nome do cliente"
+                        className="bg-surface-inset border-line-subtle h-10 text-sm"
+                      />
+                    </div>
 
-              <div className="space-y-1.5 sm:col-span-1">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <Phone size={13} className="text-emerald-400" /> WhatsApp / Tel <span className="text-red-400">*</span>
-                </Label>
-                <Input
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="Ex: 5511999998888"
-                  className="bg-surface-inset border-line-subtle h-10 text-sm font-mono"
-                  required
-                />
-              </div>
+                    <div className="space-y-1.5 sm:col-span-1">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <Phone size={13} className="text-emerald-400" /> WhatsApp / Tel <span className="text-red-400">*</span>
+                      </Label>
+                      <Input
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="Ex: 5511999998888"
+                        className="bg-surface-inset border-line-subtle h-10 text-sm font-mono"
+                        required
+                      />
+                    </div>
 
-              <div className="space-y-1.5 sm:col-span-1">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <Mail size={13} className="text-indigo-400" /> E-mail
-                </Label>
-                <Input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="cliente@email.com"
-                  className="bg-surface-inset border-line-subtle h-10 text-sm"
-                />
-              </div>
+                    <div className="space-y-1.5 sm:col-span-1">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <Mail size={13} className="text-indigo-400" /> E-mail
+                      </Label>
+                      <Input
+                        type="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="cliente@email.com"
+                        className="bg-surface-inset border-line-subtle h-10 text-sm"
+                      />
+                    </div>
 
-              <div className="space-y-1.5 sm:col-span-1">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <Briefcase size={13} className="text-fg-subtle" /> Cargo
-                </Label>
-                <Input
-                  value={jobTitle}
-                  maxLength={120}
-                  onChange={(e) => setJobTitle(e.target.value)}
-                  placeholder="Ex: Diretor Comercial"
-                  className="bg-surface-inset border-line-subtle h-10 text-sm"
-                />
-              </div>
-            </div>
-          </div>
+                    <div className="space-y-1.5 sm:col-span-1">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <Briefcase size={13} className="text-fg-subtle" /> Cargo
+                      </Label>
+                      <Input
+                        value={jobTitle}
+                        maxLength={120}
+                        onChange={(e) => setJobTitle(e.target.value)}
+                        placeholder="Ex: Diretor Comercial"
+                        className="bg-surface-inset border-line-subtle h-10 text-sm"
+                      />
+                    </div>
+                  </div>
+                </div>
 
-          {/* Seção 2: Produto, Valor e Status Comercial */}
-          <div className="p-3.5 sm:p-4 rounded-xl bg-surface-panel border border-line-subtle space-y-3">
-            <span className="text-[11px] font-bold text-brand-ink uppercase tracking-wider block">
-              2. Venda, Produto & Status
-            </span>
+                {/* Seção 2: Produto, Valor e Status Comercial */}
+                <div className="p-3.5 sm:p-4 rounded-xl bg-surface-panel border border-line-subtle space-y-3">
+                  <span className="text-[11px] font-bold text-brand-ink uppercase tracking-wider block">
+                    2. Venda, Produto & Status
+                  </span>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <Package size={13} className="text-fg-subtle" /> Produto / Oferta
-                </Label>
-                <Input
-                  value={productName}
-                  onChange={(e) => setProductName(e.target.value)}
-                  placeholder="Ex: Mentoria VIP"
-                  className="bg-surface-inset border-line-subtle h-10 text-sm"
-                />
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1.5">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <Package size={13} className="text-fg-subtle" /> Produto / Oferta
+                      </Label>
+                      <Input
+                        value={productName}
+                        onChange={(e) => setProductName(e.target.value)}
+                        placeholder="Ex: Mentoria VIP"
+                        className="bg-surface-inset border-line-subtle h-10 text-sm"
+                      />
+                    </div>
 
-              <div className="space-y-1.5">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <DollarSign size={13} className="text-brand-ink" /> Valor (R$)
-                </Label>
-                <Input
-                  value={productValue}
-                  onChange={(e) => setProductValue(e.target.value)}
-                  placeholder="Ex: 1500,00"
-                  className="bg-surface-inset border-line-subtle h-10 text-sm font-mono"
-                />
-              </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <DollarSign size={13} className="text-brand-ink" /> Valor (R$)
+                      </Label>
+                      <Input
+                        value={productValue}
+                        onChange={(e) => setProductValue(e.target.value)}
+                        placeholder="Ex: 1500,00"
+                        className="bg-surface-inset border-line-subtle h-10 text-sm font-mono"
+                      />
+                    </div>
 
-              <div className="space-y-1.5">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <Tag size={13} className="text-amber-400" /> Status Comercial
-                </Label>
-                <Select value={status} onValueChange={(v) => v && setStatus(v)} items={STATUS_SELECT_OPTIONS}>
-                  <SelectTrigger className="bg-surface-inset border-line-subtle h-10 text-xs sm:text-sm w-full font-medium">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-surface-overlay border-line-subtle">
-                    {Object.entries(STATUS_SELECT_OPTIONS).map(([val, label]) => (
-                      <SelectItem key={val} value={val} className="text-xs sm:text-sm py-2">
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <Tag size={13} className="text-amber-400" /> Status Comercial
+                      </Label>
+                      <Select value={status} onValueChange={(v) => v && setStatus(v)} items={STATUS_SELECT_OPTIONS}>
+                        <SelectTrigger className="bg-surface-inset border-line-subtle h-10 text-xs sm:text-sm w-full font-medium">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="bg-surface-overlay border-line-subtle">
+                          {Object.entries(STATUS_SELECT_OPTIONS).map(([val, label]) => (
+                            <SelectItem key={val} value={val} className="text-xs sm:text-sm py-2">
+                              {label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <CreditCard size={13} className="text-cyan-400" /> Forma de Pagamento
-                </Label>
-                <Select value={paymentType} onValueChange={(v) => v && setPaymentType(v)} items={PAYMENT_TYPE_OPTIONS}>
-                  <SelectTrigger className="bg-surface-inset border-line-subtle h-10 text-xs sm:text-sm w-full font-medium">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-surface-overlay border-line-subtle">
-                    {Object.entries(PAYMENT_TYPE_OPTIONS).map(([val, label]) => (
-                      <SelectItem key={val} value={val} className="text-xs sm:text-sm py-2">
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1.5">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <CreditCard size={13} className="text-cyan-400" /> Forma de Pagamento
+                      </Label>
+                      <Select value={paymentType} onValueChange={(v) => v && setPaymentType(v)} items={PAYMENT_TYPE_OPTIONS}>
+                        <SelectTrigger className="bg-surface-inset border-line-subtle h-10 text-xs sm:text-sm w-full font-medium">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="bg-surface-overlay border-line-subtle">
+                          {Object.entries(PAYMENT_TYPE_OPTIONS).map(([val, label]) => (
+                            <SelectItem key={val} value={val} className="text-xs sm:text-sm py-2">
+                              {label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
 
-              <div className="space-y-1.5">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <Compass size={13} className="text-blue-400" /> Origem
-                </Label>
-                <Select value={trackingSource} onValueChange={(v) => { if (v) { setTrackingSource(v); setTrackingSourceTouched(true) } }} items={SOURCE_OPTIONS}>
-                  <SelectTrigger className="bg-surface-inset border-line-subtle h-10 text-xs sm:text-sm w-full font-medium">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-surface-overlay border-line-subtle max-h-64">
-                    {Object.entries(SOURCE_OPTIONS).map(([val, label]) => (
-                      <SelectItem key={val} value={val} className="text-xs sm:text-sm py-2">
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                  </div>
 
-            </div>
+                  <LeadTagsField value={tags} onChange={setTags} id="edit-lead-tags" disabled={saving} />
+                </div>
 
-            <LeadTagsField value={tags} onChange={setTags} id="edit-lead-tags" disabled={saving} />
-          </div>
+                {/* Seção 3: Card de Contexto SAC & Operação */}
+                <div className="p-3.5 sm:p-4 rounded-xl bg-surface-panel border border-line-subtle space-y-3">
+                  <span className="text-[11px] font-bold text-brand-ink uppercase tracking-wider block">
+                    3. Atendimento & Contexto SAC
+                  </span>
 
-          {/* Seção 3: Card de Contexto SAC & Operação */}
-          <div className="p-3.5 sm:p-4 rounded-xl bg-surface-panel border border-line-subtle space-y-3">
-            <span className="text-[11px] font-bold text-brand-ink uppercase tracking-wider block">
-              3. Atendimento & Contexto SAC
-            </span>
+                  <div className="space-y-1.5">
+                    <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                      <FileText size={13} className="text-fg-subtle" /> Pedido do Cliente (O que ele precisa)
+                    </Label>
+                    <Input
+                      value={requestSummary}
+                      onChange={(e) => setRequestSummary(e.target.value)}
+                      placeholder="Ex: Quer agendar para terça ou parcelar via Pix"
+                      className="bg-surface-inset border-line-subtle h-10 text-sm"
+                    />
+                  </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                <FileText size={13} className="text-fg-subtle" /> Pedido do Cliente (O que ele precisa)
-              </Label>
-              <Input
-                value={requestSummary}
-                onChange={(e) => setRequestSummary(e.target.value)}
-                placeholder="Ex: Quer agendar para terça ou parcelar via Pix"
-                className="bg-surface-inset border-line-subtle h-10 text-sm"
-              />
-            </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <CheckCircle2 size={13} className="text-emerald-400" /> Compromisso Assumido
+                      </Label>
+                      <Input
+                        value={commitment}
+                        onChange={(e) => setCommitment(e.target.value)}
+                        placeholder="Ex: Enviar link com desconto até 16h"
+                        className="bg-surface-inset border-line-subtle h-10 text-sm"
+                      />
+                    </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <CheckCircle2 size={13} className="text-emerald-400" /> Compromisso Assumido
-                </Label>
-                <Input
-                  value={commitment}
-                  onChange={(e) => setCommitment(e.target.value)}
-                  placeholder="Ex: Enviar link com desconto até 16h"
-                  className="bg-surface-inset border-line-subtle h-10 text-sm"
-                />
-              </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <Clock size={13} className="text-amber-400" /> Próxima Ação
+                      </Label>
+                      <Input
+                        value={nextAction}
+                        onChange={(e) => setNextAction(e.target.value)}
+                        placeholder="Ex: Cobrar retorno do link"
+                        className="bg-surface-inset border-line-subtle h-10 text-sm"
+                      />
+                    </div>
+                  </div>
 
-              <div className="space-y-1.5">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <Clock size={13} className="text-amber-400" /> Próxima Ação
-                </Label>
-                <Input
-                  value={nextAction}
-                  onChange={(e) => setNextAction(e.target.value)}
-                  placeholder="Ex: Cobrar retorno do link"
-                  className="bg-surface-inset border-line-subtle h-10 text-sm"
-                />
-              </div>
-            </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <Calendar size={13} className="text-blue-400" /> Prazo da Ação
+                      </Label>
+                      <Input
+                        type="date"
+                        value={nextActionDueAt}
+                        onChange={(e) => setNextActionDueAt(e.target.value)}
+                        className="bg-surface-inset border-line-subtle h-10 text-sm"
+                      />
+                    </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <Calendar size={13} className="text-blue-400" /> Prazo da Ação
-                </Label>
-                <Input
-                  type="date"
-                  value={nextActionDueAt}
-                  onChange={(e) => setNextActionDueAt(e.target.value)}
-                  className="bg-surface-inset border-line-subtle h-10 text-sm"
-                />
-              </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <Calendar size={13} className="text-purple-400" /> Retorno (Data e Horário opcional)
+                      </Label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Input
+                          type="date"
+                          aria-label="Data de Retorno"
+                          value={followUpDate}
+                          onChange={(e) => {
+                            setFollowUpDate(e.target.value)
+                            if (!e.target.value) setFollowUpTime("")
+                          }}
+                          className="bg-surface-inset border-line-subtle h-10 text-sm"
+                        />
+                        <Input
+                          type="time"
+                          aria-label="Horário de Retorno (opcional)"
+                          value={followUpTime}
+                          disabled={!followUpDate}
+                          onChange={(e) => setFollowUpTime(e.target.value)}
+                          className="bg-surface-inset border-line-subtle h-10 text-sm disabled:opacity-50"
+                        />
+                      </div>
+                    </div>
+                  </div>
 
-              <div className="space-y-1.5">
-                <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                  <Calendar size={13} className="text-purple-400" /> Retorno (Data e Horário opcional)
-                </Label>
-                <div className="grid grid-cols-2 gap-2">
-                  <Input
-                    type="date"
-                    aria-label="Data de Retorno"
-                    value={followUpDate}
-                    onChange={(e) => {
-                      setFollowUpDate(e.target.value)
-                      if (!e.target.value) setFollowUpTime("")
-                    }}
-                    className="bg-surface-inset border-line-subtle h-10 text-sm"
-                  />
-                  <Input
-                    type="time"
-                    aria-label="Horário de Retorno (opcional)"
-                    value={followUpTime}
-                    disabled={!followUpDate}
-                    onChange={(e) => setFollowUpTime(e.target.value)}
-                    className="bg-surface-inset border-line-subtle h-10 text-sm disabled:opacity-50"
-                  />
+                  <div className="space-y-1.5">
+                    <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                      <Clock size={13} className="text-purple-400" /> Motivo do Retorno
+                    </Label>
+                    <Input
+                      value={followUpNote}
+                      onChange={(e) => setFollowUpNote(e.target.value)}
+                      placeholder="Ex: Aguardar pagamento"
+                      className="bg-surface-inset border-line-subtle h-10 text-sm"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                      Observações Gerais do CRM
+                    </Label>
+                    <textarea
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      rows={2}
+                      placeholder="Anotações internas sobre o lead..."
+                      className="w-full rounded-lg bg-surface-inset border border-line-subtle p-2.5 text-sm text-fg focus:outline-none focus:border-brand-solid"
+                    />
+                  </div>
+                </div>
+                <LeadDialogOrigin state={origin}>
+                  <div className="space-y-1.5">
+                    <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                      <Compass size={13} className="text-blue-400" /> Origem
+                    </Label>
+                    <Select value={trackingSource} onValueChange={(v) => { if (v) { setTrackingSource(v); setTrackingSourceTouched(true) } }} items={SOURCE_OPTIONS}>
+                      <SelectTrigger className="bg-surface-inset border-line-subtle h-10 text-xs sm:text-sm w-full font-medium">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="bg-surface-overlay border-line-subtle max-h-64">
+                        {Object.entries(SOURCE_OPTIONS).map(([val, label]) => (
+                          <SelectItem key={val} value={val} className="text-xs sm:text-sm py-2">
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </LeadDialogOrigin>
+              </form>
+
+              {/* Footer Fixo */}
+              <div className="px-5 py-3.5 sm:px-6 sm:py-4 bg-surface-panel border-t border-line-subtle shrink-0 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleDelete}
+                    disabled={saving || deleting}
+                    className={deleteConfirming
+                      ? "border-red-500/50 bg-red-500/15 text-red-300 hover:bg-red-500/25 h-10 px-3 text-xs sm:text-sm font-bold"
+                      : "border-red-500/30 bg-red-500/5 text-red-400 hover:bg-red-500/15 h-10 px-3 text-xs sm:text-sm font-medium"}
+                  >
+                    <Trash2 size={15} />
+                    {deleting ? "Excluindo..." : deleteConfirming ? "Confirmar exclusão" : "Excluir lead"}
+                  </Button>
+                  {deleteConfirming && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => { setDeleteConfirming(false); setError("") }}
+                      disabled={deleting}
+                      className="h-10 px-2 text-xs text-fg-muted hover:text-fg"
+                    >
+                      Não excluir
+                    </Button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={closeModal}
+                    disabled={deleting}
+                    className="border-line-subtle bg-surface-inset hover:bg-surface-panel text-fg h-10 px-4 text-xs sm:text-sm font-medium"
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="submit"
+                    form="edit-lead-form"
+                    disabled={saving || deleting || !phone.trim()}
+                    className="bg-brand-solid hover:bg-brand-solid/90 text-on-accent font-bold h-10 px-5 gap-1.5 text-xs sm:text-sm shadow-sm"
+                  >
+                    <CheckCircle2 size={16} />
+                    {saving ? "Salvando..." : "Salvar Alterações"}
+                  </Button>
                 </div>
               </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                <Clock size={13} className="text-purple-400" /> Motivo do Retorno
-              </Label>
-              <Input
-                value={followUpNote}
-                onChange={(e) => setFollowUpNote(e.target.value)}
-                placeholder="Ex: Aguardar pagamento"
-                className="bg-surface-inset border-line-subtle h-10 text-sm"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                Observações Gerais do CRM
-              </Label>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                rows={2}
-                placeholder="Anotações internas sobre o lead..."
-                className="w-full rounded-lg bg-surface-inset border border-line-subtle p-2.5 text-sm text-fg focus:outline-none focus:border-brand-solid"
-              />
-            </div>
-          </div>
-        </form>
-
-        {/* Footer Fixo */}
-        <div className="px-5 py-3.5 sm:px-6 sm:py-4 bg-surface-panel border-t border-line-subtle shrink-0 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleDelete}
-              disabled={saving || deleting}
-              className={deleteConfirming
-                ? "border-red-500/50 bg-red-500/15 text-red-300 hover:bg-red-500/25 h-10 px-3 text-xs sm:text-sm font-bold"
-                : "border-red-500/30 bg-red-500/5 text-red-400 hover:bg-red-500/15 h-10 px-3 text-xs sm:text-sm font-medium"}
-            >
-              <Trash2 size={15} />
-              {deleting ? "Excluindo..." : deleteConfirming ? "Confirmar exclusão" : "Excluir lead"}
-            </Button>
-            {deleteConfirming && (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => { setDeleteConfirming(false); setError("") }}
-                disabled={deleting}
-                className="h-10 px-2 text-xs text-fg-muted hover:text-fg"
-              >
-                Não excluir
-              </Button>
-            )}
-          </div>
-          <div className="flex items-center gap-2.5">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={closeModal}
-              disabled={deleting}
-              className="border-line-subtle bg-surface-inset hover:bg-surface-panel text-fg h-10 px-4 text-xs sm:text-sm font-medium"
-            >
-              Cancelar
-            </Button>
-            <Button
-              type="submit"
-              form="edit-lead-form"
-              disabled={saving || deleting || !phone.trim()}
-              className="bg-brand-solid hover:bg-brand-solid/90 text-on-accent font-bold h-10 px-5 gap-1.5 text-xs sm:text-sm shadow-sm"
-            >
-              <CheckCircle2 size={16} />
-              {saving ? "Salvando..." : "Salvar Alterações"}
-            </Button>
-          </div>
-        </div>
+            </>
+          )}
+        </LeadDialogSections>
       </DialogContent>
     </Dialog>
   )
