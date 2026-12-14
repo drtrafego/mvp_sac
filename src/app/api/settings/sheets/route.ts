@@ -38,7 +38,7 @@ export async function GET(): Promise<NextResponse> {
     return NextResponse.json({
       companyId: company.id,
       canManageLinks: role === 'platform_admin',
-      serviceAccountEmail: role === 'admin' ? getSheetsServiceAccountEmail() : null,
+      serviceAccountEmail: role === 'admin' || role === 'platform_admin' ? getSheetsServiceAccountEmail() : null,
       configured: isGoogleSheetsConfigured(),
       hasAuthorizedSpreadsheets: integrations.some(link => link.allowed),
       integrations: integrations.map(({ integration, allowed }) => publicSheetIntegration(integration, allowed)),

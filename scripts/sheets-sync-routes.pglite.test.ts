@@ -240,7 +240,7 @@ describe('CRUD /api/settings/sheets com isolamento multi-tenant e RBAC', () => {
     authMode = 'platform_admin'
     const platformList = await (await sheetsRoute.GET()).json()
     assert.equal(platformList.canManageLinks, true)
-    assert.equal(platformList.serviceAccountEmail, null)
+    assert.equal(platformList.serviceAccountEmail, 'sheets-bot@exemplo.invalid')
   })
 
   test('POST cria integração sem mapa, bloqueia duplicatas e isola entre empresas', async () => {
