@@ -96,7 +96,8 @@ test('Configurações: o formulário carrega, guarda e envia homeLayout; seção
   assert.match(source, /homeLayout: null,\n\}/)
   assert.match(source, /homeLayout: homeLayoutFromRow\(data\.homeLayout\)/)
   assert.match(source, /<HomeLayoutSection value=\{form\.homeLayout\} onChange=\{next => set\('homeLayout', next\)\} \/>/)
-  assert.match(source, /body: JSON\.stringify\(form\)/, 'o botão Salvar envia o formulário inteiro, com homeLayout')
+  assert.match(source, /const settingsToSave: Partial<SettingsData> = \{ \.\.\.form \}/)
+  assert.match(source, /body: JSON\.stringify\(settingsToSave\)/, 'o botão Salvar envia o payload derivado do formulário, com homeLayout')
   // Barra de salvar acima da barra de abas: mesmo deslocamento do editor de automações, abaixo da barra de abas na ordem de camadas.
   const offset = /sticky (bottom-\[calc\(4rem\+env\(safe-area-inset-bottom\)\)\]) z-30[^"]*lg:static/.exec(source)
   assert.ok(offset, 'barra de salvar sticky com deslocamento da barra de abas')

@@ -17,6 +17,7 @@
 import { and, or, isNull, isNotNull, eq, desc, inArray, sql } from 'drizzle-orm'
 import { OUTBOUND_EVIDENCE_STATES } from '@/lib/email/brevo-history'
 import { db } from '@/lib/db'
+import { baseSettingsColumns } from '@/lib/db/meta-leadforms-settings'
 import { recoveryLeads, settings, whatsappMessages, companies, metaMessageTemplates, messageJobs, recoverySequences, sequenceMessages, sacAuditEvents } from '@/lib/db/schema'
 import { gerarResposta } from '@/lib/ai/ai-bridge'
 import { executarAcaoDetectada } from '@/lib/ai/agenda-actions'
@@ -159,8 +160,10 @@ const productionDependencies: AiReplyDependencies = {
     return (await getBlockingPauseSwitch(companyId, channel)) !== null
   },
   async readConfig(companyId) {
-    const [config] = await db.select().from(settings).where(eq(settings.companyId, companyId)).limit(1)
-    return config
+    const [config] = await db.select(baseSettingsColumns).from(settings).where(eq(settings.companyId, companyId)).limit(1)
+    if (!config) return undefined
+    // O contrato atual do fluxo recebe Settings completo. A IA só usa campos legados.
+    return { ...config, metaLeadsEnabled: false, metaLeadsPageId: null, metaLeadsPageAccessToken: null }
   },
   async readCompany(id) {
     const [company] = await db.select().from(companies).where(eq(companies.id, id)).limit(1)

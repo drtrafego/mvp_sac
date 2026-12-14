@@ -29,6 +29,9 @@ let send: typeof import('../src/lib/whatsapp').sendWhatsAppMessage
 let beforeTransaction: (() => Promise<void>) | undefined
 let afterFormInsert: ((tx: Pick<typeof harness.db, 'insert'>) => Promise<void>) | undefined
 let scheduled = 0
+let replyTasks: Array<() => unknown>
+let generated: string[]
+let replies: string[]
 
 before(async () => {
   harness = await createSacTestDatabase(tables)
@@ -69,8 +72,18 @@ before(async () => {
     getCurrentUser: async () => ({ isAdmin: false }), requireCompany: async () => company,
     getCurrentCompany: async () => company, getCompanyAccess: async () => ({ company, role: 'admin' }),
   } })
-  mock.module('next/server', { namedExports: { NextRequest, NextResponse, after: () => { scheduled++ } } })
-  mock.module('@/lib/ai-reply', { namedExports: { generateAndSendAiReply: async () => {} } })
+  mock.module('next/server', { namedExports: { NextRequest, NextResponse, after: (task: () => unknown) => {
+    scheduled++
+    replyTasks.push(task)
+  } } })
+  mock.module('@/lib/ai/ai-bridge', { namedExports: { gerarResposta: async ({ mensagem }: { mensagem: string }) => {
+    generated.push(mensagem)
+    return { ok: true, resposta: { status: 'ok', resposta: 'Resposta sintética' } }
+  } } })
+  mock.module('@/lib/outbound-send', { namedExports: { sendOutboundForLead: async ({ content }: { content: string }) => {
+    replies.push(content)
+    return { ok: true, status: 200, message: null }
+  } } })
   mock.module('@/lib/automations/enroll', { namedExports: { stopAutomationEnrollmentsForPhone: async () => {} } })
   ;({ runMetaLeadFormsCron: sync } = await import('../src/lib/meta-leadforms-sync'))
   panel = await import('../src/app/api/settings/route')
@@ -87,6 +100,9 @@ beforeEach(async () => {
   beforeTransaction = undefined
   afterFormInsert = undefined
   scheduled = 0
+  replyTasks = []
+  generated = []
+  replies = []
   now = anchor
 })
 after(async () => { await harness?.close(); mock.restoreAll() })
@@ -99,10 +115,14 @@ const list = () => harness.db.select().from(recoveryLeads).orderBy(recoveryLeads
 const page = (data: unknown[], after?: string) => Response.json({ data,
   ...(after ? { paging: { next: 'ignored', cursors: { after } } } : {}) })
 const form = { id: '456', questions: [{ key: 'phone_number' }] }
+const hour = 60 * 60_000
 const lead = (id: string, phone: string | null, time = anchor) => ({
   id, created_time: new Date(time).toISOString(), field_data: [
     phone ? { name: 'phone_number', values: [phone] } : { name: 'email', values: ['lead@example.invalid'] },
   ],
+})
+const emptyPhone = (id: string, time: number) => ({
+  ...lead(id, null, time), ad_id: '400', field_data: [{ name: 'phone_number', values: [] }],
 })
 const inbound = (phone: string, text: string, id: string) => whatsapp.POST(new NextRequest('http://localhost/whatsapp',
   { method: 'POST', body: JSON.stringify({ EventType: 'messages', token: uazapi, message: {
@@ -144,6 +164,13 @@ test('1 — sem as colunas Meta, as duas APIs salvam settings legados e o WhatsA
     assert.equal('metaLeadsEnabled' in (await legacyPatch.json()).settings, false)
     assert.equal(await send('5511988884001', { type: 'text', content: 'sintético' }, 1), null)
     assert.equal(sent.mock.callCount(), 1)
+    await harness.db.update(settings).set({ aiSystemPrompt: 'Ativo', aiAgentKey: 'autonomia' })
+      .where(eq(settings.companyId, 1))
+    assert.equal((await harness.db.select().from(whatsappMessages))[0]?.content, 'Olá')
+    assert.equal(replyTasks.length, 1)
+    await replyTasks[0]()
+    assert.deepEqual(generated, ['Olá'])
+    assert.deepEqual(replies, ['Resposta sintética'])
 
     // Exercita o INSERT de uma empresa sem linha de settings.
     await harness.db.delete(settings).where(eq(settings.companyId, 1))
@@ -209,6 +236,71 @@ test('4 — a ficha que volta completa depois de sete horas é importada', async
   assert.equal(retry.created, 1)
   await run()
   assert.deepEqual((await list()).map(row => row.metaLeadgenId), ['201', '202'])
+})
+
+test('3 — telefone vazio atrás do cursor é retentado até 48 horas da submissão', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const old = anchor - 30 * hour
+  let complete = false
+  await harness.db.insert(syncCursors).values({
+    companyId: 1, source: 'meta_leadforms', sourceKey: '123:456',
+    newestSyncedAt: new Date(anchor - 24 * hour),
+  })
+  graph(t, url => {
+    const [{ value } = { value: -Infinity }] = JSON.parse(url.searchParams.get('filtering') || '[]')
+    return page([
+      lead('221', '+55 11 98888-4221'),
+      complete ? lead('222', '+55 11 98888-4222', old) : emptyPhone('222', old),
+      emptyPhone('223', old),
+    ].filter(row => Date.parse(row.created_time) / 1000 > value))
+  })
+  const first = await run()
+  assert.equal(first.created, 1)
+  assert.equal(first.noPhone, 0)
+  assert.equal(first.skippedRows, 2)
+  assert.deepEqual((await harness.db.select().from(sacAuditEvents)).map(event => event.referenceId), ['221'])
+  complete = true
+  now += 7 * hour
+  assert.equal((await run()).created, 1)
+  assert.deepEqual((await list()).map(row => row.metaLeadgenId), ['221', '222'])
+  now = old + 48 * hour - 1
+  assert.equal((await run()).noPhone, 0)
+  now += 1
+  assert.equal((await run()).noPhone, 1)
+  const audits = await harness.db.select().from(sacAuditEvents).where(eq(sacAuditEvents.type, 'lead_form_no_phone'))
+  assert.deepEqual(audits.map(event => event.referenceId), ['223'])
+})
+
+test('3 — o fim da paginação grava o sem-telefone vencido salvo no cursor', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const old = anchor - 48 * hour + 2_000
+  const seenFilters: Array<string | null> = []
+  const formCursor = () => harness.db.select().from(syncCursors).where(eq(syncCursors.source, 'meta_leadforms'))
+  await harness.db.insert(syncCursors).values({
+    companyId: 1, source: 'meta_leadforms', sourceKey: '123:456',
+    newestSyncedAt: new Date(anchor - 24 * hour),
+  })
+  graph(t, url => {
+    const filtering = url.searchParams.get('filtering')
+    seenFilters.push(filtering)
+    if (url.searchParams.has('after')) {
+      if (now === anchor) now += 45_000
+      return page([])
+    }
+    const [{ value }] = JSON.parse(filtering!)
+    return page([lead('224', '+55 11 98888-4224'), emptyPhone('225', old)]
+      .filter(row => Date.parse(row.created_time) / 1000 > value), 'p2')
+  })
+  assert.equal((await run()).noPhone, 0)
+  assert.equal((await formCursor())[0].backfillBeforeId, 'p2')
+  assert.deepEqual((await harness.db.select().from(sacAuditEvents)).map(event => event.referenceId), ['224'])
+  assert.equal((await run()).noPhone, 1)
+  assert.equal(seenFilters.length, 3)
+  assert.equal(new Set(seenFilters).size, 1)
+  const [audit] = await harness.db.select().from(sacAuditEvents).where(eq(sacAuditEvents.type, 'lead_form_no_phone'))
+  assert.equal(audit.referenceId, '225')
+  assert.deepEqual(audit.payload, { source: 'meta_leadgen', reason: 'sem-telefone', pageId: '123', formId: '456', adId: '400' })
+  assert.equal((await formCursor())[0].newestSyncedId, '{}')
 })
 
 test('4 — 48 horas da primeira falha ainda exigem a terceira leitura antes de descartar', async (t) => {
@@ -357,4 +449,34 @@ test('2 — transferência da Página durante a coleta bloqueia a empresa anteri
   assert.equal((await harness.db.select().from(messageJobs)).length, 0)
   assert.equal((await harness.db.select().from(whatsappMessages)).length, 0)
   assert.equal(scheduled, 0)
+})
+
+test('2 — a nova empresa ignora o primeiro leadgen_id e o seguinte, presente só no histórico', async (t) => {
+  const warnings = t.mock.method(console, 'warn', () => {})
+  const phone = '+55 11 98888-4511'
+  const first = lead('511', phone)
+  const second = lead('512', phone)
+  const newLead = lead('513', '+55 11 98888-4513')
+  let transferred = false
+  graph(t, () => page(transferred ? [second, first, newLead] : [first, second]))
+  const original = await run()
+  assert.equal(original.created, 1)
+  assert.equal(original.enriched, 1)
+  assert.deepEqual((await list()).map(row => [row.metaLeadgenId, row.companyId]), [['511', 1]])
+  assert.deepEqual((await harness.db.select().from(sacAuditEvents)).map(row => row.referenceId).sort(), ['511', '512'])
+  // Simula uma ficha legada cujo primeiro ID está disponível apenas na ficha.
+  await harness.db.delete(sacAuditEvents).where(eq(sacAuditEvents.referenceId, '511'))
+  await harness.db.insert(companies).values({ id: 2, name: 'Nova empresa sintética', slug: 'fixture-2' })
+  await harness.db.update(settings).set({ metaLeadsEnabled: false }).where(eq(settings.companyId, 1))
+  await harness.db.insert(settings).values({
+    companyId: 2, metaLeadsEnabled: true, metaLeadsPageId: '123', metaLeadsPageAccessToken: token,
+  })
+  transferred = true
+  assert.equal((await run()).created, 1)
+  assert.deepEqual((await list()).map(row => [row.metaLeadgenId, row.companyId]), [['511', 1], ['513', 2]])
+  assert.deepEqual((await harness.db.select().from(sacAuditEvents))
+    .map(row => [row.referenceId, row.companyId]), [['512', 1], ['513', 2]])
+  const safeWarning = { companyId: 2, pageId: '123', formId: '456', kind: 'ja-importado-outra-empresa' }
+  assert.deepEqual(warnings.mock.calls.map(call => call.arguments),
+    [['[cron/sync-meta-leadforms]', safeWarning], ['[cron/sync-meta-leadforms]', safeWarning]])
 })

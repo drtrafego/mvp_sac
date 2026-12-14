@@ -21,6 +21,7 @@ const META_SIGNATURE_KEY = 'assinatura-sintetica'
 const META_PHONE_ID = '40001'
 const AGENT_KEY = 'sac_luana_ativa_chave-sintetica'
 const OVERLAP_SECONDS = 24 * 60 * 60
+const PHONE_RETRY_SECONDS = 48 * 60 * 60
 const pageEndpoint = `/${PAGE}/leadgen_forms`
 const leadsEndpoint = `/${FORM}/leads`
 
@@ -212,6 +213,7 @@ async function leadCursor(form = FORM) {
 }
 
 test('cron autorizado cria um lead e o replay da fronteira fica idempotente', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse(CREATED))
   const seen: string[] = []
   useGraph(t, (endpoint, url, auth) => {
     seen.push(endpoint)
@@ -222,7 +224,7 @@ test('cron autorizado cria um lead e o replay da fronteira fica idempotente', as
       assert.ok(url.searchParams.get('fields')?.split(',').includes(field))
     }
     if (seen.length === 4) assert.deepEqual(JSON.parse(url.searchParams.get('filtering') ?? ''), [
-      { field: 'time_created', operator: 'GREATER_THAN', value: Date.parse(CREATED) / 1000 - OVERLAP_SECONDS - 1 },
+      { field: 'time_created', operator: 'GREATER_THAN', value: Date.parse(CREATED) / 1000 - PHONE_RETRY_SECONDS - 1 },
     ])
     return graphPage([graphLead('9001', [
       { name: 'full_name', values: ['Nome Da Ficha'] },

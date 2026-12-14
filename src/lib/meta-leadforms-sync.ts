@@ -1,8 +1,8 @@
 import { and, eq, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { normalizeMetaLeadPageId } from '@/lib/db/meta-leadforms-settings'
-import { settings, syncCursors } from '@/lib/db/schema'
-import { ingestLeadFormSubmission } from '@/lib/lead-form-ingest'
+import { recoveryLeads, sacAuditEvents, settings, syncCursors } from '@/lib/db/schema'
+import { ingestLeadFormSubmission, isMetaTestLead, normalizeLeadFormContact } from '@/lib/lead-form-ingest'
 import { shouldWriteSettingsField } from '@/lib/settings-mask'
 import {
   fetchMetaFormLeads,
@@ -25,7 +25,13 @@ const PAGE_ID_WHITESPACE = '\u0009\u000A\u000B\u000C\u000D\u0020\u00A0\u1680\u20
 type CursorKey = Pick<typeof syncCursors.$inferInsert, 'companyId' | 'source' | 'sourceKey'>
 type CursorValues = Pick<typeof syncCursors.$inferInsert,
   'newestSyncedAt' | 'newestSyncedId' | 'backfillBeforeAt' | 'backfillBeforeId' | 'lastRunAt'>
-type FailedRow = { submittedAt: number | null; firstFailureAt: number; attempts?: number; expired?: boolean }
+type FailedRow = {
+  submittedAt: number | null
+  firstFailureAt: number
+  attempts?: number
+  expired?: boolean
+  phonePending?: { adId: string | null }
+}
 
 class MetaLeadPageChanged extends Error {}
 
@@ -35,6 +41,23 @@ async function pageIsExclusive(companyId: number, pageId: string) {
     sql`btrim(${settings.metaLeadsPageId}, ${PAGE_ID_WHITESPACE}) = ${pageId}`,
   )).limit(2)
   return owners.length === 1 && owners[0].companyId === companyId
+}
+
+async function importedByAnotherCompany(companyId: number, leadgenId: string) {
+  const { rows: [row] } = await db.execute<{ imported: boolean }>(sql`
+    SELECT EXISTS (
+      SELECT 1 FROM ${recoveryLeads}
+      WHERE ${recoveryLeads.metaLeadgenId} = ${leadgenId}
+        AND ${recoveryLeads.companyId} <> ${companyId}
+    ) OR EXISTS (
+      SELECT 1 FROM ${sacAuditEvents}
+      WHERE ${sacAuditEvents.referenceId} = ${leadgenId}
+        AND ${sacAuditEvents.referenceType} = 'meta_leadgen'
+        AND ${sacAuditEvents.type} = 'lead_form_submitted'
+        AND ${sacAuditEvents.companyId} <> ${companyId}
+    ) AS imported
+  `)
+  return row.imported
 }
 
 async function loadCursor(key: CursorKey) {
@@ -83,13 +106,30 @@ export async function runMetaLeadFormsCron({ deadlineMs, now = Date.now }: {
     // Cursores anteriores não guardavam a marca da primeira página.
     let after = cursor?.newestSyncedId ? cursor.backfillBeforeId : null
     let firstPageMax = after ? cursor?.backfillBeforeAt ?? null : null
+    // Mantém o filtro que originou o cursor opaco também nas próximas execuções.
+    // Cursores antigos, sem lastRunAt, foram iniciados com o filtro original.
+    const scanStartedAt = after ? cursor?.lastRunAt ?? null : new Date(now())
+    const scanSince = since && scanStartedAt && form.phoneKeys?.length
+      ? new Date(Math.min(since.getTime(), scanStartedAt.getTime() - ROW_RETRY_MS))
+      : since
+    const scope = { companyId, pageId, formId: form.id, source: 'meta_leadgen', platform: 'sac' } as const
+
+    async function canImport(leadgenId: string) {
+      if (await importedByAnotherCompany(companyId, leadgenId)) {
+        reportError(companyId, pageId, form.id, 'ja-importado-outra-empresa')
+        delete failures[leadgenId]
+        return false
+      }
+      if (!(await pageIsExclusive(companyId, pageId))) throw new MetaLeadPageChanged()
+      return true
+    }
 
     function skipRow(rowKey: string, submittedAt: number | null, kind: string) {
       const failure = failures[rowKey] ??= { submittedAt, firstFailureAt: now() }
       failure.submittedAt ??= submittedAt
       failure.attempts = (failure.attempts ?? 0) + 1
       summary.skippedRows += 1
-      if (failure.attempts >= MIN_ROW_ATTEMPTS && now() - failure.firstFailureAt >= ROW_RETRY_MS) {
+      if (!failure.phonePending && failure.attempts >= MIN_ROW_ATTEMPTS && now() - failure.firstFailureAt >= ROW_RETRY_MS) {
         failure.expired = true
         summary.expiredRows += 1
         reportError(companyId, pageId, form.id, 'lead-retry-expired')
@@ -101,7 +141,7 @@ export async function runMetaLeadFormsCron({ deadlineMs, now = Date.now }: {
     for (let page = 0; page < MAX_PAGES_PER_FORM && timeLeft() > 0; page++) {
       let batch
       try {
-        batch = await fetchMetaFormLeads(form.id, since, { token, after, timeLeft })
+        batch = await fetchMetaFormLeads(form.id, scanSince, { token, after, timeLeft })
       } catch (error) {
         if (error instanceof MetaGraphError && error.kind === 'invalid-cursor') {
           // Se o cursor opaco expirar, recomeça na fronteira já concluída.
@@ -121,19 +161,27 @@ export async function runMetaLeadFormsCron({ deadlineMs, now = Date.now }: {
           skipRow(rowKey, time, 'partial-lead')
           continue
         }
-        if (!(await pageIsExclusive(companyId, pageId))) throw new MetaLeadPageChanged()
-        if (timeLeft() <= 0) return
         try {
+          if (!(await canImport(lead.leadgenId))) continue
+          if (timeLeft() <= 0) return
+          const pendingPhone = form.phoneKeys?.length && !normalizeLeadFormContact(lead).phone && !isMetaTestLead(lead)
+          if (pendingPhone && now() - lead.submittedAt.getTime() < ROW_RETRY_MS) {
+            failures[rowKey] = { submittedAt: lead.submittedAt.getTime(), firstFailureAt: now(), phonePending: { adId: lead.adId } }
+            summary.skippedRows += 1
+            markError(companyId, pageId, form.id, 'phone-pending')
+            continue
+          }
+          if (!pendingPhone && failures[rowKey]?.phonePending) delete failures[rowKey]
           const result = await ingestLeadFormSubmission({
-            ...lead, companyId, pageId, formId: form.id, formName: form.name,
-            source: 'meta_leadgen', platform: 'sac',
+            ...lead, ...scope, formName: form.name,
           })
           if (result.status === 'created') summary.created += 1
           if (result.status === 'enriched') summary.enriched += 1
           if (result.status === 'duplicate') summary.duplicates += 1
           if (result.status === 'skipped' && result.reason === 'sem-telefone') summary.noPhone += 1
           delete failures[rowKey]
-        } catch {
+        } catch (error) {
+          if (error instanceof MetaLeadPageChanged) throw error
           skipRow(rowKey, time, 'ingest-failed')
         }
       }
@@ -141,13 +189,29 @@ export async function runMetaLeadFormsCron({ deadlineMs, now = Date.now }: {
       after = batch.after
       if (after) {
         await saveCursor(key, { backfillBeforeId: after, backfillBeforeAt: firstPageMax,
-          newestSyncedId: JSON.stringify(failures) }, now())
+          lastRunAt: scanStartedAt, newestSyncedId: JSON.stringify(failures) }, now())
         continue
       }
 
       // Só confirma após alcançar o fim. Páginas retomadas não alteram a
       // marca capturada no início, mesmo quando chegam com datas mais novas.
       const completedAt = now()
+      for (const [leadgenId, failure] of Object.entries(failures)) {
+        if (!failure.phonePending || failure.submittedAt === null || completedAt - failure.submittedAt < ROW_RETRY_MS) continue
+        if (timeLeft() <= 0) return
+        try {
+          if (!(await canImport(leadgenId))) continue
+          if (timeLeft() <= 0) return
+          const result = await ingestLeadFormSubmission({
+            ...scope, leadgenId, adId: failure.phonePending.adId,
+          })
+          if (result.status === 'skipped' && result.reason === 'sem-telefone') summary.noPhone += 1
+          delete failures[leadgenId]
+        } catch (error) {
+          if (error instanceof MetaLeadPageChanged) throw error
+          skipRow(leadgenId, failure.submittedAt, 'ingest-failed')
+        }
+      }
       let watermark = Math.max(since?.getTime() ?? -Infinity,
         firstPageMax ? firstPageMax.getTime() - REPLAY_OVERLAP_MS : -Infinity)
       for (const failure of Object.values(failures)) {

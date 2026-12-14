@@ -1033,9 +1033,13 @@ function AparenciaSection() {
   )
 }
 
+const metaLeadFields = ['metaLeadsEnabled', 'metaLeadsPageId', 'metaLeadsPageAccessToken'] as const
+type MetaLeadSettings = Pick<SettingsData, (typeof metaLeadFields)[number]>
+
 export default function ConfiguracoesPage() {
   const router = useRouter()
   const [form, setForm] = useState<SettingsData>(defaults)
+  const [loadedMetaLeadSettings, setLoadedMetaLeadSettings] = useState<MetaLeadSettings | null>(null)
   const [canManageIntegrations, setCanManageIntegrations] = useState(false)
   const [activeSettingsTab, setActiveSettingsTab] = useState<'geral' | 'saude'>('geral')
   const [saving, setSaving] = useState(false)
@@ -1065,6 +1069,12 @@ export default function ConfiguracoesPage() {
     const r = await fetch('/api/settings')
     const data = await r.json()
     setCanManageIntegrations(r.ok && data.canManageIntegrations === true)
+    const metaLeadSettings = {
+      metaLeadsPageId: data.metaLeadsPageId ?? '',
+      metaLeadsPageAccessToken: data.metaLeadsPageAccessToken ?? '',
+      metaLeadsEnabled: data.metaLeadsEnabled === true,
+    }
+    setLoadedMetaLeadSettings(r.ok ? metaLeadSettings : null)
     setForm({
         companySlug: data.companySlug ?? '',
         webhookUrlToken: data.webhookUrlToken ?? null,
@@ -1104,9 +1114,7 @@ export default function ConfiguracoesPage() {
         instagramAccessToken: data.instagramAccessToken ?? '',
         instagramVerifyToken: data.instagramVerifyToken ?? '',
         facebookPageId: data.facebookPageId ?? data.instagramPageId ?? '',
-        metaLeadsPageId: data.metaLeadsPageId ?? '',
-        metaLeadsPageAccessToken: data.metaLeadsPageAccessToken ?? '',
-        metaLeadsEnabled: data.metaLeadsEnabled === true,
+        ...metaLeadSettings,
         instagramAppSecret: data.instagramAppSecret ?? '',
         instagramInboxPlacement: data.instagramInboxPlacement === 'exclusive' ? 'exclusive' : 'general',
         homeLayout: homeLayoutFromRow(data.homeLayout),
@@ -1184,10 +1192,10 @@ export default function ConfiguracoesPage() {
     setSaveError(null)
     try {
       const settingsToSave: Partial<SettingsData> = { ...form }
-      if (!canManageIntegrations) {
-        delete settingsToSave.metaLeadsPageId
-        delete settingsToSave.metaLeadsPageAccessToken
-        delete settingsToSave.metaLeadsEnabled
+      for (const key of metaLeadFields) {
+        if (!canManageIntegrations || !loadedMetaLeadSettings || form[key] === loadedMetaLeadSettings[key]) {
+          delete settingsToSave[key]
+        }
       }
       const res = await fetch('/api/settings', {
         method: 'PUT',

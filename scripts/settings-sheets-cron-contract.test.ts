@@ -63,6 +63,63 @@ function countSheetsSections(node: unknown, section: () => null): number {
   return countSheetsSections(node.props.children, section)
 }
 
+function findSettingsSave(node: unknown): (() => Promise<void>) | undefined {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const save = findSettingsSave(child)
+      if (save) return save
+    }
+  }
+  if (!isValidElement<{ children?: unknown; onClick?: () => Promise<void> }>(node)) return
+  const { onClick, children } = node.props
+  if (Array.isArray(children) && children.includes('Salvar Configurações')) return onClick
+  return findSettingsSave(children)
+}
+
+test('o PUT da tela envia só os campos Meta de formulários que mudaram desde o carregamento', async () => {
+  const state: unknown[] = []
+  const effects: Array<() => Promise<void>> = []
+  const requests: Array<Record<string, unknown>> = []
+  let stateIndex = 0
+  const loaded = { metaLeadsEnabled: true, metaLeadsPageId: '123', metaLeadsPageAccessToken: '****2468' }
+  const { default: ConfiguracoesPage } = loadTestModule<typeof import('../src/app/(dashboard)/configuracoes/page')>(SETTINGS_PAGE, {
+    react: {
+      useState(initial: unknown) {
+        const index = stateIndex++
+        if (!(index in state)) state[index] = initial
+        return [state[index], (value: unknown) => { state[index] = value }]
+      },
+      useEffect: (effect: () => Promise<void>) => { effects.push(effect) },
+      useCallback: (callback: unknown) => callback,
+    },
+    'next/navigation': { useRouter: () => ({}) },
+    '@/components/settings/GoogleSheetsSection': { GoogleSheetsSection: () => null },
+  }, async (url, init) => {
+    assert.equal(url, '/api/settings')
+    if (init?.method !== 'PUT') return Response.json({ ...loaded, canManageIntegrations: true })
+    requests.push(JSON.parse(String(init.body)))
+    // Evita que este ensaio de payload altere a referência carregada.
+    return Response.json({ error: 'Resposta sintética' }, { status: 400 })
+  })
+  const render = () => {
+    stateIndex = 0
+    return ConfiguracoesPage()
+  }
+  render()
+  await effects[0]()
+  const metaPayload = (request: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(request).filter(([key]) => key in loaded))
+  const edits = [{}, { metaLeadsEnabled: false }, { metaLeadsPageId: '' }, { metaLeadsPageAccessToken: 'novo-token' }]
+  for (const edit of edits) {
+    state[0] = { ...(state[0] as object), ...loaded, ...edit }
+    const save = findSettingsSave(render())
+    assert.ok(save)
+    await save()
+  }
+  assert.deepEqual(requests.map(metaPayload), edits)
+  assert.deepEqual(requests.map(request => request.homeLayout), [null, null, null, null])
+})
+
 function cronPathToRouteFile(cronPath: string): string {
   assert.ok(
     cronPath === '/api/cron' || cronPath.startsWith('/api/cron/'),
