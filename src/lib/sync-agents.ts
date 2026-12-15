@@ -138,6 +138,8 @@ export interface OutreachMsgDbRow {
 export interface CtwaReferralDbRow {
   id?: string | null
   phone_norm: string
+  source_id: string | null
+  tenant_slug: string | null
   campaign_name: string | null
   adset_name: string | null
   ad_name: string | null
@@ -2651,9 +2653,17 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
   try {
     const ctwaCompanies = new Map(Array.from(agentScopes.values()).map((scope) => [scope.company.id, scope.company]))
     if (ctwaCompanies.size > 0) {
-      const ctwaColumns = await detectAgentsTableColumns('public', 'ctwa_referrals', ['id', 'ts', 'synced_at', 'adset_name'])
+      const ctwaColumns = await detectAgentsTableColumns(
+        'public',
+        'ctwa_referrals',
+        ['id', 'ts', 'synced_at', 'adset_name', 'source_id', 'tenant_slug'],
+      )
 
-      if (ctwaColumns.has('ts') || ctwaColumns.has('synced_at')) {
+      // Sem tenant_slug a tabela global não prova a empresa dona do clique.
+      // Nesse formato legado o bloco fica inerte para não atribuir o referral
+      // de um cliente a outro que tenha o mesmo telefone no mesmo período.
+      if ((ctwaColumns.has('ts') || ctwaColumns.has('synced_at'))
+        && ctwaColumns.has('source_id') && ctwaColumns.has('tenant_slug')) {
         const ctwaSortCandidates = [
           ctwaColumns.has('ts')
             ? `(to_timestamp((case when ts > 9999999999 then ts / 1000.0 else ts end)::double precision) at time zone 'UTC')`
@@ -2674,6 +2684,8 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
         const ctwaSelectColumns = [
           ctwaColumns.has('id') ? 'id' : null,
           'phone_norm',
+          'source_id',
+          'tenant_slug',
           'campaign_name',
           ctwaColumns.has('adset_name') ? 'adset_name' : 'null::text as adset_name',
           'ad_name',
@@ -2690,19 +2702,23 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
             getPosition: ctwaCursorPosition,
             fetchNewRows: (cursor) => queryAgentsDb<CtwaReferralDbRow>(
               `select ${ctwaSelectColumns} from public.ctwa_referrals
-               where phone_norm is not null and length(phone_norm) >= 8
-                 and (${ctwaSortExpr}, ${ctwaCursorIdExpr}) > ($1::timestamp, $2::text)
+               where tenant_slug = $1
+                 and phone_norm is not null and length(phone_norm) >= 8
+                 and (${ctwaSortExpr}, ${ctwaCursorIdExpr}) > ($2::timestamp, $3::text)
                order by ${ctwaSortExpr} asc, ${ctwaCursorIdExpr} asc limit ${SYNC_NEW_BATCH_SIZE}`,
-              [cursorTimestampParam(cursor.newestSyncedAt), cursor.newestSyncedId || '']
+              [company.slug, cursorTimestampParam(cursor.newestSyncedAt), cursor.newestSyncedId || '']
             ),
             fetchBackfillRows: (cursor) => {
               const hasBackfillCursor = !!cursor.backfillBeforeAt
               return queryAgentsDb<CtwaReferralDbRow>(
                 `select ${ctwaSelectColumns} from public.ctwa_referrals
-                 where phone_norm is not null and length(phone_norm) >= 8
-                 ${hasBackfillCursor ? `and (${ctwaSortExpr}, ${ctwaCursorIdExpr}) < ($1::timestamp, $2::text)` : ''}
+                 where tenant_slug = $1
+                   and phone_norm is not null and length(phone_norm) >= 8
+                 ${hasBackfillCursor ? `and (${ctwaSortExpr}, ${ctwaCursorIdExpr}) < ($2::timestamp, $3::text)` : ''}
                  order by ${ctwaSortExpr} desc, ${ctwaCursorIdExpr} desc limit ${SYNC_BACKFILL_BATCH_SIZE}`,
-                hasBackfillCursor ? [cursorTimestampParam(cursor.backfillBeforeAt), cursor.backfillBeforeId || ''] : []
+                hasBackfillCursor
+                  ? [company.slug, cursorTimestampParam(cursor.backfillBeforeAt), cursor.backfillBeforeId || '']
+                  : [company.slug]
               )
             },
           })
@@ -2710,13 +2726,15 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
           let ctwaCount = 0
           for (const r of ctwaBatch?.rows || []) {
             const norm = normalizeDigits(r.phone_norm)
+            const sourceId = (r.source_id || '').trim()
             const referralAt = parseCursorDate(r.__sync_sort_at) || ctwaTsToDate(r.ts) || parseCursorDate(r.synced_at)
-            if (!norm || !referralAt) continue
+            if (!norm || !referralAt || !/^\d{5,40}$/.test(sourceId) || r.tenant_slug !== company.slug) continue
             const referralWindowStart = new Date(referralAt.getTime() - 72 * 60 * 60 * 1000)
             const referralWindowEnd = new Date(referralAt.getTime() + 72 * 60 * 60 * 1000)
 
             const updated = await db.update(recoveryLeads).set({
               trackingSource: 'meta_ads',
+              metaAdId: sql`coalesce(nullif(${recoveryLeads.metaAdId}, ''), ${sourceId})`,
               utmCampaign: r.campaign_name || undefined,
               adsetName: r.adset_name || undefined,
               adName: r.ad_name || undefined,

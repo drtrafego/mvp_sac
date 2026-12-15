@@ -208,6 +208,7 @@ async function setupRealAgentsSource(sql: ReturnType<typeof postgres>) {
       id text primary key,
       phone_norm text,
       source_id text,
+      tenant_slug text,
       ad_name text,
       adset_name text,
       campaign_name text,
@@ -263,7 +264,7 @@ async function setupRealAgentsSource(sql: ReturnType<typeof postgres>) {
   await sql`
     insert into public.ctwa_referrals (
       id, phone_norm, source_id, ad_name, adset_name, campaign_name,
-      headline, body, source_url, ctwa_clid, ts, synced_at
+      headline, body, source_url, ctwa_clid, tenant_slug, ts, synced_at
     )
     values (
       '5511999991201_1790098806_120248295700610686',
@@ -276,6 +277,7 @@ async function setupRealAgentsSource(sql: ReturnType<typeof postgres>) {
       'Body teste CTWA',
       'https://fb.me/teste-ctwa',
       'ctwa-clid-teste',
+      'autonomia',
       1790098806,
       '2026-09-22T19:00:41Z'
     )
@@ -391,7 +393,7 @@ async function main() {
     const report1 = await syncAgentsAndCompanies()
     const counts1 = await localCounts(sql)
     const [ctwaLead1201AfterSync] = await sql`
-      select tracking_source, utm_campaign, adset_name, ad_name
+      select tracking_source, utm_campaign, adset_name, ad_name, meta_ad_id
       from recovery_leads
       where phone = ${CTWA_1201_PHONE}
     `
@@ -441,6 +443,7 @@ async function main() {
       assert.equal(ctwaLead1201AfterSync.utm_campaign, CTWA_1201_CAMPAIGN)
       assert.equal(ctwaLead1201AfterSync.adset_name, '[ENG] [WHATSAPP] [BR] Advantage+ 23/09')
       assert.equal(ctwaLead1201AfterSync.ad_name, CTWA_1201_AD)
+      assert.equal(ctwaLead1201AfterSync.meta_ad_id, '120248295700610686')
       assert.ok(
         report1.details.some((detail: string) => detail.includes('leads identificados como Anúncios Meta')),
         'relatório deveria registrar atualização CTWA'

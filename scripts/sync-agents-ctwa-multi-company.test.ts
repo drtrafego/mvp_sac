@@ -90,7 +90,7 @@ async function setupSource(sql: ReturnType<typeof postgres>) {
   )`
   await sql`create table public.ctwa_referrals (
     id text primary key, phone_norm text, source_id text, ad_name text,
-    adset_name text, campaign_name text, ts bigint, synced_at timestamptz
+    adset_name text, campaign_name text, tenant_slug text, ts bigint, synced_at timestamptz
   )`
 
   for (const name of ['drlucas', 'gramadoplazza', 'organicclinic']) await createAgentSchema(sql, name)
@@ -107,8 +107,8 @@ async function setupSource(sql: ReturnType<typeof postgres>) {
   const lucasPhone = '5511999991001'
   const lucasNativePhone = '5511999991002'
   const gramadoPhone = '5554999992002'
-  // Mesmo telefone do Gramado, mas conversa 22 dias antes do referral. Este é
-  // o caso adversarial que o UPDATE global antigo marcava como anúncio.
+  // Mesmo telefone e mesmo instante do Gramado em outro tenant. Este é o caso
+  // adversarial que o UPDATE global antigo marcava como anúncio.
   const organicPhone = gramadoPhone
 
   await sql`insert into drlucas.conversations values
@@ -129,16 +129,16 @@ async function setupSource(sql: ReturnType<typeof postgres>) {
     ('crm-gramado', 'Reserva CTWA', ${gramadoPhone}, '2026-09-23 11:00:00', '2026-09-23 11:00:00')`
 
   await sql`insert into organicclinic.conversations values
-    ('organic-old', ${organicPhone}, 'whatsapp', 'Conversa orgânica antiga', '2026-09-01 11:00:00', '2026-09-01 11:01:00', 1)`
+    ('organic-old', ${organicPhone}, 'whatsapp', 'Conversa orgânica', '2026-09-23 11:00:00', '2026-09-23 11:01:00', 1)`
   await sql`insert into organicclinic.messages values
-    ('om1', 'organic-old', 'user', 'Olá', '2026-09-01 11:00:00', null)`
+    ('om1', 'organic-old', 'user', 'Olá', '2026-09-23 11:00:00', null)`
   await sql`insert into organicclinic.crm_leads (id, name, phone, first_contact_at, created_at) values
-    ('crm-organic', 'Contato Orgânico', ${organicPhone}, '2026-09-01 11:00:00', '2026-09-01 11:00:00')`
+    ('crm-organic', 'Contato Orgânico', ${organicPhone}, '2026-09-23 11:00:00', '2026-09-23 11:00:00')`
 
   await sql`insert into public.ctwa_referrals
-    (id, phone_norm, source_id, campaign_name, adset_name, ad_name, ts, synced_at) values
-    ('ctwa-lucas', ${lucasPhone}, 'ad-lucas', 'Campanha Lucas Real', 'Conjunto Lucas Real', 'Anúncio Lucas Real', 1790157600, '2026-09-23 10:00:00Z'),
-    ('ctwa-gramado', ${gramadoPhone}, 'ad-gramado', 'Campanha Gramado Real', 'Conjunto Gramado Real', 'Anúncio Gramado Real', 1790161200, '2026-09-23 11:00:00Z')`
+    (id, phone_norm, source_id, campaign_name, adset_name, ad_name, tenant_slug, ts, synced_at) values
+    ('ctwa-lucas', ${lucasPhone}, '120000000000000001', 'Campanha Lucas Real', 'Conjunto Lucas Real', 'Anúncio Lucas Real', 'drlucas', 1790157600, '2026-09-23 10:00:00Z'),
+    ('ctwa-gramado', ${gramadoPhone}, '120000000000000002', 'Campanha Gramado Real', 'Conjunto Gramado Real', 'Anúncio Gramado Real', 'gramado-plaza', 1790161200, '2026-09-23 11:00:00Z')`
 }
 
 async function main() {
@@ -172,7 +172,7 @@ async function main() {
     assert.equal(report.ok, true)
 
     const rows = await sql`
-      select c.slug, l.phone, l.tracking_source, l.utm_campaign, l.adset_name, l.ad_name
+      select c.slug, l.phone, l.tracking_source, l.utm_campaign, l.adset_name, l.ad_name, l.meta_ad_id
       from recovery_leads l join companies c on c.id=l.company_id order by c.slug,l.phone
     `
     const byKey = new Map(rows.map(row => [`${row.slug}:${row.phone}`, row]))
@@ -186,12 +186,14 @@ async function main() {
       assert.equal(lucasCtwa.utm_campaign, 'Campanha Lucas Real')
       assert.equal(lucasCtwa.adset_name, 'Conjunto Lucas Real')
       assert.equal(lucasCtwa.ad_name, 'Anúncio Lucas Real')
+      assert.equal(lucasCtwa.meta_ad_id, '120000000000000001')
     })
     await test('Gramado Plaza recebe campanha, conjunto e anúncio CTWA reais', () => {
       assert.equal(gramado.tracking_source, 'meta_ads')
       assert.equal(gramado.utm_campaign, 'Campanha Gramado Real')
       assert.equal(gramado.adset_name, 'Conjunto Gramado Real')
       assert.equal(gramado.ad_name, 'Anúncio Gramado Real')
+      assert.equal(gramado.meta_ad_id, '120000000000000002')
     })
     await test('campaign_source nativo substitui a origem genérica do Dr. Lucas', () => {
       assert.equal(lucasNative.tracking_source, 'instagram_campaign_real')
@@ -229,9 +231,10 @@ async function main() {
         ('aviso-ig', ${instagramPhone}, 'instagram', 'Instagram DM', ${recent}, ${recent}, 0)`
       await sql`insert into drlucas.conversations values
         ('aviso-ctwa-mesmo-telefone', ${ctwaPhone}, 'whatsapp', 'Mesmo telefone em outro tenant', ${recent}, ${recent}, 0)`
-      await sql`insert into public.ctwa_referrals (id, phone_norm, campaign_name, ts, synced_at) values
-        ('nova-ctwa', ${ctwaPhone}, 'Campanha da nova conversa', ${Date.parse(recent)}, ${recent}),
-        ('referral-correspondendo-ao-manual', ${manualPhone}, 'Campanha do lead existente', ${Date.parse(recent)}, ${recent})`
+      await sql`insert into public.ctwa_referrals
+        (id, phone_norm, source_id, campaign_name, tenant_slug, ts, synced_at) values
+        ('nova-ctwa', ${ctwaPhone}, '120000000000000003', 'Campanha da nova conversa', 'gramado-plaza', ${Date.parse(recent)}, ${recent}),
+        ('referral-correspondendo-ao-manual', ${manualPhone}, '120000000000000004', 'Campanha do lead existente', 'gramado-plaza', ${Date.parse(recent)}, ${recent})`
 
       const newReport = await syncAgentsAndCompanies()
       assert.equal(newReport.ok, true)
