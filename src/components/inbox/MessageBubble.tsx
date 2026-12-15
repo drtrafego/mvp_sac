@@ -4,12 +4,14 @@ import React, { useState } from 'react'
 import { User, Bot, UserCog, FileText, Volume2, Brain, Mail, Mic, Copy, Check, Share2, AlertCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { cleanMessage } from '@/lib/clean-content'
+import { ATTACHMENT_REQUEST_PREFIX } from '@/lib/whatsapp/attachment'
 import { audioPlayerUrl } from '@/lib/whatsapp/audio-media'
 import { fileKindLabel, fileMediaName, inboundFileUrl, isFileMediaMarker, isUazapiFileMarker } from '@/lib/whatsapp/inbound-media'
 import { ChannelIcon } from './ChannelBadge'
 import { brevoHistoryStateLabel } from '@/lib/email/brevo-history'
 
 export interface InboxMessage {
+  leadId?: number | null
   id: number
   phone?: string
   channel?: string | null
@@ -112,8 +114,11 @@ export function MessageBubble({
   const isBot = message.sentBy === 'bot' || message.sentBy === 'system'
   const isHuman = message.sentBy === 'human'
 
-  // Limpa o conteúdo (transcrições de voz, payloads de e-mail e extrai mídias)
-  const { text, media } = cleanMessage(
+  const outboundAttachment = !isInbound && message.channel === 'whatsapp'
+    && ['image', 'audio', 'document'].includes(message.messageType ?? '')
+    && (!message.mediaUrl || isFileMediaMarker(message.mediaUrl) || message.mediaUrl.startsWith('wa-media:')
+      || message.clientRequestId?.startsWith(ATTACHMENT_REQUEST_PREFIX))
+  const { text, media } = outboundAttachment ? { text: message.content, media: [] } : cleanMessage(
     message.content,
     isInbound ? 'user' : 'assistant',
     message.channel
@@ -131,17 +136,18 @@ export function MessageBubble({
   const [fileUnavailable, setFileUnavailable] = useState(false)
   const isAudio = message.messageType === 'audio' || media.some(m => m.kind === 'audio')
   // Mídia do UazAPI (wa-file:uaz:...): sai pela mesma rota autenticada dos arquivos da Meta.
-  const isUazapiFile = isInbound && isUazapiFileMarker(message.mediaUrl)
-  const proxyAudioUrl = isInbound
+  const useProviderProxy = isInbound || message.channel === 'whatsapp'
+  const isUazapiFile = useProviderProxy && isUazapiFileMarker(message.mediaUrl)
+  const proxyAudioUrl = useProviderProxy
     ? audioPlayerUrl(message.id, message.mediaUrl) ?? (isUazapiFile && message.messageType === 'audio' ? inboundFileUrl(message.id, message.mediaUrl) : null)
     : null
   const audioUrl = proxyAudioUrl
-    ?? (message.mediaUrl?.startsWith('wa-media:') || isFileMediaMarker(message.mediaUrl) ? undefined : message.mediaUrl || media.find(m => m.kind === 'audio')?.file)
+    ?? (outboundAttachment || message.mediaUrl?.startsWith('wa-media:') || isFileMediaMarker(message.mediaUrl) ? undefined : message.mediaUrl || media.find(m => m.kind === 'audio')?.file)
 
   // Imagem, vídeo, documento e figurinha recebidos: o arquivo vem da rota autenticada do SAC.
   // O marcador interno (wa-file:/wa-media:) nunca vira src nem href.
-  const proxyFileUrl = isInbound ? inboundFileUrl(message.id, message.mediaUrl) : null
-  const externalMediaUrl = message.mediaUrl && !isFileMediaMarker(message.mediaUrl) && !message.mediaUrl.startsWith('wa-media:')
+  const proxyFileUrl = useProviderProxy ? inboundFileUrl(message.id, message.mediaUrl) : null
+  const externalMediaUrl = !outboundAttachment && message.mediaUrl && !isFileMediaMarker(message.mediaUrl) && !message.mediaUrl.startsWith('wa-media:')
     ? message.mediaUrl
     : undefined
   const isShare = message.messageType === 'share'
@@ -276,12 +282,12 @@ export function MessageBubble({
                   🎤 {text}
                 </p>
               </div>
-            ) : (
+            ) : !outboundAttachment ? (
               <div className="flex items-center gap-1.5 text-[11px] text-fg-faint italic px-1">
                 <Mic className="size-3 shrink-0" />
                 <span>🎤 Áudio recebido (aguardando transcrição)</span>
               </div>
-            )}
+            ) : !audioUrl && <p className="text-micro text-fg-faint">Áudio</p>}
           </div>
         )}
 
@@ -312,7 +318,8 @@ export function MessageBubble({
                   loading="lazy"
                   referrerPolicy={referrerPolicy}
                   onError={() => setFileUnavailable(true)}
-                  className="rounded-xl border border-line-subtle max-w-[280px] max-h-[300px] object-cover"
+                  className={cn('rounded-xl border border-line-subtle max-h-[300px] object-cover',
+                    outboundAttachment ? 'max-w-full sm:max-w-[280px]' : 'max-w-[280px]')}
                 />
               </a>
             )}
@@ -380,7 +387,7 @@ export function MessageBubble({
           </p>
         ) : !isAudio && !isShare && !isUnsupported && !text && !mediaShown ? (
           <p className="text-fg-faint italic text-micro flex items-center gap-1">
-            {message.messageType === 'sticker'
+            {outboundAttachment && mediaLabel ? mediaLabel : message.messageType === 'sticker'
               ? '🏷️ [Figurinha]'
               : message.messageType === 'audio'
               ? '🎵 [Áudio recebido]'
@@ -404,13 +411,16 @@ export function MessageBubble({
         )}
         {message.sendState === 'uncertain' && (
           <div className="mt-1.5 flex items-center gap-1 text-[11px] text-amber-400 font-medium bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
-            <span>⚠️ Envio incerto (timeout)</span>
+            <span>{outboundAttachment ? '⚠️ Envio incerto' : '⚠️ Envio incerto (timeout)'}</span>
           </div>
         )}
         {message.sendState === 'pending' && (
           <div className="mt-1 flex items-center gap-1 text-[10px] text-amber-400 font-medium">
             <span>⏳ Envio em processamento...</span>
           </div>
+        )}
+        {outboundAttachment && message.sendState === 'accepted' && (proxyFileUrl || proxyAudioUrl) && (
+          <p className="mt-1 text-[10px] text-fg-muted">Enviado</p>
         )}
         {brevoStateLabel && (
           <div className={cn(

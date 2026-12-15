@@ -3,7 +3,7 @@ import { mock, test } from 'node:test'
 import { PgDialect } from 'drizzle-orm/pg-core'
 import type { SQL } from 'drizzle-orm'
 
-type MessageRow = { mediaUrl: string | null; messageType: string | null }
+type MessageRow = { mediaUrl: string | null; messageType: string | null; direction?: string }
 type SettingsRow = { metaAccessToken: string | null }
 
 let messageRows: MessageRow[] = []
@@ -58,14 +58,14 @@ async function main() {
     assert.equal(selectCalls, 0)
   })
 
-  test('consulta restringe empresa, direção recebida, id e os tipos de arquivo (áudio só para o marcador do UazAPI)', async () => {
+  test('consulta restringe empresa, id, direção e tipos de mídia (áudio só para o marcador do UazAPI)', async () => {
     configure([])
     const response = await call()
     assert.equal(response.status, 404)
     assert.deepEqual(await response.json(), { error: 'Mídia indisponível (a Meta guarda a mídia por 30 dias).' })
     assert.equal(selectCalls, 1, 'não busca a credencial quando a mensagem não é da empresa')
     const query = dialect.sqlToQuery(messageWhere as SQL)
-    for (const param of [42, 7, 'inbound', 'image', 'video', 'document', 'sticker']) {
+    for (const param of [42, 7, 'inbound', 'outbound', 'whatsapp', 'image', 'video', 'document', 'sticker']) {
       assert.ok(query.params.includes(param), `consulta deveria filtrar por ${String(param)}: ${JSON.stringify(query.params)}`)
     }
     // 'audio' entra na consulta só por causa do marcador wa-file:uaz: (UazAPI); áudio da Meta (wa-media:) segue na rota /audio e aqui dá 404.
@@ -177,6 +177,7 @@ async function main() {
     }) as typeof fetch, async () => {
       const response = await call('bytes=0-1')
       assert.equal(response.status, 206)
+      assert.equal(response.headers.get('cache-control'), 'private, max-age=300')
       assert.equal(response.headers.get('content-type'), 'video/mp4')
       assert.equal(response.headers.get('content-range'), 'bytes 0-1/10')
       assert.equal(response.headers.get('accept-ranges'), 'bytes')
@@ -258,6 +259,27 @@ async function main() {
       assert.equal(response.status, 200)
       await assert.rejects(response.arrayBuffer(), 'o stream precisa falhar ao passar de 25 MB')
     })
+  })
+
+  test('documento enviado aceita resposta em partes de até 3 MiB e recusa total acima do limite', async () => {
+    for (const [size, status] of [[3, 206], [4, 413]] as const) {
+      configure([{ mediaUrl: 'wa-file:1234567890:Manual.pdf', messageType: 'document', direction: 'outbound' }])
+      let calls = 0
+      await withFetch(async () => (++calls === 1
+        ? json({ url: 'https://media.whatsapp.net/manual', mime_type: 'application/pdf' })
+        : new Response(new Uint8Array([37, 80]), {
+          status: 206, headers: { 'Content-Length': '2', 'Content-Range': `bytes 0-1/${size * 1024 * 1024}` },
+        })), async () => {
+        const response = await call('bytes=0-1')
+        assert.equal(response.status, status)
+        if (status === 206) {
+          assert.match(response.headers.get('content-disposition') ?? '', /Manual\.pdf/)
+          assert.deepEqual(new Uint8Array(await response.arrayBuffer()), new Uint8Array([37, 80]))
+        } else {
+          assert.match(String((await response.json()).error), /3 (MB|MiB)/)
+        }
+      })
+    }
   })
 }
 

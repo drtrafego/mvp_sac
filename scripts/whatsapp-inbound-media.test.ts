@@ -291,7 +291,7 @@ mock.module('@/lib/db', {
       update: (table: unknown) => ({
         set: (patch: Record<string, unknown>) => ({ where: async () => { updates.push({ table, patch }) } }),
       }),
-      execute: async () => undefined,
+      execute: async (query: unknown) => { updates.push({ table: 'raw', patch: { query } }) },
     },
   },
 })

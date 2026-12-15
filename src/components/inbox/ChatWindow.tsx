@@ -44,6 +44,11 @@ import { renderTemplateVariableText, resolveTemplateVariableSource, templateVari
 import type { EmailEngagement } from '@/lib/email-engagement'
 import { attentionMessageReferenceHref, isAttentionReturnHref, persistedSacContextSummary, type ConversationBaseHref, type ConversationReturnHref } from '@/lib/sac-attention-navigation'
 import type { InboxThreadChannel } from '@/lib/inbox-messages'
+import { ATTACHMENT_REQUEST_PREFIX, attachmentFormat, attachmentSizeError } from '@/lib/whatsapp/attachment'
+import {
+  AttachmentControls, AttachmentPreview, checkComposerAttachmentIntent, definitiveComposerAttachmentResponse,
+  forgetComposerAttachment, rememberComposerAttachment, uploadComposerAttachment, useComposerRecording, type AttachmentDraft,
+} from './ComposerAttachments'
 
 const ACTIVE_CHAT_POLL_MS = 5_000
 const DEFAULT_PIPELINE_COLUMNS = [
@@ -162,6 +167,45 @@ export function ChatWindow({
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
+  const [attachment, setAttachment] = useState<AttachmentDraft | null>(null)
+  const [attachmentCaption, setAttachmentCaption] = useState('')
+  const [attachmentProgress, setAttachmentProgress] = useState<string | null>(null)
+  const [attachmentError, setAttachmentError] = useState<string | null>(null)
+  const [attachmentPending, setAttachmentPending] = useState(false)
+  const [pendingAttachment, setPendingAttachment] = useState<InboxMessage>()
+  const attachmentUrlRef = useRef<string | null>(null)
+  const sendingAttachmentRef = useRef(false)
+  const submittedAttachmentRef = useRef<{ draft: AttachmentDraft; requestId: string } | null>(null)
+
+  const clearAttachment = useCallback(() => {
+    if (attachmentUrlRef.current) URL.revokeObjectURL(attachmentUrlRef.current)
+    attachmentUrlRef.current = null
+    setAttachment(null)
+    setAttachmentCaption('')
+  }, [])
+
+  useEffect(() => () => {
+    if (attachmentUrlRef.current) URL.revokeObjectURL(attachmentUrlRef.current)
+  }, [])
+
+
+  function selectAttachment(file: File) {
+    const format = attachmentFormat(file.name)
+    const error = !format ? 'Formato de arquivo não aceito.' : file.name.length > 200
+      ? 'O nome do arquivo deve ter até 200 caracteres.' : format.kind === 'image' && file.size > 0 ? null : attachmentSizeError(format.kind, file.size)
+    if (error || !format) {
+      setAttachmentError(error)
+      return
+    }
+    clearAttachment()
+    const url = URL.createObjectURL(file.slice(0, file.size, format.mime))
+    attachmentUrlRef.current = url
+    setAttachment({ file, kind: format.kind, url })
+    setAttachmentError(null)
+    setSendError(null)
+  }
+
+  const recording = useComposerRecording(selectAttachment, setAttachmentError)
   const [refreshing, setRefreshing] = useState(false)
   const [showDetails, setShowDetails] = useState(initialContextOpen)
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false)
@@ -220,6 +264,24 @@ export function ChatWindow({
   const [claiming, setClaiming] = useState(false)
   const [pipelineColumns, setPipelineColumns] = useState<Array<{ id: string; label: string }> | null>(null)
   const [historyMode, setHistoryMode] = useState(Boolean(highlightMessageId))
+  useEffect(() => {
+    if (threadChannel !== 'whatsapp' || historyMode) return
+    let active = true
+    const refreshAttachmentState = () => {
+      if (sendingAttachmentRef.current) return
+      void checkComposerAttachmentIntent(lead.id, false).then(status => {
+        if (!active || sendingAttachmentRef.current) return
+        setPendingAttachment(status.pending)
+        setAttachmentPending(Boolean(status.message && !status.reconciled))
+      }).catch(() => undefined)
+    }
+    refreshAttachmentState()
+    window.addEventListener('focus', refreshAttachmentState)
+    return () => {
+      active = false
+      window.removeEventListener('focus', refreshAttachmentState)
+    }
+  }, [lead.id, threadChannel, historyMode])
   const highlightedOnceRef = useRef(false)
   const [pendingItems, setPendingItems] = useState<PendingItem[]>([])
   const [loadingPending, setLoadingPending] = useState(false)
@@ -888,8 +950,81 @@ export function ChatWindow({
     }
   }
 
+  function showAttachmentMessage(message?: InboxMessage) {
+    if (!message || !Number.isSafeInteger(message.id) || message.leadId !== lead.id) return
+    setMessages(previous => upsertInboxMessages(previous, [message]))
+    shouldScrollToBottomRef.current = true
+  }
+
+  async function handleAttachmentSend(draft?: AttachmentDraft) {
+    if (sendingAttachmentRef.current) return
+    sendingAttachmentRef.current = true
+    setSending(true)
+    setSendError(null)
+    let finalStarted = false
+    try {
+      const status = await checkComposerAttachmentIntent(lead.id)
+      setPendingAttachment(status.pending)
+      const localPending = Boolean(status.message && !status.reconciled)
+      showAttachmentMessage(status.message ?? status.pending)
+      setAttachmentPending(localPending)
+      if (localPending) {
+        setSendError('O envio está em processamento ou incerto. Aguarde dez minutos a partir da tentativa para enviar o mesmo anexo.')
+        return
+      }
+      if (status.reconciled) {
+        if (status.message?.sendState === 'accepted') {
+          const submitted = submittedAttachmentRef.current
+          if (submitted?.draft === attachment && submitted?.requestId === status.message.clientRequestId) clearAttachment()
+        } else setSendError(status.message?.sendError || 'O envio anterior foi encerrado. Você pode enviar o anexo novamente.')
+        return
+      }
+      if (!draft) return
+
+      const caption = draft.kind === 'audio' ? '' : attachmentCaption.trim()
+      const requestId = ATTACHMENT_REQUEST_PREFIX + (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}_${Math.random().toString(36).slice(2)}`)
+      const { response, data } = await uploadComposerAttachment(
+        lead.id, draft, requestId, lead.phone, caption, status.scope, () => {
+          setAttachmentProgress('Enviando anexo…')
+          // Grava antes da primeira requisição que pode chegar ao provedor.
+          rememberComposerAttachment(lead.id, status.scope, requestId)
+          submittedAttachmentRef.current = { draft, requestId }
+          finalStarted = true
+        },
+      )
+      const message = data.message as InboxMessage | undefined
+      showAttachmentMessage(message)
+      if (message?.sendState === 'uncertain' || message?.sendState === 'pending') setPendingAttachment(message)
+      const definitive = definitiveComposerAttachmentResponse(response, data, requestId)
+      if (finalStarted && definitive) forgetComposerAttachment(lead.id, { scope: status.scope, requestId })
+      if (response.status === 409) {
+        const latest = await checkComposerAttachmentIntent(lead.id).catch(() => null)
+        if (latest) setPendingAttachment(latest.pending)
+      }
+      if (definitive && response.ok && message?.sendState === 'accepted' && message.clientRequestId === requestId) {
+        clearAttachment()
+      } else {
+        setAttachmentPending(finalStarted && !definitive)
+        setSendError(data.error || 'Não foi possível confirmar o envio do anexo. Confira seu estado antes de tentar novamente.')
+      }
+    } catch {
+      if (finalStarted) setAttachmentPending(true)
+      setSendError(finalStarted ? 'O envio do anexo está incerto. Confira seu estado antes de tentar novamente.'
+        : 'Não foi possível consultar ou carregar o anexo. Tente novamente.')
+    } finally {
+      sendingAttachmentRef.current = false
+      setSending(false)
+      setAttachmentProgress(null)
+    }
+  }
+
   async function handleSend() {
-    if ((!text.trim() && !selectedMetaTemplate) || sending) return
+    if (recording.phase !== 'idle' || sending) return
+    if (attachment && threadChannel === 'whatsapp' && !selectedMetaTemplate && !historyMode) {
+      if (!attachmentPending) return handleAttachmentSend(attachment)
+      return
+    }
+    if (!text.trim() && !selectedMetaTemplate) return
     if (historyMode) {
       setSendError('Volte para a conversa atual antes de enviar uma mensagem.')
       return
@@ -978,7 +1113,7 @@ export function ChatWindow({
   }
 
   function handleComposerKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       handleSend()
     }
@@ -1007,6 +1142,8 @@ export function ChatWindow({
   // tela por falta desse dado.
   const agentLabel = lead.agentDisplayName?.trim() || 'Bot IA'
   const composerMetaWindow = getMetaWindowInfo(persistedLead)
+  const showAttachmentControls = threadChannel === 'whatsapp' && !historyMode
+  const activeAttachment = showAttachmentControls && !selectedMetaTemplate ? attachment : null
   const showWindowInfo = threadChannel === 'whatsapp' && persistedLead.lastInboundAt !== undefined
   const conversationBaseHref = conversationHref ?? (backHref === '/instagram' ? '/instagram' : '/inbox')
   const summary = persistedSacContextSummary(persistedLead)
@@ -1306,7 +1443,7 @@ export function ChatWindow({
                 <button
                   type="button"
                   onClick={handleSend}
-                  disabled={sending}
+                  disabled={sending || recording.phase !== 'idle'}
                   className="font-semibold underline hover:text-rose-300 text-micro cursor-pointer disabled:opacity-50"
                 >
                   Tentar de novo
@@ -1552,7 +1689,36 @@ export function ChatWindow({
             </div>
           )}
 
-          <div className="flex items-end gap-2">
+          {activeAttachment && <AttachmentPreview
+            attachment={activeAttachment} caption={attachmentCaption} disabled={sending} captionLocked={attachmentPending}
+            onCaption={setAttachmentCaption} onKeyDown={handleComposerKeyDown}
+            onRemove={() => { clearAttachment(); setAttachmentError(null); setSendError(null) }}
+          />}
+          {showAttachmentControls && (attachmentPending || pendingAttachment) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" disabled={sending} onClick={() => handleAttachmentSend()}
+                className="focus-ring w-fit px-2 py-1 text-micro text-fg-muted underline">
+                Conferir estado do anexo
+              </button>
+            </div>
+          )}
+          {showAttachmentControls && attachmentError && (
+            <div role="alert" className="flex items-center justify-between gap-2 text-micro text-rose-500">
+              {attachmentError}
+              <button type="button" aria-label="Fechar aviso de anexo" onClick={() => setAttachmentError(null)} className="size-8 shrink-0">
+                <X size={14} />
+              </button>
+            </div>
+          )}
+          {(attachmentProgress || recording.phase !== 'idle') && (
+            <p role="status" className="px-1 text-micro text-fg-muted">{attachmentProgress ?? (
+              recording.phase === 'recording' ? 'Gravando áudio…' : 'Preparando gravação…'
+            )}</p>
+          )}
+          {showAttachmentControls && recording.hint && !activeAttachment && (
+            <p className="px-1 text-micro text-fg-muted">{recording.hint}</p>
+          )}
+          <div className="flex items-end gap-1 sm:gap-2">
             <button
               type="button"
               aria-label="Ferramentas de resposta"
@@ -1563,7 +1729,7 @@ export function ChatWindow({
             >
               <Plus size={19} className={mobileToolsOpen ? 'rotate-45' : undefined} />
             </button>
-            <textarea
+            {!activeAttachment && <textarea
               ref={textareaRef}
               value={text}
               onChange={e => { setSelectedMetaTemplate(null); setMetaTemplateVariables({}); setText(e.target.value) }}
@@ -1574,10 +1740,17 @@ export function ChatWindow({
               disabled={Boolean(selectedMetaTemplate)}
               className="focus-ring min-w-0 flex-1 resize-none rounded-xl border border-line-subtle bg-surface-inset px-4 py-2.5 text-body text-fg placeholder:text-fg-subtle outline-none max-h-32 overflow-y-auto scroll-thin leading-relaxed"
               style={{ minHeight: 44 }}
-            />
+            />}
+            {activeAttachment && <div className="flex-1" />}
+            {showAttachmentControls && <AttachmentControls
+              disabled={sending || Boolean(selectedMetaTemplate)} recordingSupported={recording.supported}
+              phase={recording.phase} onFile={selectAttachment} onRecord={recording.start} onStop={recording.stop}
+            />}
             <button
               onClick={handleSend}
-              disabled={(!text.trim() && !selectedMetaTemplate) || !selectedTemplateComplete || sending || historyMode || (composerMetaWindow.requiresTemplate && !selectedMetaTemplate)}
+              disabled={sending || historyMode || recording.phase !== 'idle' || Boolean(activeAttachment && attachmentPending) || (!activeAttachment && (
+                (!text.trim() && !selectedMetaTemplate) || !selectedTemplateComplete || (composerMetaWindow.requiresTemplate && !selectedMetaTemplate)
+              ))}
               aria-label="Enviar mensagem"
               title={`Enviar mensagem via ${channelLabel}`}
               className="focus-ring flex items-center justify-center h-11 w-11 shrink-0 rounded-xl bg-brand-solid text-on-accent transition-opacity hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-xs"

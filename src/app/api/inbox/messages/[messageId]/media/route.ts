@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, or } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 
 import { requireCompany } from '@/lib/auth'
@@ -22,6 +22,7 @@ import {
   parseUazapiDownloadResult,
   uazapiDownloadEndpoint,
 } from '@/lib/whatsapp/uazapi-media'
+import { ATTACHMENT_MAX_BYTES } from '@/lib/whatsapp/attachment'
 import { resolveUazapiHost, uazapiRequest } from '@/lib/whatsapp/uazapi-network'
 
 // Imagem, vídeo, documento e figurinha recebidos pelo WhatsApp (Meta Cloud API),
@@ -35,6 +36,7 @@ import { resolveUazapiHost, uazapiRequest } from '@/lib/whatsapp/uazapi-network'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
+const PRIVATE_MEDIA_CACHE = 'private, no-store'
 const META_API_VERSION = 'v19.0'
 const MAX_FILE_BYTES = 25 * 1024 * 1024
 // 15 s para a Meta responder (metadados e início do download); depois do início,
@@ -65,26 +67,27 @@ function metaFailure() {
   return NextResponse.json({ error: 'Não foi possível obter a mídia da Meta.' }, { status: 502 })
 }
 
-function tooLarge() {
-  return NextResponse.json({ error: 'Arquivo grande demais para abrir aqui (limite de 25 MB).' }, { status: 413 })
+function tooLarge(maxBytes: number) {
+  const limit = maxBytes === ATTACHMENT_MAX_BYTES ? '3 MiB' : '25 MB'
+  return NextResponse.json({ error: `Arquivo grande demais para abrir aqui (limite de ${limit}).` }, { status: 413 })
 }
 
-function isOverSizeLimit(response: Response): boolean {
+function isOverSizeLimit(response: Response, maxBytes: number): boolean {
   const contentLength = response.headers.get('content-length')
   if (contentLength) {
     const size = Number(contentLength)
-    if (Number.isFinite(size) && size > MAX_FILE_BYTES) return true
+    if (Number.isFinite(size) && size > maxBytes) return true
   }
   const totalFromRange = response.headers.get('content-range')?.match(/\/(\d+)$/)?.[1]
-  return totalFromRange !== undefined && Number(totalFromRange) > MAX_FILE_BYTES
+  return totalFromRange !== undefined && Number(totalFromRange) > maxBytes
 }
 
-function limitStream(body: ReadableStream<Uint8Array>, onFinished: () => void): ReadableStream<Uint8Array> {
+function limitStream(body: ReadableStream<Uint8Array>, maxBytes: number, onFinished: () => void): ReadableStream<Uint8Array> {
   let totalBytes = 0
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       totalBytes += chunk.byteLength
-      if (totalBytes > MAX_FILE_BYTES) {
+      if (totalBytes > maxBytes) {
         onFinished()
         controller.error(new Error('Meta media exceeded size limit'))
         return
@@ -123,6 +126,7 @@ async function readLimitedJson(response: Response): Promise<unknown> {
 interface UazapiRequest {
   request: Request
   messageId: number
+  maxBytes: number
   messageType: UazapiFileType
   mediaUrl: string | null
   uazapiId: string
@@ -132,7 +136,7 @@ interface UazapiRequest {
 
 // Mídia do UazAPI: POST {base}/message/download {"id"} devolve {fileURL, mimetype}
 // já decodificado (a URL do payload do webhook é um .enc criptografado).
-async function serveUazapiMedia({ request, messageId, messageType, mediaUrl, uazapiId, baseUrl, instanceToken }: UazapiRequest): Promise<Response> {
+async function serveUazapiMedia({ request, messageId, maxBytes, messageType, mediaUrl, uazapiId, baseUrl, instanceToken }: UazapiRequest): Promise<Response> {
   const base = parseUazapiBaseUrl(baseUrl)
   const token = instanceToken?.trim()
   if (!base || !token) {
@@ -200,10 +204,10 @@ async function serveUazapiMedia({ request, messageId, messageType, mediaUrl, uaz
       await download.body?.cancel().catch(() => undefined)
       return uazapiUnavailable()
     }
-    if (download.ok && isOverSizeLimit(download)) {
+    if (download.ok && isOverSizeLimit(download, maxBytes)) {
       controller.abort()
       await download.body?.cancel().catch(() => undefined)
-      return tooLarge()
+      return tooLarge(maxBytes)
     }
     if (!download.ok || !download.body) {
       controller.abort()
@@ -230,7 +234,7 @@ async function serveUazapiMedia({ request, messageId, messageType, mediaUrl, uaz
 
     stopTimer()
     timer = setTimeout(() => controller.abort(), BODY_TIMEOUT_MS)
-    const body = limitStream(download.body, stopTimer)
+    const body = limitStream(download.body, maxBytes, stopTimer)
     streamOwnsTimer = true
     return new Response(body, { status: download.status, headers })
   } finally {
@@ -247,12 +251,16 @@ export async function GET(request: Request, { params }: Params): Promise<Respons
 
   const company = await requireCompany()
   const [message] = await db
-    .select({ mediaUrl: whatsappMessages.mediaUrl, messageType: whatsappMessages.messageType })
+    .select({ mediaUrl: whatsappMessages.mediaUrl, messageType: whatsappMessages.messageType, direction: whatsappMessages.direction })
     .from(whatsappMessages)
     .where(and(
       eq(whatsappMessages.id, messageId),
       eq(whatsappMessages.companyId, company.id),
-      eq(whatsappMessages.direction, 'inbound'),
+      or(
+        eq(whatsappMessages.direction, 'inbound'),
+        and(eq(whatsappMessages.direction, 'outbound'), eq(whatsappMessages.channel, 'whatsapp'),
+          inArray(whatsappMessages.messageType, ['image', 'audio', 'document'])),
+      ),
       // 'audio' entra só para o marcador do UazAPI: o áudio da Meta (wa-media:) continua na rota /audio.
       inArray(whatsappMessages.messageType, [...UAZAPI_FILE_TYPES]),
     ))
@@ -260,6 +268,17 @@ export async function GET(request: Request, { params }: Params): Promise<Respons
 
   if (!message) return unavailable()
 
+  const outbound = message.direction === 'outbound'
+  const maxBytes = outbound ? ATTACHMENT_MAX_BYTES : MAX_FILE_BYTES
+  const response = await serveMessageMedia(request, messageId, company.id, message, maxBytes)
+  if (outbound) response.headers.set('Cache-Control', PRIVATE_MEDIA_CACHE)
+  return response
+}
+
+async function serveMessageMedia(
+  request: Request, messageId: number, companyId: number,
+  message: { mediaUrl: string | null; messageType: string | null }, maxBytes: number,
+): Promise<Response> {
   const messageType = message.messageType as UazapiFileType
   const uazapiId = uazapiFileId(message.mediaUrl)
   const mediaId = fileMediaId(message.mediaUrl)
@@ -269,11 +288,12 @@ export async function GET(request: Request, { params }: Params): Promise<Respons
     const [uazapiConfig] = await db
       .select({ uazapiBaseUrl: settings.uazapiBaseUrl, uazapiInstanceToken: settings.uazapiInstanceToken })
       .from(settings)
-      .where(eq(settings.companyId, company.id))
+      .where(eq(settings.companyId, companyId))
       .limit(1)
     return serveUazapiMedia({
       request,
       messageId,
+      maxBytes,
       messageType,
       mediaUrl: message.mediaUrl,
       uazapiId,
@@ -287,7 +307,7 @@ export async function GET(request: Request, { params }: Params): Promise<Respons
   const [config] = await db
     .select({ metaAccessToken: settings.metaAccessToken })
     .from(settings)
-    .where(eq(settings.companyId, company.id))
+    .where(eq(settings.companyId, companyId))
     .limit(1)
   const accessToken = config?.metaAccessToken?.trim()
   if (!accessToken) {
@@ -350,10 +370,10 @@ export async function GET(request: Request, { params }: Params): Promise<Respons
       await downloadResponse.body?.cancel().catch(() => undefined)
       return unavailable()
     }
-    if (downloadResponse.ok && isOverSizeLimit(downloadResponse)) {
+    if (downloadResponse.ok && isOverSizeLimit(downloadResponse, maxBytes)) {
       controller.abort()
       await downloadResponse.body?.cancel().catch(() => undefined)
-      return tooLarge()
+      return tooLarge(maxBytes)
     }
     if (!downloadResponse.ok || !downloadResponse.body) {
       controller.abort()
@@ -382,7 +402,7 @@ export async function GET(request: Request, { params }: Params): Promise<Respons
     // Os 15 s valeram até aqui. O corpo ganha o teto próprio, limpo ao terminar.
     stopTimer()
     timer = setTimeout(() => controller.abort(), BODY_TIMEOUT_MS)
-    const body = limitStream(downloadResponse.body, stopTimer)
+    const body = limitStream(downloadResponse.body, maxBytes, stopTimer)
     streamOwnsTimer = true
     return new Response(body, { status: downloadResponse.status, headers })
   } finally {

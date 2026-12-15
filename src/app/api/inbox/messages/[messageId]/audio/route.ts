@@ -1,14 +1,16 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, or } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 
 import { requireCompany } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { settings, whatsappMessages } from '@/lib/db/schema'
+import { ATTACHMENT_MAX_BYTES } from '@/lib/whatsapp/attachment'
 import { extractAudioMediaId } from '@/lib/whatsapp/audio-media'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
+const PRIVATE_MEDIA_CACHE = 'private, no-store'
 const META_API_VERSION = 'v19.0'
 const MAX_AUDIO_BYTES = 16 * 1024 * 1024
 const META_TIMEOUT_MS = 15_000
@@ -52,22 +54,22 @@ function contentTypeFromMeta(value: unknown): string {
     : 'audio/ogg'
 }
 
-function isOverSizeLimit(response: Response): boolean {
+function isOverSizeLimit(response: Response, maxBytes: number): boolean {
   const contentLength = response.headers.get('content-length')
   if (contentLength) {
     const size = Number(contentLength)
-    if (Number.isFinite(size) && size > MAX_AUDIO_BYTES) return true
+    if (Number.isFinite(size) && size > maxBytes) return true
   }
   const totalFromRange = response.headers.get('content-range')?.match(/\/(\d+)$/)?.[1]
-  return totalFromRange !== undefined && Number(totalFromRange) > MAX_AUDIO_BYTES
+  return totalFromRange !== undefined && Number(totalFromRange) > maxBytes
 }
 
-function limitAudioStream(body: ReadableStream<Uint8Array>, onFinished: () => void): ReadableStream<Uint8Array> {
+function limitAudioStream(body: ReadableStream<Uint8Array>, maxBytes: number, onFinished: () => void): ReadableStream<Uint8Array> {
   let totalBytes = 0
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       totalBytes += chunk.byteLength
-      if (totalBytes > MAX_AUDIO_BYTES) {
+      if (totalBytes > maxBytes) {
         onFinished()
         controller.error(new Error('Meta audio exceeded size limit'))
         return
@@ -89,26 +91,37 @@ export async function GET(request: Request, { params }: Params): Promise<Respons
 
   const company = await requireCompany()
   const [message] = await db
-    .select({ mediaUrl: whatsappMessages.mediaUrl })
+    .select({ mediaUrl: whatsappMessages.mediaUrl, direction: whatsappMessages.direction })
     .from(whatsappMessages)
     .where(and(
       eq(whatsappMessages.id, messageId),
       eq(whatsappMessages.companyId, company.id),
-      eq(whatsappMessages.direction, 'inbound'),
+      or(
+        eq(whatsappMessages.direction, 'inbound'),
+        and(eq(whatsappMessages.direction, 'outbound'), eq(whatsappMessages.channel, 'whatsapp')),
+      ),
       eq(whatsappMessages.messageType, 'audio'),
     ))
     .limit(1)
 
   if (!message) return metaUnavailable()
 
-  const mediaId = extractAudioMediaId(message.mediaUrl)
+  const outbound = message.direction === 'outbound'
+  const maxBytes = outbound ? ATTACHMENT_MAX_BYTES : MAX_AUDIO_BYTES
+  const response = await serveMessageAudio(request, company.id, message.mediaUrl, maxBytes)
+  if (outbound) response.headers.set('Cache-Control', PRIVATE_MEDIA_CACHE)
+  return response
+}
+
+async function serveMessageAudio(request: Request, companyId: number, mediaUrl: string | null, maxBytes: number): Promise<Response> {
+  const mediaId = extractAudioMediaId(mediaUrl)
   if (!mediaId) return metaUnavailable()
 
   // Same company settings used by sendWhatsAppMessage() for the Meta provider.
   const [config] = await db
     .select({ metaAccessToken: settings.metaAccessToken })
     .from(settings)
-    .where(eq(settings.companyId, company.id))
+    .where(eq(settings.companyId, companyId))
     .limit(1)
   const accessToken = config?.metaAccessToken?.trim()
   if (!accessToken) {
@@ -170,7 +183,7 @@ export async function GET(request: Request, { params }: Params): Promise<Respons
       await downloadResponse.body?.cancel().catch(() => undefined)
       return metaUnavailable()
     }
-    if (!downloadResponse.ok || !downloadResponse.body || isOverSizeLimit(downloadResponse)) {
+    if (!downloadResponse.ok || !downloadResponse.body || isOverSizeLimit(downloadResponse, maxBytes)) {
       controller.abort()
       await downloadResponse.body?.cancel().catch(() => undefined)
       return metaFailure()
@@ -189,7 +202,7 @@ export async function GET(request: Request, { params }: Params): Promise<Respons
     if (contentRange) headers.set('Content-Range', contentRange)
     if (acceptRanges) headers.set('Accept-Ranges', acceptRanges)
 
-    const audioStream = limitAudioStream(downloadResponse.body, () => clearTimeout(timeout))
+    const audioStream = limitAudioStream(downloadResponse.body, maxBytes, () => clearTimeout(timeout))
     streamOwnsTimeout = true
     return new Response(audioStream, {
       status: downloadResponse.status,

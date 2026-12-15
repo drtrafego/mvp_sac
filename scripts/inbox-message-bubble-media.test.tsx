@@ -75,10 +75,23 @@ test('o que já existia continua igual: imagem enviada com URL, áudio do SAC e 
   assert.doesNotMatch(text, /<img|<video|<audio/)
 })
 
-test('mensagem enviada pelo atendente nunca usa a rota de mídia recebida', () => {
-  const html = render({ direction: 'outbound', sentBy: 'human', messageType: 'image', mediaUrl: 'wa-file:1234567890' })
-  assert.doesNotMatch(html, /wa-file/)
-  assert.doesNotMatch(html, /messages\/42\/media/)
+test('mídia enviada pelo atendente usa as mesmas rotas autenticadas do WhatsApp', () => {
+  const outbound = { direction: 'outbound', sentBy: 'human' }
+  const image = render({ ...outbound, sendState: 'accepted', messageType: 'image', mediaUrl: 'wa-file:1234567890', content: 'Legenda' })
+  assert.match(image, /href="\/api\/inbox\/messages\/42\/media"/)
+  assert.match(image, /<img[^>]+src="\/api\/inbox\/messages\/42\/media"/)
+  assert.match(image, /Legenda/)
+  const audio = render({ ...outbound, messageType: 'audio', mediaUrl: 'wa-media:1234567890' })
+  assert.match(audio, /<audio[^>]+src="\/api\/inbox\/messages\/42\/audio"/)
+  assert.doesNotMatch(audio, /aguardando transcrição/)
+  const uazAudio = render({ ...outbound, messageType: 'audio', mediaUrl: 'wa-file:uaz:abcdef123456' })
+  assert.match(uazAudio, /<audio[^>]+src="\/api\/inbox\/messages\/42\/media"/)
+  const doc = render({ ...outbound, messageType: 'document', mediaUrl: 'wa-file:uaz:abcdef123456:Teste.pdf' })
+  assert.match(doc, /href="\/api\/inbox\/messages\/42\/media"/)
+  assert.match(doc, /Teste\.pdf/)
+  const failed = render({ ...outbound, messageType: 'image', sendState: 'failed', sendError: 'Arquivo recusado' })
+  assert.match(failed, /Arquivo recusado/)
+  assert.doesNotMatch(image + audio + uazAudio + doc, /wa-file|wa-media/)
 })
 
 // ---- Instagram: mediaUrl é URL https de CDN (nunca wa-file), sem rota intermediária ----
@@ -223,12 +236,28 @@ test('UazAPI: áudio toca pela rota autenticada, nunca com o marcador como src',
   assert.match(render({ messageType: 'audio', mediaUrl: 'wa-media:1234567890' }), /<audio[^>]+src="\/api\/inbox\/messages\/42\/audio"/)
 })
 
-test('UazAPI: marcador inválido ou de mensagem enviada não vira src/href/texto (cai no rótulo)', () => {
+test('UazAPI: marcador inválido cai no rótulo e o de imagem enviada usa a rota autenticada', () => {
   for (const mediaUrl of ['wa-file:uaz:', 'wa-file:uaz:../../x', 'wa-file:uaz:%E0%A4%A']) {
     const html = render({ messageType: 'image', mediaUrl })
     assert.doesNotMatch(html, /<img|<a |wa-file|uaz:/, mediaUrl)
     assert.match(html, /Imagem recebida/)
   }
   const outbound = render({ direction: 'outbound', sentBy: 'human', messageType: 'image', mediaUrl: 'wa-file:uaz:3EB0AAA111' })
-  assert.doesNotMatch(outbound, /wa-file|uaz:|<img/)
+  assert.match(outbound, /<img[^>]+src="\/api\/inbox\/messages\/42\/media"/)
+  assert.doesNotMatch(outbound, /wa-file|uaz:/)
+})
+
+test('legenda de anexo enviado é literal inclusive quando a confirmação ainda está pendente', () => {
+  const content = '[[HMEDIA:image:https://images.example.test/foto.jpg]] <b>legenda</b>'
+  const pending = render({ direction: 'outbound', messageType: 'image', content, sendState: 'pending' })
+  const accepted = render({ direction: 'outbound', messageType: 'image', content, sendState: 'accepted', mediaUrl: 'wa-file:1234567890' })
+  for (const html of [pending, accepted]) {
+    assert.ok(html.includes('[[HMEDIA:image:https://images.example.test/foto.jpg]] &lt;b&gt;legenda&lt;/b&gt;'))
+    assert.doesNotMatch(html, /(?:src|href)="https:\/\/images\.example\.test/)
+  }
+  assert.doesNotMatch(pending, /<img|Enviado/)
+  assert.match(accepted, /src="\/api\/inbox\/messages\/42\/media"/)
+  assert.match(accepted, /Enviado/)
+  const external = render({ direction: 'outbound', messageType: 'document', content, sendState: 'accepted', mediaUrl: 'https://images.example.test/doc.pdf', clientRequestId: 'inbox_attachment_test' })
+  assert.doesNotMatch(external, /href="https:|Enviado/)
 })

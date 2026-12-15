@@ -177,6 +177,8 @@ await test('invalid type/media and missing email fail before persistence or prov
   assert.equal((await send(input({ messageType: 'template' }))).status, 400)
   assert.equal((await send(input({ messageType: 'audio' }))).status, 400)
   assert.equal((await send(input({ mediaUrl: 'https://example.test/image.png' }))).status, 400)
+  assert.equal((await send(input({ messageType: 'image', mediaUrl: 'wa-file:1234567890' }))).status, 400)
+  assert.equal((await send(input({ messageType: 'audio', mediaUrl: 'wa-media:1234567890' }))).status, 400)
   assert.equal((await send(input({ lead: { ...input().lead, channel: 'email', email: null } }))).status, 400)
   assert.equal(mem.rows.size, 0); assert.equal(sends, 0)
 })

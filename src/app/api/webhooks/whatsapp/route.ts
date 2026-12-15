@@ -579,18 +579,22 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           sql`regexp_replace(${recoveryLeads.phone}, '[^0-9]', '', 'g') IN (${phoneFormsSql})`,
         ))
       const matchingLeadIds = matchingLeads.map(row => row.id)
-      await db.update(recoveryLeads).set({
-        whatsappConsentStatus: 'opted_out',
-        whatsappConsentAt: new Date(),
-        botPaused: true,
-        botPausedAt: new Date(),
-        botPausedBy: 'optout_whatsapp',
-        botControlVersion: sql`coalesce(${recoveryLeads.botControlVersion}, 0) + 1`,
-        updatedAt: new Date(),
-      }).where(and(
-        eq(recoveryLeads.companyId, companyId),
-        sql`regexp_replace(${recoveryLeads.phone}, '[^0-9]', '', 'g') IN (${phoneFormsSql})`,
-      ))
+      await db.execute(sql`
+        WITH company_lock AS (
+          SELECT id FROM companies WHERE id = ${companyId}::int FOR UPDATE
+        )
+        UPDATE recovery_leads l SET
+          whatsapp_consent_status = 'opted_out',
+          whatsapp_consent_at = now(),
+          bot_paused = true,
+          bot_paused_at = now(),
+          bot_paused_by = 'optout_whatsapp',
+          bot_control_version = coalesce(l.bot_control_version, 0) + 1,
+          updated_at = now()
+        FROM company_lock
+        WHERE l.company_id = ${companyId}::int
+          AND regexp_replace(l.phone, '[^0-9]', '', 'g') IN (${phoneFormsSql})
+      `)
       if (matchingLeadIds.length > 0) {
         await db.insert(leadTags).values(matchingLeadIds.map(leadId => ({
           leadId,

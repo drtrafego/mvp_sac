@@ -63,20 +63,25 @@ export function decodeMessageCursor(value: string | null | undefined): MessageCu
   }
 }
 
+export function inboxMessageParticipants(leadId: number, phone: string) {
+  const cleanPhone = phone.replace(/\D/g, '')
+  return or(
+    eq(whatsappMessages.leadId, leadId),
+    phone ? eq(whatsappMessages.phone, phone) : undefined,
+    cleanPhone && cleanPhone !== phone ? eq(whatsappMessages.phone, cleanPhone) : undefined,
+  )!
+}
+
+export function inboxMessageThread(channel: InboxThreadChannel) {
+  return sql`coalesce(${whatsappMessages.channel}, 'whatsapp') = ${channel}`
+}
+
 export async function loadInboxMessagePage(options: InboxMessagePageOptions): Promise<InboxMessagePage> {
   const limit = Math.min(INBOX_MESSAGE_PAGE_SIZE_MAX, Math.max(1, options.limit ?? INBOX_MESSAGE_PAGE_SIZE))
   const cursor = decodeMessageCursor(options.before)
-  const cleanPhone = options.phone.replace(/\D/g, '')
   const messageAt = sql<Date>`coalesce(${whatsappMessages.createdAt}, '1970-01-01'::timestamp)`
-
-  const participants = or(
-    eq(whatsappMessages.leadId, options.leadId),
-    options.phone ? eq(whatsappMessages.phone, options.phone) : undefined,
-    cleanPhone && cleanPhone !== options.phone ? eq(whatsappMessages.phone, cleanPhone) : undefined,
-  )!
-  const threadCondition = options.threadChannel
-    ? sql`coalesce(${whatsappMessages.channel}, 'whatsapp') = ${options.threadChannel}`
-    : undefined
+  const participants = inboxMessageParticipants(options.leadId, options.phone)
+  const threadCondition = options.threadChannel ? inboxMessageThread(options.threadChannel) : undefined
 
   // SAC Lote 1: Se solicitado salto direto para uma mensagem de busca, carregar uma janela centrada nela
   if (options.aroundMessageId && !cursor) {

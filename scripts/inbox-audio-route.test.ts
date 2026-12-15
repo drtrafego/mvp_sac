@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 
-type MessageRow = { mediaUrl: string | null }
+type MessageRow = { mediaUrl: string | null; direction?: string }
 type SettingsRow = { metaAccessToken: string | null }
 
 let messageRows: MessageRow[] = []
@@ -112,10 +112,10 @@ async function main() {
     try {
       const response = await route.GET(request('bytes=0-3'), { params: Promise.resolve({ messageId: '42' }) })
       assert.equal(response.status, 206)
+      assert.equal(response.headers.get('cache-control'), 'private, max-age=300')
       assert.equal(response.headers.get('content-type'), 'audio/ogg; codecs=opus')
       assert.equal(response.headers.get('content-range'), 'bytes 0-3/4')
       assert.equal(response.headers.get('accept-ranges'), 'bytes')
-      assert.equal(response.headers.get('cache-control'), 'private, max-age=300')
       assert.equal(response.headers.get('content-disposition'), 'inline')
       assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
       assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [1, 2, 3, 4])
@@ -153,6 +153,21 @@ async function main() {
     } finally {
       globalThis.fetch = realFetch
     }
+  })
+
+  test('proxy aplica 3 MiB ao áudio enviado e mantém o limite do recebido', async t => {
+    let calls = 0
+    const fetch = t.mock.method(globalThis, 'fetch', async () => (++calls % 2
+      ? Response.json({ url: 'https://media.whatsapp.net/audio.ogg', mime_type: 'audio/ogg' })
+      : new Response(new Uint8Array([1]), { status: 206, headers: { 'Content-Range': 'bytes 0-0/3145729' } })))
+    for (const direction of ['outbound', 'inbound']) {
+      configure([{ mediaUrl: 'wa-media:1234567890', direction }])
+      const response = await route.GET(request('bytes=0-0'), { params: Promise.resolve({ messageId: '42' }) })
+      assert.equal(response.status, direction === 'outbound' ? 502 : 206)
+      assert.equal(response.headers.get('cache-control'), direction === 'outbound' ? 'private, no-store' : 'private, max-age=300')
+      if (response.ok) assert.deepEqual(new Uint8Array(await response.arrayBuffer()), new Uint8Array([1]))
+    }
+    assert.equal(fetch.mock.callCount(), 4)
   })
 
   test('rejeita URL de download com porta diferente de 443', async () => {

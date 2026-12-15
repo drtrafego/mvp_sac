@@ -128,9 +128,14 @@ export async function applyOptOutForLead(input: ApplyOptOutInput): Promise<OptOu
   const reason = OPT_OUT_PAUSE_REASON_BY_SOURCE[input.source]
 
   const result = await db.execute<{ leads: number; tags: number }>(sql`
-    WITH t AS (
-      SELECT id, phone, email FROM recovery_leads
-      WHERE id = ${input.leadId}::int AND company_id = ${input.companyId}::int
+    WITH company_lock AS (
+      -- O envio de anexo segura esta mesma linha até o POST terminar. Se o
+      -- opt-out chegar primeiro, ele confirma antes e o envio final o verá;
+      -- se chegar depois, espera o envio já iniciado terminar.
+      SELECT id FROM companies WHERE id = ${input.companyId}::int FOR UPDATE
+    ), t AS (
+      SELECT l.id, l.phone, l.email FROM recovery_leads l, company_lock
+      WHERE l.id = ${input.leadId}::int AND l.company_id = ${input.companyId}::int
     ), grp AS (
       SELECT l.id FROM recovery_leads l, t
       WHERE l.company_id = ${input.companyId}::int

@@ -32,6 +32,11 @@ export async function hasPhoneOptOut(companyId: number, phone: string): Promise<
   const variants = getAutomationPhoneVariants(phone)
   if (variants.length === 0) return false
 
+  const result = await db.execute<{ found: number }>(phoneOptOutQuery(companyId, variants))
+  return extractRows<{ found: number }>(result).length > 0
+}
+
+export function phoneOptOutQuery(companyId: number, variants: string[], ignoreDialingZeros = false) {
   const variantsSql = sql.join(
     variants.map(variant => sql`${variant}`),
     sql`, `,
@@ -42,19 +47,29 @@ export async function hasPhoneOptOut(companyId: number, phone: string): Promise<
     sql`, `,
   )
 
-  const result = await db.execute<{ found: number }>(sql`
+  const digits = sql`regexp_replace(phone, '[^0-9]', '', 'g')`
+  // Legado brasileiro também guarda números discados como 0 + código da operadora
+  // + DDD + telefone (ex.: 0 21 11 98765-4321). Só remover zeros deixava o "21"
+  // colado ao DDD e fazia o opt-out desaparecer. A forma sem operadora continua
+  // comparada com as variantes nacionais e com DDI calculadas pelo chamador.
+  const lookup = ignoreDialingZeros ? sql`case
+    when ${digits} ~ '^0[1-9][0-9][1-9][0-9](?:[2-9][0-9]{7}|9[0-9]{8})$'
+      then substring(${digits} from 4)
+    when ${digits} ~ '^0[1-9][0-9](?:[2-9][0-9]{7}|9[0-9]{8})$'
+      then substring(${digits} from 2)
+    else ltrim(${digits}, '0')
+  end` : digits
+  return sql`
     SELECT 1 AS found
     FROM recovery_leads
     WHERE company_id = ${companyId}
-      AND regexp_replace(phone, '[^0-9]', '', 'g') IN (${variantsSql})
+      AND ${lookup} IN (${variantsSql})
       AND (
         whatsapp_consent_status = 'opted_out'
         OR (bot_paused = true AND bot_paused_by IN (${reasonsSql}))
       )
     LIMIT 1
-  `)
-
-  return extractRows<{ found: number }>(result).length > 0
+  `
 }
 
 /**

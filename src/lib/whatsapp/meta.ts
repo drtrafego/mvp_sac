@@ -1,3 +1,7 @@
+import { matchesProviderRecipient, providerObject, providerReportsFailure } from './attachment-provider-response'
+import { isValidMetaMediaId } from './inbound-media'
+import type { AttachmentKind } from './attachment'
+
 interface MetaConfig {
   phoneNumberId: string
   accessToken: string
@@ -44,7 +48,7 @@ export function parseRetryAfter(value: string | null, nowMs = Date.now()): numbe
   return Number.isFinite(dateMs) ? Math.max(0, dateMs - nowMs) : null
 }
 
-async function metaPost(config: MetaConfig, body: unknown): Promise<string | null> {
+async function metaPost(config: MetaConfig, body: unknown, attachmentPhone?: string): Promise<string | null> {
   const res = await fetch(
     `https://graph.facebook.com/v19.0/${config.phoneNumberId}/messages`,
     {
@@ -54,8 +58,36 @@ async function metaPost(config: MetaConfig, body: unknown): Promise<string | nul
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
+      ...(attachmentPhone ? { signal: AbortSignal.timeout(30_000), redirect: 'error' as const } : {}),
     }
   )
+  if (attachmentPhone) {
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined)
+      return null
+    }
+    const data = providerObject(await res.json().catch(() => null))
+    const allowedEnvelope = new Set(['messaging_product', 'contacts', 'messages'])
+    if (!data || Object.keys(data).some(key => !allowedEnvelope.has(key))
+        || ('messaging_product' in data && data.messaging_product !== 'whatsapp')
+        || !Array.isArray(data.messages) || data.messages.length !== 1) return null
+    const message = providerObject(data.messages[0])
+    const id = message?.id
+    const allowedMessage = new Set(['id', 'message_status'])
+    if (!message || Object.keys(message).some(key => !allowedMessage.has(key))
+        || typeof id !== 'string' || !/^(?!error$|failed?$|failure$|rejected$|invalid$)[\x21-\x7e]{4,1024}$/i.test(id)
+        || ('message_status' in message && message.message_status !== 'accepted')
+        || providerReportsFailure(data, attachmentPhone)) return null
+    if ('contacts' in data) {
+      if (!Array.isArray(data.contacts) || !data.contacts.length || !data.contacts.every(value => {
+        const contact = providerObject(value)
+        return contact && ('input' in contact || 'wa_id' in contact)
+          && (!('input' in contact) || matchesProviderRecipient(contact.input, attachmentPhone))
+          && (!('wa_id' in contact) || matchesProviderRecipient(contact.wa_id, attachmentPhone))
+      })) return null
+    }
+    return id
+  }
   if (!res.ok) {
     const err = await res.text()
     if (res.status === 429) {
@@ -68,6 +100,34 @@ async function metaPost(config: MetaConfig, body: unknown): Promise<string | nul
   }
   const data = await res.json() as { messages?: { id: string }[] }
   return data.messages?.[0]?.id ?? null
+}
+
+export async function uploadMetaMedia(config: MetaConfig, file: Blob, filename: string): Promise<string> {
+  const form = new FormData()
+  form.set('messaging_product', 'whatsapp')
+  form.set('type', file.type)
+  form.set('file', file, filename)
+  const response = await fetch(`https://graph.facebook.com/v19.0/${config.phoneNumberId}/media`, {
+    method: 'POST', headers: { Authorization: `Bearer ${config.accessToken}` }, body: form,
+    signal: AbortSignal.timeout(90_000), redirect: 'error',
+  })
+  const data = response.ok ? await response.json() as { id?: unknown } : null
+  if (!response.ok) await response.body?.cancel().catch(() => undefined)
+  if (!data || providerReportsFailure(data) || !isValidMetaMediaId(data.id)) throw new Error('Não foi possível carregar o arquivo na Meta.')
+  return data.id
+}
+
+export function sendMetaMediaById(
+  config: MetaConfig, phone: string, type: AttachmentKind, id: string, caption?: string, filename?: string,
+) {
+  return metaPost(config, {
+    messaging_product: 'whatsapp', to: phone, type,
+    [type]: {
+      id,
+      ...(type !== 'audio' && caption ? { caption } : {}),
+      ...(type === 'document' && filename ? { filename } : {}),
+    },
+  }, phone)
 }
 
 export async function sendMetaText(config: MetaConfig, phone: string, text: string): Promise<string | null> {
