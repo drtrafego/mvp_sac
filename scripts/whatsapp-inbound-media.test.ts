@@ -6,6 +6,7 @@ import { settings, companies, whatsappMessages } from '../src/lib/db/schema'
 import {
   contentTypeFor,
   describeNonMediaMessage,
+  describeUnsupportedMetaMessage,
   documentDisposition,
   extractMetaFileMedia,
   fileKindLabel,
@@ -180,6 +181,22 @@ test('describeNonMediaMessage: reação e tipos que não são dela', () => {
   assert.equal(describeNonMediaMessage('location'), null)
 })
 
+test('describeUnsupportedMetaMessage: explica indisponibilidade sem expor erro bruto', () => {
+  assert.equal(
+    describeUnsupportedMetaMessage({ type: 'unsupported', errors: [{ code: 131060, title: 'segredo externo' }], unsupported: { type: 'image' } }),
+    '⚠️ Mensagem indisponível na API do WhatsApp. Abra o WhatsApp Business para ver o conteúdo original.',
+  )
+  assert.equal(
+    describeUnsupportedMetaMessage({ type: 'unsupported', errors: [{ code: '131051', message: 'texto hostil' }], unsupported: { type: 'reaction' } }),
+    '⚠️ Tipo de mensagem não suportado pela API do WhatsApp. Abra o WhatsApp Business para ver o conteúdo original.',
+  )
+  const generic = describeUnsupportedMetaMessage({ type: 'unsupported', errors: [{ code: '<script>' }], unsupported: { type: '<img>' } })
+  assert.equal(generic, '⚠️ Mensagem não disponibilizada pela API do WhatsApp. Abra o WhatsApp Business para ver o conteúdo original.')
+  assert.doesNotMatch(String(generic), /script|img|hostil|segredo/)
+  assert.equal(describeUnsupportedMetaMessage({ type: 'text' }), null)
+  assert.equal(describeUnsupportedMetaMessage(null), null)
+})
+
 test('rótulos de mídia e de prévia', () => {
   assert.equal(fileKindLabel('image'), 'Imagem')
   assert.equal(fileKindLabel('video'), 'Vídeo')
@@ -189,6 +206,7 @@ test('rótulos de mídia e de prévia', () => {
   assert.equal(fileKindLabel('text'), null)
   assert.equal(previewLabelForType('image'), '📷 Imagem')
   assert.equal(previewLabelForType('sticker'), '🏷️ Figurinha')
+  assert.equal(previewLabelForType('unsupported'), '⚠️ Mensagem indisponível')
   assert.equal(previewLabelForType('text'), null)
   assert.equal(previewLabelForType(null), null)
 })
@@ -412,6 +430,15 @@ test('webhook: o que já funcionava continua igual (texto, áudio, botão, tipo 
 
   const unknown = (await storedMessage({ type: 'order', order: { catalog_id: 'x' } })).row
   assert.deepEqual([unknown.messageType, unknown.content, unknown.mediaUrl], ['text', null, null])
+})
+
+test('webhook: unsupported vira aviso legível e não agenda resposta automática', async () => {
+  const { row } = await storedMessage({ type: 'unsupported', errors: [{ code: 131060 }], unsupported: { type: 'image' } })
+  assert.equal(row.messageType, 'unsupported')
+  assert.equal(row.mediaUrl, null)
+  assert.equal(row.content, '⚠️ Mensagem indisponível na API do WhatsApp. Abra o WhatsApp Business para ver o conteúdo original.')
+  assert.equal(scheduledReplies, 0, 'evento sem conteúdo não pode acionar a IA')
+  assert.equal(updates.length, 0, 'evento sem conteúdo não pode acionar opt-out')
 })
 
 test('webhook: legenda de mídia não dispara opt-out (comportamento anterior), texto digitado continua disparando', async () => {

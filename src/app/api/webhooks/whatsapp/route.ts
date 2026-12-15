@@ -12,7 +12,7 @@ import {
   withReferralHistory, withStoredAdReferral,
 } from '@/lib/whatsapp/ad-referral-sql'
 import { extractAudioMedia } from '@/lib/whatsapp/audio-media'
-import { describeNonMediaMessage, extractMetaFileMedia, fileMediaMarker, isInboundFileType, isInboundInfoType } from '@/lib/whatsapp/inbound-media'
+import { describeNonMediaMessage, describeUnsupportedMetaMessage, extractMetaFileMedia, fileMediaMarker, isInboundFileType, isInboundInfoType } from '@/lib/whatsapp/inbound-media'
 import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
 import { db } from '@/lib/db'
@@ -292,6 +292,11 @@ function extractMeta(body: Record<string, unknown>) {
           // Localização, contato e reação não têm arquivo: viram uma linha de texto legível.
           messageType = type
           content = describeNonMediaMessage(msg)
+        } else if (type === 'unsupported') {
+          // A Meta não entregou o conteúdo original. Preserva a razão na conversa
+          // e não finge que o evento é um texto vazio nem uma mídia baixável.
+          messageType = 'unsupported'
+          content = describeUnsupportedMetaMessage(msg)
         } else if (type === 'audio') {
           messageType = 'audio'
           const mediaId = extractAudioMedia(msg.audio)
@@ -557,7 +562,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // digitado e continuam fora do opt-out por texto, como eram antes de serem gravadas.
     // UazAPI já gravava a legenda como content (imagem/vídeo/figurinha): lá o opt-out por legenda
     // vale como na base, então a guarda só se aplica ao provedor Meta.
-    const isTypedText = parsed.provider !== 'meta' || (!isInboundFileType(messageType) && !isInboundInfoType(messageType))
+    const isTypedText = parsed.provider !== 'meta' || (messageType !== 'unsupported'
+      && !isInboundFileType(messageType) && !isInboundInfoType(messageType))
     const textOptOut = isTypedText && (companyForOptOut?.slug === 'isabela-fanini'
       ? isWhatsAppOptOutText(content)
       : isWhatsAppOptOutExactText(content))
@@ -679,7 +685,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // entra no handler: nesse caso o fluxo só recupera a transcrição para o
     // humano ler e não envia resposta. Antes, o gate aqui descartava o áudio
     // antes de chegar ao caminho transcribePausedAudio da Nara.
-    if ((!lead.botPaused && lead.whatsappConsentStatus !== 'opted_out') || messageType === 'audio') {
+    if (messageType !== 'unsupported'
+      && ((!lead.botPaused && lead.whatsappConsentStatus !== 'opted_out') || messageType === 'audio')) {
       after(() =>
         generateAndSendAiReply(leadId).catch((err) => console.error('[AI Reply] erro no after() do webhook WhatsApp:', err)),
       )

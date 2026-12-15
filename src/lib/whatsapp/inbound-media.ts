@@ -28,6 +28,34 @@ export type InboundFileType = typeof INBOUND_FILE_TYPES[number]
 export const INBOUND_INFO_TYPES = ['location', 'contacts', 'reaction'] as const
 export type InboundInfoType = typeof INBOUND_INFO_TYPES[number]
 
+/**
+ * A Cloud API usa `unsupported` quando não entrega o conteúdo original ao
+ * webhook. Isso não é um arquivo baixável: os códigos conhecidos distinguem
+ * tipo não suportado (131051) de mensagem temporariamente indisponível
+ * (131060). Nunca inclui o texto bruto de `errors`, que é entrada externa.
+ */
+export function describeUnsupportedMetaMessage(msg: unknown): string | null {
+  const message = asRecord(msg)
+  if (!message || message.type !== 'unsupported') return null
+
+  const errors = Array.isArray(message.errors) ? message.errors : []
+  const firstError = asRecord(errors[0])
+  const rawCode = firstError?.code
+  const code = typeof rawCode === 'number' && Number.isSafeInteger(rawCode)
+    ? rawCode
+    : typeof rawCode === 'string' && /^\d{1,9}$/.test(rawCode)
+      ? Number(rawCode)
+      : null
+
+  if (code === 131060) {
+    return '⚠️ Mensagem indisponível na API do WhatsApp. Abra o WhatsApp Business para ver o conteúdo original.'
+  }
+  if (code === 131051) {
+    return '⚠️ Tipo de mensagem não suportado pela API do WhatsApp. Abra o WhatsApp Business para ver o conteúdo original.'
+  }
+  return '⚠️ Mensagem não disponibilizada pela API do WhatsApp. Abra o WhatsApp Business para ver o conteúdo original.'
+}
+
 export function isInboundFileType(value: unknown): value is InboundFileType {
   return typeof value === 'string' && (INBOUND_FILE_TYPES as readonly string[]).includes(value)
 }
@@ -247,6 +275,7 @@ const PREVIEW_LABELS: Record<string, string> = {
   location: '📍 Localização',
   contacts: '👤 Contato',
   reaction: '👍 Reação',
+  unsupported: '⚠️ Mensagem indisponível',
 }
 
 /** Prévia da lista de conversas quando a última mensagem não tem texto. */
