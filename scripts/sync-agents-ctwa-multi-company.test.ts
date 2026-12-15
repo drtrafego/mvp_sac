@@ -138,7 +138,8 @@ async function setupSource(sql: ReturnType<typeof postgres>) {
   await sql`insert into public.ctwa_referrals
     (id, phone_norm, source_id, campaign_name, adset_name, ad_name, tenant_slug, ts, synced_at) values
     ('ctwa-lucas', ${lucasPhone}, '120000000000000001', 'Campanha Lucas Real', 'Conjunto Lucas Real', 'Anúncio Lucas Real', 'drlucas', 1790157600, '2026-09-23 10:00:00Z'),
-    ('ctwa-gramado', ${gramadoPhone}, '120000000000000002', 'Campanha Gramado Real', 'Conjunto Gramado Real', 'Anúncio Gramado Real', 'gramado-plaza', 1790161200, '2026-09-23 11:00:00Z')`
+    ('ctwa-gramado', ${gramadoPhone}, '120000000000000002', 'Campanha Gramado Real', 'Conjunto Gramado Real', 'Anúncio Gramado Real', 'gramado-plaza', 1790161200, '2026-09-23 11:00:00Z'),
+    ('ctwa-fronteira', '5554999992999', '120000000000000098', null, null, null, 'gramado-plaza', 1797331333, '2026-12-15 10:42:13Z')`
 }
 
 async function main() {
@@ -148,6 +149,30 @@ async function main() {
   try {
     applySchema(disposable.url)
     await setupSource(sql)
+    await test('cursor composto percorre 10.001 linhas com o mesmo synced_at sem starvation', async () => {
+      await sql`create temporary table ctwa_cursor_probe (id text primary key, synced_at timestamptz not null)`
+      await sql`insert into ctwa_cursor_probe (id, synced_at)
+        select 'ref-' || lpad(n::text, 5, '0'), '2026-12-15 11:02:04Z'::timestamptz
+        from generate_series(1, 10001) n`
+
+      let cursorAt = '1970-01-01T00:00:00.000Z'
+      let cursorId = ''
+      const pageSizes: number[] = []
+      for (let round = 0; round < 3; round += 1) {
+        const page = await sql`
+          select id, synced_at from ctwa_cursor_probe
+          where (synced_at, id) > (${cursorAt}::timestamptz, ${cursorId}::text)
+          order by synced_at asc, id asc limit 5000
+        `
+        pageSizes.push(page.length)
+        if (page.length) {
+          cursorAt = new Date(page.at(-1)!.synced_at).toISOString()
+          cursorId = page.at(-1)!.id
+        }
+      }
+      assert.deepEqual(pageSizes, [5000, 5000, 1])
+      assert.equal(cursorId, 'ref-10001')
+    })
     const testDb = drizzle(sql, { schema })
     const emails: SendEmailOptions[] = []
     mock.module('@/lib/db', { namedExports: { db: testDb } })
@@ -207,6 +232,59 @@ async function main() {
     await test('cada empresa ativa mantém cursor CTWA próprio', async () => {
       const cursors = await sql`select count(distinct company_id)::int n from sync_cursors where source='ctwa_referrals'`
       assert.equal(cursors[0].n, 3)
+    })
+    await test('referral sincronizado com atraso entra pelo synced_at e mantém a janela pelo instante do clique', async () => {
+      const latePhone = '5554999992099'
+      const clickAt = '2026-12-14T22:45:25.000Z'
+      const arrivedAt = '2026-12-15T11:02:04.000Z'
+      await sql`insert into recovery_leads
+        (company_id, phone, channel, event_type, tracking_source, first_contact_at, created_at, updated_at)
+        select id, ${latePhone}, 'whatsapp', 'reserva_confirmada', 'agente_ia', ${clickAt}, ${clickAt}, ${clickAt}
+        from companies where slug = 'gramado-plaza'`
+      await sql`insert into public.ctwa_referrals
+        (id, phone_norm, source_id, campaign_name, adset_name, ad_name, tenant_slug, ts, synced_at) values
+        ('ctwa-gramado-atrasado', ${latePhone}, '120000000000000099',
+         'Campanha Gramado Atrasada', 'Conjunto Gramado Atrasado', 'Anúncio Gramado Atrasado',
+         'gramado-plaza', ${Math.floor(Date.parse(clickAt) / 1000)}, ${arrivedAt})`
+
+      const lateReport = await syncAgentsAndCompanies()
+      assert.equal(lateReport.ok, true)
+      const [lateLead] = await sql`
+        select tracking_source, meta_ad_id, utm_campaign, adset_name, ad_name
+        from recovery_leads where company_id = (select id from companies where slug='gramado-plaza')
+          and phone = ${latePhone}
+      `
+      assert.equal(lateLead.tracking_source, 'meta_ads')
+      assert.equal(lateLead.meta_ad_id, '120000000000000099')
+      assert.equal(lateLead.utm_campaign, 'Campanha Gramado Atrasada')
+      assert.equal(lateLead.adset_name, 'Conjunto Gramado Atrasado')
+      assert.equal(lateLead.ad_name, 'Anúncio Gramado Atrasado')
+    })
+    await test('referral sem ts usa synced_at sem ser descartado pelo filtro de novidades', async () => {
+      const nullTsPhone = '5554999992098'
+      const arrivedAt = '2026-12-15T12:02:04.000Z'
+      await sql`insert into recovery_leads
+        (company_id, phone, channel, event_type, tracking_source, first_contact_at, created_at, updated_at)
+        select id, ${nullTsPhone}, 'whatsapp', 'reserva_confirmada', 'agente_ia', ${arrivedAt}, ${arrivedAt}, ${arrivedAt}
+        from companies where slug = 'gramado-plaza'`
+      await sql`insert into public.ctwa_referrals
+        (id, phone_norm, source_id, campaign_name, adset_name, ad_name, tenant_slug, ts, synced_at) values
+        ('ctwa-gramado-sem-ts', ${nullTsPhone}, '120000000000000097',
+         'Campanha sem ts', 'Conjunto sem ts', 'Anúncio sem ts',
+         'gramado-plaza', null, ${arrivedAt})`
+
+      const nullTsReport = await syncAgentsAndCompanies()
+      assert.equal(nullTsReport.ok, true)
+      const [nullTsLead] = await sql`
+        select tracking_source, meta_ad_id, utm_campaign, adset_name, ad_name
+        from recovery_leads where company_id = (select id from companies where slug='gramado-plaza')
+          and phone = ${nullTsPhone}
+      `
+      assert.equal(nullTsLead.tracking_source, 'meta_ads')
+      assert.equal(nullTsLead.meta_ad_id, '120000000000000097')
+      assert.equal(nullTsLead.utm_campaign, 'Campanha sem ts')
+      assert.equal(nullTsLead.adset_name, 'Conjunto sem ts')
+      assert.equal(nullTsLead.ad_name, 'Anúncio sem ts')
     })
     await test('só CRM pago com tenant exato recebe aviso; CTWA global nunca dispara entre empresas', async () => {
       const recent = new Date().toISOString()

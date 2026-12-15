@@ -2664,11 +2664,19 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
       // de um cliente a outro que tenha o mesmo telefone no mesmo período.
       if ((ctwaColumns.has('ts') || ctwaColumns.has('synced_at'))
         && ctwaColumns.has('source_id') && ctwaColumns.has('tenant_slug')) {
+        const ctwaTsExpr = ctwaColumns.has('ts')
+          ? `(to_timestamp((case when ts > 9999999999 then ts / 1000.0 else ts end)::double precision) at time zone 'UTC')`
+          : null
+        const ctwaSyncedExpr = ctwaColumns.has('synced_at') ? `(synced_at at time zone 'UTC')` : null
+        const ctwaEventExpr = `coalesce(${[ctwaTsExpr, ctwaSyncedExpr, `'${EPOCH_CURSOR_ISO}'::timestamp`]
+          .filter((expr): expr is string => !!expr).join(', ')})`
+        // O cursor acompanha a chegada à tabela central, não o instante do
+        // clique. A Gabi pode reenviar hoje um referral capturado ontem; se
+        // `ts` vier primeiro, essa linha nasce atrás do cursor e nunca entra.
+        // O instante do clique continua separado abaixo para a janela de 72 h.
         const ctwaSortCandidates = [
-          ctwaColumns.has('ts')
-            ? `(to_timestamp((case when ts > 9999999999 then ts / 1000.0 else ts end)::double precision) at time zone 'UTC')`
-            : null,
-          ctwaColumns.has('synced_at') ? `(synced_at at time zone 'UTC')` : null,
+          ctwaSyncedExpr,
+          ctwaTsExpr,
           `'${EPOCH_CURSOR_ISO}'::timestamp`,
         ].filter((expr): expr is string => !!expr)
         const ctwaSortExpr = `coalesce(${ctwaSortCandidates.join(', ')})`
@@ -2704,6 +2712,11 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
               `select ${ctwaSelectColumns} from public.ctwa_referrals
                where tenant_slug = $1
                  and phone_norm is not null and length(phone_norm) >= 8
+                 -- A primeira ativação do produtor correto traz milhares de
+                 -- linhas históricas com synced_at atual. Só novidades cuja
+                 -- captura está perto da ingestão podem casar com a janela
+                 -- operacional; o histórico antigo não pertence ao sweep de novidades.
+                 and (${ctwaEventExpr}) >= (${ctwaSortExpr}) - interval '7 days'
                  and (${ctwaSortExpr}, ${ctwaCursorIdExpr}) > ($2::timestamp, $3::text)
                order by ${ctwaSortExpr} asc, ${ctwaCursorIdExpr} asc limit ${SYNC_NEW_BATCH_SIZE}`,
               [company.slug, cursorTimestampParam(cursor.newestSyncedAt), cursor.newestSyncedId || '']
@@ -2727,7 +2740,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
           for (const r of ctwaBatch?.rows || []) {
             const norm = normalizeDigits(r.phone_norm)
             const sourceId = (r.source_id || '').trim()
-            const referralAt = parseCursorDate(r.__sync_sort_at) || ctwaTsToDate(r.ts) || parseCursorDate(r.synced_at)
+            const referralAt = ctwaTsToDate(r.ts) || parseCursorDate(r.synced_at) || parseCursorDate(r.__sync_sort_at)
             if (!norm || !referralAt || !/^\d{5,40}$/.test(sourceId) || r.tenant_slug !== company.slug) continue
             const referralWindowStart = new Date(referralAt.getTime() - 72 * 60 * 60 * 1000)
             const referralWindowEnd = new Date(referralAt.getTime() + 72 * 60 * 60 * 1000)
