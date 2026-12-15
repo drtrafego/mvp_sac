@@ -11,6 +11,8 @@ export interface SendEmailOptions {
   /** RFC 5322 headers used to keep replies in the original thread. */
   headers?: Record<string, string>
   companyId?: number
+  suppressErrorDetails?: boolean
+  timeoutMs?: number
 }
 
 const NARA_COMPANY_ID = 498
@@ -27,6 +29,8 @@ export async function sendBrevoEmail({
   replyTo,
   headers,
   companyId,
+  suppressErrorDetails = false,
+  timeoutMs = 30_000,
 }: SendEmailOptions): Promise<{ ok: boolean; data?: { messageId?: string }; error?: string; uncertain?: boolean; isTimeout?: boolean }> {
   let apiKey = process.env.BREVO_API_KEY
   let senderEmail = process.env.BREVO_FROM_EMAIL || 'contato@casaldotrafego.com.br'
@@ -65,7 +69,7 @@ export async function sendBrevoEmail({
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         sender: { email: senderEmail, name: senderName },
         to,
@@ -79,7 +83,7 @@ export async function sendBrevoEmail({
 
     if (!res.ok) {
       const errorPayload = await res.json().catch(() => null)
-      console.error('[Brevo Error]:', errorPayload)
+      if (!suppressErrorDetails) console.error('[Brevo Error]:', errorPayload)
       const message = errorPayload && typeof errorPayload.message === 'string' ? errorPayload.message : `Brevo HTTP ${res.status}`
       return { ok: false, error: message }
     }

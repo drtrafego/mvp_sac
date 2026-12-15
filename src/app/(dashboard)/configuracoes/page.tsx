@@ -75,6 +75,7 @@ interface SettingsData {
   uazapiBaseUrl: string
   uazapiInstanceToken: string
   notificationPhone: string
+  notificationEmail: string
   brevoApiKey: string
   brevoSenderEmail: string
   brevoSenderName: string
@@ -158,6 +159,7 @@ const defaults: SettingsData = {
   uazapiBaseUrl: '',
   uazapiInstanceToken: '',
   notificationPhone: '',
+  notificationEmail: '',
   brevoApiKey: '',
   brevoSenderEmail: '',
   brevoSenderName: '',
@@ -1040,6 +1042,7 @@ export default function ConfiguracoesPage() {
   const router = useRouter()
   const [form, setForm] = useState<SettingsData>(defaults)
   const [loadedMetaLeadSettings, setLoadedMetaLeadSettings] = useState<MetaLeadSettings | null>(null)
+  const [loadedNotificationEmail, setLoadedNotificationEmail] = useState<string | null>(null)
   const [canManageIntegrations, setCanManageIntegrations] = useState(false)
   const [sheetsCompanyId, setSheetsCompanyId] = useState<number | null>(null)
   const [activeSettingsTab, setActiveSettingsTab] = useState<'geral' | 'saude'>('geral')
@@ -1079,6 +1082,8 @@ export default function ConfiguracoesPage() {
       metaLeadsPageAccessToken: data.metaLeadsPageAccessToken ?? '',
       metaLeadsEnabled: data.metaLeadsEnabled === true,
     }
+    const notificationEmail = data.notificationEmail ?? ''
+    setLoadedNotificationEmail(r.ok ? notificationEmail : null)
     setLoadedMetaLeadSettings(r.ok ? metaLeadSettings : null)
     setForm({
         companySlug: data.companySlug ?? '',
@@ -1111,6 +1116,7 @@ export default function ConfiguracoesPage() {
         uazapiBaseUrl: data.uazapiBaseUrl ?? '',
         uazapiInstanceToken: data.uazapiInstanceToken ?? '',
         notificationPhone: data.notificationPhone ?? '',
+        notificationEmail,
         brevoApiKey: data.brevoApiKey ?? '',
         brevoSenderEmail: data.brevoSenderEmail ?? '',
         brevoSenderName: data.brevoSenderName ?? '',
@@ -1197,6 +1203,9 @@ export default function ConfiguracoesPage() {
     setSaveError(null)
     try {
       const settingsToSave: Partial<SettingsData> = { ...form }
+      if (!canManageIntegrations || loadedNotificationEmail === null || form.notificationEmail === loadedNotificationEmail) {
+        delete settingsToSave.notificationEmail
+      }
       for (const key of metaLeadFields) {
         if (!canManageIntegrations || !loadedMetaLeadSettings || form[key] === loadedMetaLeadSettings[key]) {
           delete settingsToSave[key]
@@ -1866,6 +1875,23 @@ export default function ConfiguracoesPage() {
         <p className="text-micro text-fg-subtle max-w-[var(--w-form)]">
           Utilizado para envio de notificações por e-mail, entrega de boletos/Pix por e-mail e sequências de e-mail marketing transacional da sua empresa.
         </p>
+        <div className="space-y-1.5">
+          <Label htmlFor="notification-email">E-mail de aviso de lead novo</Label>
+          <Input
+            id="notification-email"
+            value={form.notificationEmail}
+            onChange={e => set('notificationEmail', e.target.value)}
+            placeholder="voce@exemplo.com"
+            disabled={!canManageIntegrations}
+            aria-describedby="notification-email-help"
+            className="bg-surface-inset border-line-subtle h-11 lg:h-9 max-w-[var(--w-form)]"
+          />
+          <p id="notification-email-help" className="text-micro text-fg-subtle max-w-[var(--w-form)]">
+            Pode colocar vários emails separados por vírgula. Em branco, os avisos vão automaticamente para o dono ou administrador da empresa.
+            Limite de 5 endereços.
+            A primeira sincronização da planilha e as cargas históricas não disparam email.
+          </p>
+        </div>
         <div className="space-y-1.5">
           <Label>Chave de API da Brevo (API Key v3)</Label>
           <SecretInput

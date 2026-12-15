@@ -5,6 +5,7 @@ import path from 'node:path'
 import postgres from 'postgres'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import * as schema from '../src/lib/db/schema'
+import type { SendEmailOptions } from '../src/lib/email/brevo'
 
 const PROJECT_ROOT = path.resolve(__dirname, '..')
 const CONTAINER_NAME = 'sync_agents_ctwa_multi_company_test'
@@ -148,7 +149,14 @@ async function main() {
     applySchema(disposable.url)
     await setupSource(sql)
     const testDb = drizzle(sql, { schema })
+    const emails: SendEmailOptions[] = []
     mock.module('@/lib/db', { namedExports: { db: testDb } })
+    mock.module('@/lib/email/brevo', { namedExports: {
+      sendBrevoEmail: async (email: SendEmailOptions) => {
+        emails.push(email)
+        return { ok: true }
+      },
+    } })
     mock.module('@/lib/db/agents-db', {
       namedExports: {
         getAgentsDbUrl: async () => disposable.url,
@@ -197,6 +205,51 @@ async function main() {
     await test('cada empresa ativa mantém cursor CTWA próprio', async () => {
       const cursors = await sql`select count(distinct company_id)::int n from sync_cursors where source='ctwa_referrals'`
       assert.equal(cursors[0].n, 3)
+    })
+    await test('só CRM pago com tenant exato recebe aviso; CTWA global nunca dispara entre empresas', async () => {
+      const recent = new Date().toISOString()
+      const old = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString()
+      const ctwaPhone = '5554998871470'
+      const nativePhone = '5511988774567'
+      const oldPhone = '5511988774568'
+      const manualPhone = '5554998871471'
+      const directPhone = '5554998871472'
+      const instagramPhone = '5554998871473'
+      await sql`update settings s set notification_email = c.slug || '@exemplo.invalid'
+        from companies c where c.id = s.company_id and c.slug in ('drlucas', 'gramado-plaza')`
+      await sql`insert into recovery_leads (company_id, phone, channel, event_type, created_at)
+        select id, ${manualPhone}, 'whatsapp', 'manual', ${recent}
+        from companies where slug = 'gramado-plaza'`
+      await sql`insert into drlucas.crm_leads (id, name, phone, campaign_source, created_at) values
+        ('aviso-crm', 'Novo do CRM', ${nativePhone}, 'Anúncio', ${recent}),
+        ('aviso-antigo', 'Histórico do CRM', ${oldPhone}, 'Anúncio', ${old})`
+      await sql`insert into gramadoplazza.conversations values
+        ('aviso-ctwa', ${ctwaPhone}, 'whatsapp', 'Novo do CTWA', ${recent}, ${recent}, 0),
+        ('aviso-direto', ${directPhone}, 'whatsapp', 'WhatsApp direto', ${recent}, ${recent}, 0),
+        ('aviso-ig', ${instagramPhone}, 'instagram', 'Instagram DM', ${recent}, ${recent}, 0)`
+      await sql`insert into drlucas.conversations values
+        ('aviso-ctwa-mesmo-telefone', ${ctwaPhone}, 'whatsapp', 'Mesmo telefone em outro tenant', ${recent}, ${recent}, 0)`
+      await sql`insert into public.ctwa_referrals (id, phone_norm, campaign_name, ts, synced_at) values
+        ('nova-ctwa', ${ctwaPhone}, 'Campanha da nova conversa', ${Date.parse(recent)}, ${recent}),
+        ('referral-correspondendo-ao-manual', ${manualPhone}, 'Campanha do lead existente', ${Date.parse(recent)}, ${recent})`
+
+      const newReport = await syncAgentsAndCompanies()
+      assert.equal(newReport.ok, true)
+      assert.equal(newReport.leadsCreated, 6)
+      assert.deepEqual(emails.map(email => [email.subject, email.to]), [
+        ['Novo lead: Novo do CRM', [{ email: 'drlucas@exemplo.invalid' }]],
+      ])
+      const inspected = await sql`
+        select phone, channel, tracking_source, new_lead_notified_at from recovery_leads
+        where phone in ${sql([ctwaPhone, nativePhone, oldPhone, manualPhone, directPhone, instagramPhone])}
+      `
+      assert.equal(inspected.length, 7)
+      assert.equal(inspected.find(row => row.phone === instagramPhone)?.channel, 'instagram')
+      assert.equal(inspected.find(row => row.phone === oldPhone)?.tracking_source, 'meta_ads')
+      assert.equal(inspected.find(row => row.phone === manualPhone)?.tracking_source, 'meta_ads')
+      assert.deepEqual(inspected.filter(row => row.new_lead_notified_at).map(row => row.phone), [nativePhone])
+      assert.equal((await syncAgentsAndCompanies()).leadsCreated, 0)
+      assert.equal(emails.length, 1)
     })
   } finally {
     await sql.end({ timeout: 2 })

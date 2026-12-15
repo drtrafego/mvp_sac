@@ -8,6 +8,7 @@ import { isUniqueViolation } from '@/lib/webhook-dedup'
 import { normalizeWhatsAppPhone } from '@/lib/whatsapp/jid'
 import { canonicalUazapiPhone } from '@/lib/whatsapp/uazapi-phone'
 import { brazilianMobilePhoneAlternatives } from '@/lib/whatsapp/sheet-lead-phone'
+import { notifyNewLead, type NewLeadNotificationRound } from '@/lib/notify-lead'
 
 export type LeadFormSource = 'meta_leadgen' | 'google_sheets'
 export type LeadFormPlatform = 'sac' | 'import_planilha'
@@ -416,6 +417,7 @@ async function executeLeadFormAuditLocked(companyId: number, referenceId: string
 /** Persiste lead e histórico na mesma instrução e serializa gravações da mesma entrega. */
 export async function ingestLeadFormSubmission(
   input: LeadFormSubmissionInput,
+  notifications?: NewLeadNotificationRound | false,
 ): Promise<LeadFormIngestResult> {
   if (!Number.isSafeInteger(input.companyId) || input.companyId <= 0) {
     throw new Error('companyId inválido na ingestão de formulário')
@@ -782,6 +784,12 @@ export async function ingestLeadFormSubmission(
       const handled = await findHandledSubmission()
       if (handled) return handled
       throw new Error('Falha ao inserir lead e histórico atomicamente')
+    }
+
+    if (input.source === 'meta_leadgen' && parsedSubmittedAt && notifications !== false) {
+      const candidate = { id: leadId, createdAt: parsedSubmittedAt, insertedAt: now }
+      if (notifications) notifications.add(input.companyId, candidate)
+      else await notifyNewLead(input.companyId, candidate)
     }
 
     return {

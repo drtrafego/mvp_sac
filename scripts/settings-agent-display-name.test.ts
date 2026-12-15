@@ -79,17 +79,16 @@ async function main() {
       returning *
     `
     const database = drizzle(sql, { schema })
+    const requireCompany = async () => {
+      const [company] = await database.select().from(schema.companies).where(eq(schema.companies.id, seededCompany.id))
+      return company
+    }
 
     mock.module('@/lib/db', { namedExports: { db: database } })
     mock.module('@/lib/auth', {
       namedExports: {
-        requireCompany: async () => {
-          const [company] = await database
-            .select()
-            .from(schema.companies)
-            .where(eq(schema.companies.id, seededCompany.id))
-          return company
-        },
+        requireCompany,
+        getCompanyAccess: async () => ({ company: await requireCompany(), role: 'admin' }),
         getCurrentUser: async () => null,
       },
     })

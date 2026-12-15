@@ -3,7 +3,7 @@ export const maxDuration = 60
 
 import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'crypto'
-import { syncAgentsAndCompanies } from '@/lib/sync-agents'
+import { safeSyncFailureKind, syncAgentsAndCompanies } from '@/lib/sync-agents'
 import { db } from '@/lib/db'
 import { companies, settings, whatsappMessages } from '@/lib/db/schema'
 import { and, eq, sql } from 'drizzle-orm'
@@ -58,7 +58,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       if (!pausa.ok) console.error('[Cron Sync Agents] Pausa SAC->Gabi INCOMPLETA: a Gabi pode não ter sabido de uma pausa do SAC')
     }
   } catch (err) {
-    console.error('[Cron Sync Agents] Pausa SAC->Gabi falhou:', err instanceof Error ? err.message : err)
+    console.error('[Cron Sync Agents] Pausa SAC->Gabi falhou', { kind: safeSyncFailureKind(err) })
   }
 
   try {
@@ -118,14 +118,14 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         }
       }
     } catch (err) {
-      console.error('[Cron Sync Agents] Falha ao checar canais calados', err)
+      console.error('[Cron Sync Agents] Falha ao checar canais calados', { kind: safeSyncFailureKind(err) })
     }
 
     return NextResponse.json(report)
   } catch (error) {
-    console.error('[Cron Sync Agents Error]:', error)
+    console.error('[Cron Sync Agents Error]', { kind: safeSyncFailureKind(error) })
     return NextResponse.json(
-      { ok: false, error: 'Erro ao sincronizar agentes', detail: String(error) },
+      { ok: false, error: 'Erro ao sincronizar agentes' },
       { status: 500 }
     )
   }

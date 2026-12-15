@@ -4,6 +4,7 @@ import { normalizeMetaLeadPageId } from '@/lib/db/meta-leadforms-settings'
 import { recoveryLeads, sacAuditEvents, settings, syncCursors } from '@/lib/db/schema'
 import { ingestLeadFormSubmission, isMetaTestLead, normalizeLeadFormContact } from '@/lib/lead-form-ingest'
 import { shouldWriteSettingsField } from '@/lib/settings-mask'
+import { NewLeadNotificationRound } from '@/lib/notify-lead'
 import {
   fetchMetaFormLeads,
   fetchMetaLeadForms,
@@ -82,11 +83,13 @@ function reportError(companyId: number, pageId: string, formId: string | null, k
 }
 
 /** A rota serializa execuções para que dois lotes não disputem o mesmo cursor. */
-export async function runMetaLeadFormsCron({ deadlineMs, now = Date.now }: {
+export async function runMetaLeadFormsCron({ deadlineMs, now = Date.now, notificationRound }: {
   deadlineMs: number
   now?: () => number
+  notificationRound?: NewLeadNotificationRound
 }) {
   const timeLeft = () => deadlineMs - now()
+  const notifications = notificationRound ?? new NewLeadNotificationRound()
   const summary = { companies: 0, forms: 0, created: 0, enriched: 0, duplicates: 0, noPhone: 0,
     skippedRows: 0, expiredRows: 0, errors: 0, partial: false }
 
@@ -100,6 +103,9 @@ export async function runMetaLeadFormsCron({ deadlineMs, now = Date.now }: {
     const key = { companyId, source: FORM_SOURCE, sourceKey: `${pageId}:${form.id}` }
     const cursor = await loadCursor(key)
     const since = cursor?.newestSyncedAt ?? null
+    // Sem fronteira confirmada, a varredura ainda é histórica. A marca de
+    // fase independe do cursor opaco, que a Meta pode expirar entre rodadas.
+    const historical = !since
     // Campos do cursor do formulário: marca confirmada, falhas por ID, maior data
     // da primeira página e posição opaca da varredura atual, respectivamente.
     const failures: Record<string, FailedRow> = cursor?.newestSyncedId ? JSON.parse(cursor.newestSyncedId) : {}
@@ -145,7 +151,10 @@ export async function runMetaLeadFormsCron({ deadlineMs, now = Date.now }: {
       } catch (error) {
         if (error instanceof MetaGraphError && error.kind === 'invalid-cursor') {
           // Se o cursor opaco expirar, recomeça na fronteira já concluída.
-          await saveCursor(key, { backfillBeforeId: null, backfillBeforeAt: null }, now())
+          await saveCursor(key, {
+            backfillBeforeId: null,
+            backfillBeforeAt: firstPageMax ?? cursor?.backfillBeforeAt ?? new Date(0),
+          }, now())
         }
         throw error
       }
@@ -174,7 +183,7 @@ export async function runMetaLeadFormsCron({ deadlineMs, now = Date.now }: {
           if (!pendingPhone && failures[rowKey]?.phonePending) delete failures[rowKey]
           const result = await ingestLeadFormSubmission({
             ...lead, ...scope, formName: form.name,
-          })
+          }, historical ? false : notifications)
           if (result.status === 'created') summary.created += 1
           if (result.status === 'enriched') summary.enriched += 1
           if (result.status === 'duplicate') summary.duplicates += 1
@@ -188,7 +197,7 @@ export async function runMetaLeadFormsCron({ deadlineMs, now = Date.now }: {
       if (timeLeft() <= 0) return
       after = batch.after
       if (after) {
-        await saveCursor(key, { backfillBeforeId: after, backfillBeforeAt: firstPageMax,
+        await saveCursor(key, { backfillBeforeId: after, backfillBeforeAt: firstPageMax ?? new Date(0),
           lastRunAt: scanStartedAt, newestSyncedId: JSON.stringify(failures) }, now())
         continue
       }
@@ -309,5 +318,6 @@ export async function runMetaLeadFormsCron({ deadlineMs, now = Date.now }: {
     }
   }
   if (timeLeft() <= 0) summary.partial = true
+  if (!notificationRound) await notifications.flush()
   return summary
 }

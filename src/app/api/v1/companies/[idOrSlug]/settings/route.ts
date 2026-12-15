@@ -10,6 +10,7 @@ import { maskSettingsRow, shouldWriteSettingsField } from '@/lib/settings-mask'
 import { parseAgentDisplayName } from '@/lib/agent-display-name'
 import { getCompanyAccess } from '@/lib/auth'
 import { roleSatisfies } from '@/lib/company-role'
+import { parseNotificationEmail } from '@/lib/notification-email'
 
 type Params = { params: Promise<{ idOrSlug: string }> }
 
@@ -61,15 +62,20 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
   const body = parsedBody as Record<string, unknown>
   const touchesMetaLeads = ['metaLeadsEnabled', 'metaLeadsPageId', 'metaLeadsPageAccessToken']
     .some(key => key in body)
-  if (touchesMetaLeads && !context.isSuperAdmin) {
+  if ((touchesMetaLeads || body.notificationEmail !== undefined) && !context.isSuperAdmin) {
     const access = context.isAgentApiKey ? null : await getCompanyAccess().catch(() => null)
     if (!access || access.company.id !== context.company.id || !roleSatisfies(access.role, 'admin')) {
-      return NextResponse.json({ error: 'Apenas administradores da empresa podem alterar a integração de formulários.' }, { status: 403 })
+      const error = touchesMetaLeads
+        ? 'Apenas administradores da empresa podem alterar a integração de formulários.'
+        : 'Apenas administradores da empresa podem alterar o e-mail de aviso.'
+      return NextResponse.json({ error }, { status: 403 })
     }
   }
   let agentDisplayName: string | undefined
+  let notificationEmail: string | null | undefined
   try {
     agentDisplayName = parseAgentDisplayName(body.agentDisplayName)
+    notificationEmail = parseNotificationEmail(body.notificationEmail)
   } catch (validationError) {
     return NextResponse.json(
       { error: validationError instanceof Error ? validationError.message : 'Nome do bot inválido.' },
@@ -137,6 +143,7 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
     for (const k of allowedKeys) {
       if (shouldWriteSettingsField(k, normalizedBody[k])) updateData[k] = normalizedBody[k]
     }
+    if (notificationEmail !== undefined) updateData.notificationEmail = notificationEmail
     // Os gates são booleanos não-secretos e ficam fora da allowlist de strings:
     // shouldWriteSettingsField() filtra placeholders mascarados de credenciais.
     for (const key of booleanKeys) {

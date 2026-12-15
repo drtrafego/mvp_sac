@@ -3,9 +3,11 @@ import { resolveAgentsDbSource, type AgentsDbSourceDiagnostic } from './agents-s
 
 let _sqlInstance: ReturnType<typeof postgres> | null = null
 let _lastUrl: string | null = null
+type UnsafeQueryParams = Parameters<ReturnType<typeof postgres>['unsafe']>[1]
 
 export function getAgentsDbSourceDiagnostic(): AgentsDbSourceDiagnostic {
   const { url: _url, ...diagnostic } = resolveAgentsDbSource()
+  void _url
   return diagnostic
 }
 
@@ -62,7 +64,7 @@ export async function getAgentsDb() {
  */
 export async function queryAgentsDb<T = Record<string, unknown>>(
   query: string,
-  params: any[] = []
+  params: UnsafeQueryParams = []
 ): Promise<T[] | null> {
   const sql = await getAgentsDb()
   if (!sql) return null
@@ -71,8 +73,14 @@ export async function queryAgentsDb<T = Record<string, unknown>>(
     const rows = await sql.unsafe(query, params)
     return rows as unknown as T[]
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    console.error('[Agents DB Error]:', message.replace(/postgres(?:ql)?:\/\/[^\s)]+/gi, 'postgres://[redacted]'))
+    const name = error instanceof Error ? error.name : ''
+    const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+    const kind = ['ECONNRESET', 'ECONNREFUSED', 'ENETUNREACH', 'EAI_AGAIN'].includes(code)
+      ? 'network'
+      : (/^(?:22|23|40|42|53|57)/.test(code) || /postgres/i.test(name) ? 'database' : 'unknown')
+    // Mensagens do driver podem carregar os parâmetros da consulta (nome,
+    // telefone e e-mail). O log operacional recebe só uma categoria fixa.
+    console.error('[Agents DB Error]', { kind })
     return null
   }
 }

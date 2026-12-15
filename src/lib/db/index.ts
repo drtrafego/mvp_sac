@@ -758,6 +758,35 @@ export function triggerLeadFormAuditNonCritical(
   return run
 }
 
+export async function ensureLeadNotificationSchema(client: SchemaSqlClient): Promise<void> {
+  await client`
+    DO $$
+    BEGIN
+      SET LOCAL lock_timeout = '3s';
+      PERFORM pg_advisory_xact_lock(hashtext('sac_new_lead_email_schema'));
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'settings' AND column_name = 'notification_email'
+      ) THEN
+        ALTER TABLE public.settings ADD COLUMN IF NOT EXISTS notification_email text;
+      END IF;
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'recovery_leads' AND column_name = 'new_lead_notified_at'
+      ) THEN
+        ALTER TABLE public.recovery_leads ADD COLUMN IF NOT EXISTS new_lead_notified_at timestamp;
+      END IF;
+      IF to_regclass('public.new_lead_email_limits') IS NULL THEN
+        CREATE TABLE IF NOT EXISTS public.new_lead_email_limits (
+          company_id integer PRIMARY KEY REFERENCES public.companies(id) ON DELETE CASCADE,
+          reservations timestamptz[] NOT NULL
+        );
+      END IF;
+    END
+    $$
+  `
+}
+
 function ensureCoreSchema(client: SchemaSqlClient): Promise<void> {
   if (!_migrationPromise) {
     _migrationPromise = (async () => {
@@ -801,6 +830,7 @@ function ensureCoreSchema(client: SchemaSqlClient): Promise<void> {
         // Fica no bloco sequencial inicial, antes de Promise.allSettled, para
         // evitar SQLSTATE 42703 em queries SELECT * do Drizzle.
         await ensureCrmParityColumns(client)
+        await ensureLeadNotificationSchema(client)
 
         // Keep this DDL sequential: the indexes depend on the table and must
         // not race it inside the best-effort batch below.

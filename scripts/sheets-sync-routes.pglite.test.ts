@@ -12,11 +12,14 @@ import { SHEET_SHARING_REQUIRED } from '../src/lib/sheets-messages'
 import {
   companies,
   companyPauseSwitches,
+  newLeadEmailLimits,
   recoveryLeads,
   sacAuditEvents,
   sheetsIntegrations,
+  settings,
   syncCursors,
 } from '../src/lib/db/schema'
+import type { SendEmailOptions } from '../src/lib/email/brevo'
 
 const localRequire = createRequire(import.meta.url)
 const moduleRuntime = localRequire('node:module')
@@ -116,6 +119,15 @@ mockModule('@/lib/auth', {
   },
 })
 mockModule('@/lib/db', { namedExports: { db: dbProxy } })
+const emailAttempts: SendEmailOptions[] = []
+let rejectBrevo = false
+mockModule('@/lib/email/brevo', { namedExports: {
+  sendBrevoEmail: async (email: SendEmailOptions) => {
+    emailAttempts.push(email)
+    if (rejectBrevo) throw new Error('Responder para lead-privado@exemplo.invalid ou 5511990019933')
+    return { ok: true }
+  },
+} })
 mockModule(localRequire.resolve('postgres'), { defaultExport: mockPostgresFactory })
 mockModule('postgres', { defaultExport: mockPostgresFactory })
 class MockGoogleSheetsError extends Error {
@@ -192,6 +204,8 @@ before(async () => {
     recoveryLeads,
     sacAuditEvents,
     companyPauseSwitches,
+    newLeadEmailLimits,
+    settings,
   ])) as unknown as Harness
   activeDb = harness.db as unknown as Record<string, unknown>
 
@@ -990,9 +1004,12 @@ describe('Regressões da revisão independente', () => {
     assert.equal(imported.formData?.Pergunta, 'Resposta do lead novo')
   })
 
-  test('cron grava cursor dentro da planilha, roda as seguintes e retoma as linhas pendentes', async () => {
+  test('cron grava cursor dentro da planilha, roda as seguintes e retoma as linhas pendentes', async (t) => {
     const db = dbClient()
     await db.update(sheetsIntegrations).set({ isActive: false })
+    await db.insert(settings).values({ companyId: 1, notificationEmail: 'primeira-rodada@exemplo.invalid' })
+    t.after(async () => { await db.delete(settings).where(eq(settings.companyId, 1)) })
+    const initialEmails = emailAttempts.length
     const bigId = SHEET_LONG
     const smallId = SHEET_SHORT
     const [big, small] = await db.insert(sheetsIntegrations).values([
@@ -1023,13 +1040,34 @@ describe('Regressões da revisão independente', () => {
     const second = await syncLib.runSheetsSyncCron({ now: () => new Date(1_700_000_050_000) })
     assert.equal(second.created, bigRows.length - 2 - firstCount + 1)
     assert.equal(second.conflicts, 1)
-    assert.ok(ranges.some(range => range.includes(`A${2 + firstCount + first.conflicts}:`)), ranges.join(', '))
+    assert.deepEqual(ranges, ["'Leads'!A:ZZ"])
     const [completed] = await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.id, big.id))
     const [following] = await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.id, small.id))
     assert.equal(completed.lastSyncStatus, 'success')
     assert.equal(completed.lastSyncCount, bigRows.length - 2)
     assert.equal(completed.lastSyncError, '2 conflito(s) de identificação.')
     assert.equal(following.lastSyncCount, 1)
+    assert.equal(emailAttempts.length, initialEmails)
+  })
+
+  test('uma aba com grade física grande usa uma única leitura de valores', async () => {
+    const db = dbClient()
+    await db.update(sheetsIntegrations).set({ isActive: false })
+    const companyId = 33
+    const spreadsheetId = 'LargePhysicalGridSingleRead000000000001'
+    await db.insert(companies).values({ id: companyId, name: 'Empresa Cota', slug: 'empresa-cota' })
+    const [integration] = await db.insert(sheetsIntegrations).values({ companyId, spreadsheetId }).returning()
+    const ranges: string[] = []
+    mockMetaHandler = async () => ({ title: 'Grade física', tabs: ['Leads'] })
+    mockFetchHandler = async (_id, range) => {
+      ranges.push(range)
+      return [['email'], ['lead@exemplo.invalid']]
+    }
+
+    const result = await syncLib.syncSingleIntegration(integration, { now: () => new Date('2026-12-15T03:00:00Z') })
+
+    assert.equal(result.created, 1)
+    assert.deepEqual(ranges, ["'Leads'!A:ZZ"])
   })
 })
 
@@ -1200,4 +1238,99 @@ test('só a plataforma concede ou remove o vínculo com mapa vazio; a empresa op
   assert.deepEqual(await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.spreadsheetId, spreadsheetId)), [])
   const imported = await db.select().from(recoveryLeads).where(eq(recoveryLeads.name, 'Lead sincronizado pela empresa'))
   assert.deepEqual(imported.map(lead => lead.companyId), [2])
+})
+
+test('aviso de planilha agrupa integrações, pula a primeira varredura e preserva o lead se a Brevo falhar', async (t) => {
+  const db = dbClient()
+  const companyId = 31
+  const mockNow = new Date()
+  const recent = mockNow.toISOString()
+  const yesterday = new Date(mockNow.getTime() - 25 * 60 * 60 * 1000).toISOString()
+  const sheetIds = ['NotifySheetA000000000000000000000000001', 'NotifySheetB000000000000000000000000002']
+  await db.insert(companies).values({ id: companyId, name: 'Empresa Avisos', slug: 'aviso-planilha' })
+  await db.insert(settings).values({ companyId, notificationEmail: 'aviso-planilha@exemplo.invalid' })
+  await db.insert(sheetsIntegrations).values(sheetIds.map(spreadsheetId => ({ companyId, spreadsheetId, sheetName: 'Leads' })))
+  const rows = new Map(sheetIds.map((id, index) => [id, [
+    ['created_time', 'full_name', 'phone_number', 'email', 'Interesse'],
+    [recent, `Já estava na planilha ${index}`, `1199001000${index}`, '', 'Serviço'],
+  ]]))
+  mockMetaHandler = async () => ({ title: 'Avisos', tabs: ['Leads'] })
+  mockFetchHandler = async id => rows.get(id) ?? []
+  const attemptsStart = emailAttempts.length
+  const sync = () => syncLib.syncCompanyIntegrations(companyId, { now: () => mockNow })
+
+  assert.equal((await sync()).created, 2)
+  assert.equal(emailAttempts.length, attemptsStart)
+
+  for (const [index, id] of sheetIds.entries()) {
+    for (let row = 0; row < 3; row++) rows.get(id)?.push([recent, `Nome ${index}/${row}`, `11990012${index}0${row}`, '', 'Serviço'])
+  }
+  rows.get(sheetIds[0])?.push([yesterday, 'Lead histórico', '11990019932', '', 'Antigo'])
+  assert.equal((await sync()).created, 7)
+  assert.equal(emailAttempts.length, attemptsStart + 1)
+  assert.equal(emailAttempts.at(-1)?.subject, '6 novos leads: Empresa Avisos')
+  assert.deepEqual(emailAttempts.at(-1)?.to, [{ email: 'aviso-planilha@exemplo.invalid' }])
+  assert.doesNotMatch(emailAttempts.at(-1)?.htmlContent ?? '', /histórico|Já estava na planilha/)
+  assert.equal((await sync()).created, 0)
+  assert.equal(emailAttempts.length, attemptsStart + 1)
+
+  const warnings = t.mock.method(console, 'warn', () => {})
+  rows.get(sheetIds[0])?.push([recent, 'Lead privado', '11990019933', 'lead-privado@exemplo.invalid', '<b>Serviço</b>'])
+  rejectBrevo = true
+  try {
+    const result = await sync()
+    assert.equal(result.ok, true)
+    assert.equal(result.created, 1)
+    assert.equal(emailAttempts.length, attemptsStart + 2)
+    const [lead] = await db.select().from(recoveryLeads).where(and(
+      eq(recoveryLeads.companyId, companyId), eq(recoveryLeads.phone, '5511990019933'),
+    ))
+    assert.equal(lead.email, 'lead-privado@exemplo.invalid')
+    assert.ok(lead.newLeadNotifiedAt)
+    assert.equal(warnings.mock.callCount(), 1)
+    assert.doesNotMatch(JSON.stringify(warnings.mock.calls[0].arguments), /Lead privado|5511990019933|lead-privado@/)
+    assert.equal((await sync()).created, 0)
+    assert.equal(emailAttempts.length, attemptsStart + 2)
+  } finally {
+    rejectBrevo = false
+  }
+})
+
+test('retomada legada continua silenciosa e data inválida nunca autoriza aviso', async () => {
+  const db = dbClient()
+  const companyId = 32
+  const mockNow = new Date()
+  const recent = mockNow.toISOString()
+  const spreadsheetId = 'LegacyResumeNotifySheet00000000000000001'
+  await db.insert(companies).values({ id: companyId, name: 'Empresa Retomada', slug: 'aviso-retomada' })
+  await db.insert(settings).values({ companyId, notificationEmail: 'retomada@exemplo.invalid' })
+  const [integration] = await db.insert(sheetsIntegrations).values({
+    companyId, spreadsheetId, sheetName: 'Leads', lastSyncedAt: mockNow,
+    lastSyncStatus: 'partial', lastSyncCount: 0,
+  }).returning()
+  await db.insert(syncCursors).values({
+    companyId, source: 'google_sheets', sourceKey: String(integration.id),
+    backfillBeforeId: '2:0', newestSyncedId: null, lastRunAt: mockNow,
+  })
+  const rows = [
+    ['created_time', 'full_name', 'phone_number'],
+    [recent, 'Retomado com data', '11990023201'],
+    ['data-impossível', 'Retomado sem data válida', '11990023202'],
+  ]
+  mockMetaHandler = async () => ({ title: 'Retomada', tabs: ['Leads'] })
+  mockFetchHandler = async () => rows
+  const attemptsStart = emailAttempts.length
+
+  assert.equal((await syncLib.syncSingleIntegration(integration, { now: () => mockNow })).created, 2)
+  assert.equal(emailAttempts.length, attemptsStart)
+
+  rows.push(
+    [recent, 'Incremental com data', '11990023203'],
+    ['inválida', 'Incremental sem data válida', '11990023204'],
+  )
+  const [reloaded] = await db.select().from(sheetsIntegrations).where(eq(sheetsIntegrations.id, integration.id))
+  assert.equal((await syncLib.syncSingleIntegration(reloaded, { now: () => mockNow })).created, 2)
+  assert.equal(emailAttempts.length, attemptsStart + 1)
+  assert.equal(emailAttempts.at(-1)?.subject, 'Novo lead: Incremental com data')
+  assert.doesNotMatch(emailAttempts.at(-1)?.htmlContent ?? '', /sem data válida/)
 })

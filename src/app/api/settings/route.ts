@@ -10,6 +10,7 @@ import { parseAgentDisplayName } from '@/lib/agent-display-name'
 import { parseSacObject, getCompanyPipelineStageIds, SacInputError } from '@/lib/sac-access'
 import { isInstagramInboxPlacement } from '@/lib/instagram-inbox-placement'
 import { homeLayoutFromRow, isHomeLayout } from '@/lib/dashboard/home-layout'
+import { parseNotificationEmail } from '@/lib/notification-email'
 
 async function canManageCompanyIntegrations(): Promise<boolean> {
   const user = await getCurrentUser()
@@ -73,6 +74,7 @@ const WRITABLE_SETTING_FIELDS = [
   ['uazapiBaseUrl', 'string'],
   ['uazapiInstanceToken', 'string'],
   ['notificationPhone', 'string'],
+  ['notificationEmail', 'present'],
   ['brevoApiKey', 'string'],
   ['brevoSenderEmail', 'string'],
   ['brevoSenderName', 'string'],
@@ -159,6 +161,7 @@ export async function GET(): Promise<NextResponse> {
       uazapiBaseUrl: '',
       uazapiInstanceToken: '',
       notificationPhone: '',
+      notificationEmail: '',
       brevoApiKey: '',
       brevoSenderEmail: '',
       brevoSenderName: '',
@@ -185,6 +188,7 @@ export async function GET(): Promise<NextResponse> {
     metaAdsAccountId: row.metaAdsAccountId ?? '',
     metaPixelId: row.metaPixelId ?? '',
     ga4MeasurementId: row.ga4MeasurementId ?? '',
+    notificationEmail: row.notificationEmail ?? '',
     brevoSenderEmail: row.brevoSenderEmail ?? '',
     brevoSenderName: row.brevoSenderName ?? '',
     instagramUsername: row.instagramUsername ?? '',
@@ -203,6 +207,7 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
   let body: Record<string, unknown>
   try {
     body = normalizeLegacyPageField(parseSacObject(await req.json().catch(() => null)))
+    if (body.notificationEmail !== undefined) body.notificationEmail = parseNotificationEmail(body.notificationEmail)
     if (body.instagramInboxPlacement !== undefined && !isInstagramInboxPlacement(body.instagramInboxPlacement)) {
       throw new SacInputError('A posição da caixa do Instagram é inválida.')
     }

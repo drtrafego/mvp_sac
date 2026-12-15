@@ -6,8 +6,9 @@ import { eq } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
 import { ensureSchema, ensureSchemaForQueries, type SchemaSqlClient } from '../src/lib/db/index'
 import { migrateMetaLeadFormsSettings } from '../src/lib/db/meta-leadforms-settings'
-import { companies, companyPauseSwitches, leadTags, messageJobs, recoveryLeads, sacAuditEvents, settings, syncCursors,
+import { companies, companyMembers, companyPauseSwitches, leadTags, messageJobs, newLeadEmailLimits, recoveryLeads, sacAuditEvents, settings, syncCursors,
   whatsappMessages } from '../src/lib/db/schema'
+import type { SendEmailOptions } from '../src/lib/email/brevo'
 import { createSacTestDatabase } from './sac-test-pglite'
 
 const TOKEN = 'token-de-pagina-ficticio-2468'
@@ -43,12 +44,14 @@ const lockSql: string[] = []
 let lockTimeouts: unknown
 let lockEndTimeout: number | undefined
 let lockWork: Promise<unknown> | undefined
+const sentLeadEmails: SendEmailOptions[] = []
+const afterTasks: (() => Promise<void>)[] = []
 
 before(async () => {
   mock.method(globalThis, 'fetch', async () => { throw new Error('fetch fora do mock') })
   harness = await createSacTestDatabase([
     companies, settings, recoveryLeads, sacAuditEvents, syncCursors, companyPauseSwitches, whatsappMessages,
-    messageJobs, leadTags,
+    messageJobs, leadTags, companyMembers, newLeadEmailLimits,
   ])
   lockHarness = await createSacTestDatabase([])
   const db = new Proxy(harness.db, {
@@ -82,7 +85,16 @@ before(async () => {
       if (migrationClient) return ensureSchema(migrationClient)
     },
   } })
-  mock.module('next/server', { namedExports: { NextRequest, NextResponse, after: () => { scheduledReplies++ } } })
+  mock.module('@/lib/email/brevo', { namedExports: {
+    sendBrevoEmail: async (email: SendEmailOptions) => {
+      sentLeadEmails.push(email)
+      return { ok: true }
+    },
+  } })
+  mock.module('next/server', { namedExports: { NextRequest, NextResponse, after: (task: () => Promise<void>) => {
+    scheduledReplies++
+    afterTasks.push(task)
+  } } })
   mock.module('@/lib/ai-reply', { namedExports: {
     generateAndSendAiReply: async () => { throw new Error('IA fora do mock') },
   } })
@@ -121,7 +133,7 @@ before(async () => {
 })
 
 beforeEach(async () => {
-  await harness.pg.exec('TRUNCATE settings, recovery_leads, sac_audit_events, sync_cursors, companies, whatsapp_messages, message_jobs, lead_tags RESTART IDENTITY')
+  await harness.pg.exec('TRUNCATE settings, recovery_leads, sac_audit_events, sync_cursors, companies, whatsapp_messages, message_jobs, lead_tags, new_lead_email_limits RESTART IDENTITY')
   ;[company] = await harness.db.insert(companies).values([
     { id: 1, name: 'Ativa', slug: 'ativa' },
     { id: 2, name: 'Outra', slug: 'outra' },
@@ -140,6 +152,8 @@ beforeEach(async () => {
   agentKey = false
   lockAvailable = true
   scheduledReplies = 0
+  sentLeadEmails.length = 0
+  afterTasks.length = 0
   lockSql.length = 0
   lockEndTimeout = undefined
   lockWork = undefined
@@ -413,6 +427,55 @@ test('retoma no último lote gravado após o orçamento, com no máximo cinco p�
   assert.equal((await leadCursor())?.backfillBeforeId, null)
   assert.equal((await leadCursor())?.newestSyncedAt?.getTime(), Date.parse(CREATED) - OVERLAP_SECONDS * 1000)
   assert.equal((await getLeads()).length, 8)
+})
+
+test('cursor Meta expirado mantém toda a carga inicial silenciosa até concluir o histórico', async (t) => {
+  const recent = new Date().toISOString()
+  const row = (id: string, suffix: string) => ({
+    ...graphLead(id, [
+      { name: 'full_name', values: [`Histórico ${suffix}`] },
+      { name: 'phone_number', values: [`+55 11 97777-${suffix}`] },
+    ]),
+    created_time: recent,
+  })
+  let time = 0
+  let mode: 'interrupt' | 'invalid' | 'recover' | 'incremental' = 'interrupt'
+  await harness.db.update(settings).set({ notificationEmail: 'meta-avisos@exemplo.invalid' }).where(eq(settings.companyId, 1))
+  useGraph(t, (endpoint, url) => {
+    if (endpoint === pageEndpoint) return graphPage([graphForm()])
+    const after = url.searchParams.get('after')
+    if (after === 'cursor-expirado') {
+      if (mode === 'interrupt') {
+        time = 45_000
+        return graphPage([])
+      }
+      return Response.json({ error: { code: 100, message: 'Invalid pagination cursor' } }, { status: 400 })
+    }
+    if (mode === 'interrupt') return graphPage([row('8501', '8501')], 'cursor-expirado')
+    if (mode === 'recover') return graphPage([row('8501', '8501'), row('8502', '8502')])
+    return graphPage([row('8501', '8501'), row('8502', '8502'), row('8503', '8503')])
+  })
+  const runAtClock = () => run({ deadlineMs: time + 45_000, now: () => time })
+
+  assert.equal((await runAtClock()).created, 1)
+  assert.equal(sentLeadEmails.length, 0)
+  assert.equal((await leadCursor())?.backfillBeforeId, 'cursor-expirado')
+
+  mode = 'invalid'
+  time = 0
+  assert.equal((await runAtClock()).partial, true)
+  assert.equal((await leadCursor())?.backfillBeforeId, null)
+  assert.ok((await leadCursor())?.backfillBeforeAt)
+  assert.equal(sentLeadEmails.length, 0)
+
+  mode = 'recover'
+  assert.equal((await runAtClock()).created, 1)
+  assert.equal(sentLeadEmails.length, 0)
+  assert.ok((await leadCursor())?.newestSyncedAt)
+
+  mode = 'incremental'
+  assert.equal((await runAtClock()).created, 1)
+  assert.deepEqual(sentLeadEmails.map(email => email.subject), ['Novo lead: Histórico 8503'])
 })
 
 test('falhas relativas a uma página ou formulário são isoladas e logs omitem credenciais e dados da resposta', async (t) => {
@@ -731,4 +794,111 @@ test('DDL Meta com 55P03 preserva os dois GETs e o WhatsApp e retenta em ensureS
   } finally {
     migrationClient = undefined
   }
+})
+
+test('cron Meta agrupa formulários, ignora a carga histórica e não avisa duplicatas', async (t) => {
+  const recent = new Date().toISOString()
+  const old = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString()
+  const forms = [FORM, '457']
+  let isBootstrap = true
+  await harness.db.update(settings).set({ notificationEmail: 'meta-avisos@exemplo.invalid' }).where(eq(settings.companyId, 1))
+  useGraph(t, endpoint => {
+    if (endpoint === pageEndpoint) return graphPage(forms.map(id => graphForm(id)))
+    const formIndex = forms.findIndex(id => endpoint === `/${id}/leads`)
+    assert.notEqual(formIndex, -1)
+    const row = (index: number, date: string) => ({
+      ...graphLead(String(7100 + formIndex * 100 + index), [
+        { name: 'full_name', values: [`Ficha ${formIndex}/${index}`] },
+        { name: 'phone_number', values: [`+55 11 99876-${7210 + formIndex * 10 + index}`] },
+        { name: 'confirmacao', values: ['Sim'] },
+      ]),
+      created_time: date,
+    })
+    return graphPage([row(0, recent), ...(isBootstrap ? [] : [row(1, recent), row(2, recent), row(3, recent), row(4, old)])])
+  })
+  const sync = () => run({ deadlineMs: Date.now() + 45_000 })
+  assert.equal((await sync()).created, 2)
+  assert.equal(sentLeadEmails.length, 0)
+  isBootstrap = false
+  const prior = { database: process.env.DATABASE_URL, secret: process.env.CRON_SECRET }
+  process.env.DATABASE_URL = 'postgres://[invalid]/banco-ficticio'
+  process.env.CRON_SECRET = 'cron-ficticio'
+  t.after(() => {
+    if (prior.database === undefined) delete process.env.DATABASE_URL
+    else process.env.DATABASE_URL = prior.database
+    if (prior.secret === undefined) delete process.env.CRON_SECRET
+    else process.env.CRON_SECRET = prior.secret
+  })
+  const response = await cron.GET(new NextRequest('http://localhost/api/cron/sync-meta-leadforms', {
+    headers: { Authorization: 'Bearer cron-ficticio' },
+  }))
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).created, 8)
+  assert.equal(sentLeadEmails.length, 0)
+  assert.equal(afterTasks.length, 1)
+  await afterTasks[0]()
+  assert.deepEqual(sentLeadEmails.map(email => [email.companyId, email.to, email.subject]), [
+    [1, [{ email: 'meta-avisos@exemplo.invalid' }], '6 novos leads: Ativa'],
+  ])
+  assert.doesNotMatch(sentLeadEmails[0].htmlContent, /Ficha [01]\/[04]/)
+  assert.equal((await sync()).created, 0)
+  assert.equal(sentLeadEmails.length, 1)
+})
+
+test('ingestão Meta direta usa o aviso individual após persistir a ficha', async () => {
+  await harness.db.update(settings).set({ notificationEmail: 'meta-avisos@exemplo.invalid' }).where(eq(settings.companyId, 1))
+  const { ingestLeadFormSubmission } = await import('../src/lib/lead-form-ingest')
+  const submission = {
+    companyId: 1, source: 'meta_leadgen', platform: 'sac', pageId: PAGE, formId: FORM, leadgenId: '8400',
+    submittedAt: new Date(), name: 'Contato Meta', phoneRaw: PHONE, email: EMAIL,
+    campaignName: 'Campanha Meta', answers: [{ key: 'confirmacao', value: 'Sim' }],
+  } as const
+  assert.equal((await ingestLeadFormSubmission({ ...submission, answers: [...submission.answers] })).status, 'created')
+  assert.equal((await ingestLeadFormSubmission({ ...submission, answers: [...submission.answers] })).status, 'duplicate')
+  assert.equal(sentLeadEmails.length, 1)
+  assert.equal(sentLeadEmails[0].subject, 'Novo lead: Contato Meta')
+  assert.doesNotMatch(sentLeadEmails[0].htmlContent, /Origem:|Campanha:|Termo:/)
+  assert.match(sentLeadEmails[0].htmlContent, /Pergunta 1:.*Sim/)
+})
+
+test('settings valida destinatários de aviso, mantém os outros campos e mascara a chave Brevo', async () => {
+  const params = { params: Promise.resolve({ idOrSlug: 'ativa' }) }
+  const apiURL = 'http://localhost/api/v1/companies/ativa/settings'
+  const put = (body: unknown) => panel.PUT(new NextRequest('http://localhost/api/settings', { method: 'PUT', body: JSON.stringify(body) }))
+  const patch = (body: unknown) => v1.PATCH(new NextRequest(apiURL, { method: 'PATCH', body: JSON.stringify(body) }), params)
+  const brevoKey = 'brevo-ficticia-6789'
+  const recipients = Array.from({ length: 5 }, (_, i) => `aviso${i}@exemplo.invalid`)
+  const expected = recipients.join(', ')
+  const saved = await put({ notificationEmail: recipients.join(' ,'), brevoApiKey: brevoKey, brevoSenderName: 'SAC Fictício' })
+  assert.equal(saved.status, 200)
+  const putPayload = await saved.json()
+  assert.equal(putPayload.notificationEmail, expected)
+  assert.equal(putPayload.brevoApiKey, '****6789')
+  assert.equal((await (await panel.GET()).json()).notificationEmail, expected)
+  const agentView = (await (await v1.GET(new NextRequest(apiURL), params)).json()).settings
+  assert.equal(agentView.notificationEmail, expected)
+  assert.equal(agentView.brevoApiKey, '****6789')
+
+  for (const invalid of ['sem-arroba', 'bom@exemplo.invalid, errado', 'bom@exemplo.invalid,', [...recipients, 'extra@exemplo.invalid'].join(','), 123, ['bom@exemplo.invalid']]) {
+    assert.equal((await put({ notificationEmail: invalid })).status, 400)
+    assert.equal((await patch({ notificationEmail: invalid })).status, 400)
+  }
+  role = 'membro'
+  assert.equal((await put({ notificationEmail: 'outra@exemplo.invalid' })).status, 403)
+  assert.equal((await patch({ notificationEmail: 'outra@exemplo.invalid' })).status, 403)
+  role = 'admin'
+
+  assert.equal((await patch({ brevoApiKey: '****6789' })).status, 200)
+  const [beforeClear] = await harness.db.select().from(settings).where(eq(settings.companyId, 1))
+  assert.equal(beforeClear.notificationEmail, expected)
+  assert.equal(beforeClear.brevoApiKey, brevoKey)
+  const updated = await patch({ notificationEmail: 'novo@exemplo.invalid' })
+  assert.equal(updated.status, 200)
+  assert.equal((await updated.json()).settings.notificationEmail, 'novo@exemplo.invalid')
+  assert.equal((await put({ notificationEmail: '   ' })).status, 200)
+  const [afterClear] = await harness.db.select().from(settings).where(eq(settings.companyId, 1))
+  assert.equal(afterClear.notificationEmail, null)
+  assert.equal(afterClear.brevoSenderName, 'SAC Fictício')
+  assert.equal(afterClear.brevoApiKey, brevoKey)
+  assert.equal(afterClear.metaLeadsPageAccessToken, TOKEN)
 })

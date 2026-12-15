@@ -17,6 +17,24 @@ import {
   resolvePhoneLeadLookup,
 } from '@/lib/contact-resolution'
 import { senderForAgentMessage } from '@/lib/agent-message-sender'
+import { NewLeadNotificationRound } from '@/lib/notify-lead'
+import { normalizeOrigin } from '@/lib/origins'
+
+export function safeSyncFailureKind(error: unknown): 'timeout' | 'network' | 'database' | 'invalid-input' | 'unknown' {
+  const name = error instanceof Error ? error.name : ''
+  const message = error instanceof Error ? error.message : ''
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+  if (['AbortError', 'TimeoutError'].includes(name) || /timeout|timed out|deadline/i.test(message)) return 'timeout'
+  if (['ECONNRESET', 'ECONNREFUSED', 'ENETUNREACH', 'EAI_AGAIN'].includes(code)) return 'network'
+  if (/^(?:PostgresError|DrizzleError)$/i.test(name) || /^(?:22|23|40|42|53|57)/.test(code)) return 'database'
+  if (['TypeError', 'SyntaxError', 'RangeError'].includes(name)) return 'invalid-input'
+  return 'unknown'
+}
+
+function isPaidLeadSource(source: string | null | undefined): boolean {
+  const origin = normalizeOrigin(source)
+  return origin.category === 'anuncio' || origin.category === 'meta_ads' || origin.category === 'google_ads'
+}
 
 // ─── Decisão de arquitetura: cursores reais por fonte ───────────────────────
 // Este sync roda em produção a cada 10 minutos. Antes, os blocos de fonte
@@ -593,11 +611,7 @@ export function inferConversationChannel(cv: {
   }
 
   // 5. Se o canal não bateu com nenhum padrão acima, registramos log de aviso
-  if (ch) {
-    console.warn(
-      `[sync-agents] Canal não reconhecido na conversa: channel="${cv.channel}", title="${cv.title}", session_id="${cv.session_id}". Mapeado como "whatsapp" por fallback.`
-    )
-  }
+  if (ch) console.warn('[sync-agents] Canal não reconhecido; fallback para WhatsApp', { hasChannel: true })
 
   return 'whatsapp'
 }
@@ -1188,6 +1202,8 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
   let leadsCreated = 0
   let messagesImported = 0
   let outreachUnknownOriginSkipped = 0
+  const notifications = new NewLeadNotificationRound()
+  const newAttributableLeads = new Map<number, { companyId: number; id: number; createdAt: Date; insertedAt: Date }>()
 
   // Alguns testes de integração substituem o módulo inteiro de conexão e
   // ainda expõem somente getAgentsDbUrl/queryAgentsDb. O diagnóstico de
@@ -1565,6 +1581,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
           [...(conversationBatch?.rows || []), ...(metadataBackfillBatch?.rows || [])],
           conversationCursorPosition
         )
+        const newConversations = new Set(conversationBatch?.newRows)
 
         // Fontes melhores que o título da conversa (ver resolveLeadName
         // acima). Toleram schema sem essas tabelas: cada loader checa a
@@ -1644,6 +1661,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
             })
 
             if (!leadId) {
+              const insertedAt = new Date()
               const [newLead] = await db
                 .insert(recoveryLeads)
                 .values({
@@ -1673,6 +1691,10 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
                 .returning()
 
               leadId = newLead.id
+              const startedAt = validDate(cv.started_at)
+              if (channelType === 'whatsapp' && startedAt && newConversations.has(cv)) {
+                newAttributableLeads.set(leadId, { companyId: company.id, id: leadId, createdAt: startedAt, insertedAt })
+              }
               rememberPhoneLeadLookup(leadMap, ambiguousLeadKeys, company.id, cleanPhone, leadId)
               leadNameMap.set(leadId, newLead.name)
               leadConversationMetadata.set(leadId, {
@@ -1810,7 +1832,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
         await conversationBatch?.markProcessed()
         await metadataBackfillBatch?.markProcessed()
       } catch (convErr) {
-        details.push(`Aviso ao sincronizar conversas do schema "${schema}": ${String(convErr)}`)
+        details.push(`Aviso ao sincronizar conversas do schema "${schema}": ${safeSyncFailureKind(convErr)}`)
       }
 
       // Espelho da agenda e estado do CRM nativo do Dr. Lucas. Este fluxo é
@@ -1954,7 +1976,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
             if (reconciled) details.push(`${reconciled} leads do Dr. Lucas reconciliados com o CRM nativo.`)
           }
         } catch (mirrorErr) {
-          details.push(`Aviso ao sincronizar agenda/CRM nativo do Dr. Lucas: ${String(mirrorErr)}`)
+          details.push(`Aviso ao sincronizar agenda/CRM nativo do Dr. Lucas: ${safeSyncFailureKind(mirrorErr)}`)
         }
       }
 
@@ -2140,7 +2162,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
           }
           if (nativeCrmUpdates) details.push(`${nativeCrmUpdates} leads do Gramado atualizados pelo CRM nativo.`)
         } catch (reservationErr) {
-          details.push(`Aviso ao sincronizar reservas/CRM do Gramado: ${String(reservationErr)}`)
+          details.push(`Aviso ao sincronizar reservas/CRM do Gramado: ${safeSyncFailureKind(reservationErr)}`)
         }
       }
     }
@@ -2427,7 +2449,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
       await outreachBatch?.markProcessed()
     }
   } catch (outreachErr) {
-    details.push(`Aviso ao sincronizar prospecção: ${String(outreachErr)}`)
+    details.push(`Aviso ao sincronizar prospecção: ${safeSyncFailureKind(outreachErr)}`)
   }
   if (outreachUnknownOriginSkipped > 0) {
     details.push(`${outreachUnknownOriginSkipped} conversas de prospecção ignoradas por origem desconhecida/quarentena.`)
@@ -2508,6 +2530,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
 
       let insertedFromScope = 0
       let attributedFromScope = 0
+      const newCrmRows = new Set(crmLeadBatch?.newRows)
       for (const l of crmLeadBatch?.rows || []) {
         const rawPhone = (l.whatsapp || l.phone || '').trim()
         const cleanPhone = normalizeDigits(rawPhone) || rawPhone
@@ -2550,7 +2573,13 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
           if (l.wbraid) attributionPatch.googleWbraid = sql`coalesce(nullif(${recoveryLeads.googleWbraid}, ''), ${l.wbraid})`
           if (Object.keys(attributionPatch).length > 0) {
             attributionPatch.updatedAt = new Date()
-            await db.update(recoveryLeads).set(attributionPatch).where(eq(recoveryLeads.id, existingId))
+            const [updated] = await db.update(recoveryLeads).set(attributionPatch).where(and(
+              eq(recoveryLeads.id, existingId), eq(recoveryLeads.companyId, scope.company.id),
+            )).returning({ trackingSource: recoveryLeads.trackingSource })
+            const candidate = newAttributableLeads.get(existingId)
+            if (newCrmRows.has(l) && isPaidLeadSource(updated?.trackingSource) && candidate?.companyId === scope.company.id) {
+              notifications.add(scope.company.id, candidate)
+            }
             attributedFromScope++
           }
           continue
@@ -2563,6 +2592,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
         const followUpDate = l.follow_up_date ? new Date(l.follow_up_date) : null
         const followUpHasTime = followUpHasTimeOverride(followUpDate, isFollowUpDateOnly(l.follow_up_date), l.follow_up_has_time)
           ?? Boolean(followUpDate && Number.isFinite(followUpDate.getTime()) && !isSaoPauloNoon(followUpDate))
+        const insertedAt = new Date()
         const [newLead] = await db.insert(recoveryLeads).values({
           ...(await getInheritedPauseFields(scope.company.id, cleanPhone ? 'whatsapp' : 'email')),
           companyId: scope.company.id,
@@ -2594,6 +2624,12 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
           lastActionAt: leadDate,
         }).returning({ id: recoveryLeads.id })
 
+        if (newCrmRows.has(l) && (l.created_at || l.first_contact_at)) {
+          const candidate = { companyId: scope.company.id, id: newLead.id, createdAt: leadDate, insertedAt }
+          if (isPaidLeadSource(resolvedSource)) notifications.add(scope.company.id, candidate)
+          if (cleanPhone) newAttributableLeads.set(newLead.id, candidate)
+        }
+
         if (cleanPhone) rememberPhoneLeadLookup(leadMap, ambiguousLeadKeys, scope.company.id, cleanPhone, newLead.id)
         if (email) rememberUniqueLeadLookup(leadMap, ambiguousLeadKeys, contactExactKey(scope.company.id, email), newLead.id)
         leadsCreated++
@@ -2604,7 +2640,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
       }
       await crmLeadBatch?.markProcessed()
     } catch (crmErr) {
-      details.push(`Aviso ao sincronizar CRM de ${scope.company.name}/${scope.schema}: ${String(crmErr)}`)
+      details.push(`Aviso ao sincronizar CRM de ${scope.company.name}/${scope.schema}: ${safeSyncFailureKind(crmErr)}`)
     }
   }
 
@@ -2694,7 +2730,10 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
               sql`coalesce(${recoveryLeads.firstContactAt}, ${recoveryLeads.createdAt}) between ${referralWindowStart.toISOString()}::timestamp and ${referralWindowEnd.toISOString()}::timestamp`
             )).returning({ id: recoveryLeads.id })
 
-            if (updated.length > 0) ctwaCount += updated.length
+            ctwaCount += updated.length
+            // A tabela CTWA é global e não possui âncora de tenant. Ela pode
+            // enriquecer o lead já encontrado no tenant, mas nunca dispara
+            // aviso: o mesmo telefone pode existir em empresas diferentes.
           }
           if (ctwaCount > 0) {
             details.push(`${company.name}: ${ctwaCount} leads identificados como Anúncios Meta (janela de 72h).`)
@@ -2704,10 +2743,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
       }
     }
   } catch (ctwaErr) {
-    const cause = ctwaErr && typeof ctwaErr === 'object' && 'cause' in ctwaErr
-      ? String((ctwaErr as { cause?: unknown }).cause)
-      : ''
-    details.push(`Aviso ao sincronizar CTWA: ${String(ctwaErr)}${cause ? `; causa: ${cause}` : ''}`)
+    details.push(`Aviso ao sincronizar CTWA: ${safeSyncFailureKind(ctwaErr)}`)
   }
 
   // 7. Backfill de abordagem real: todo lead que ganhou mensagem de verdade
@@ -2720,7 +2756,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
     await backfillFirstContactFromMessages()
     await backfillFirstHumanMessageFromMessages()
   } catch (backfillErr) {
-    details.push(`Aviso no backfill de métricas de primeira mensagem: ${String(backfillErr)}`)
+    details.push(`Aviso no backfill de métricas de primeira mensagem: ${safeSyncFailureKind(backfillErr)}`)
   }
 
   // Readback local somente para diagnóstico: o cursor continua sendo
@@ -2754,9 +2790,10 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
       }
     }
   } catch (cursorErr) {
-    details.push(`Diagnóstico de cursor indisponível: ${String(cursorErr)}`)
+    details.push(`Diagnóstico de cursor indisponível: ${safeSyncFailureKind(cursorErr)}`)
   }
 
+  await notifications.flush()
   return {
     ok: true,
     message: `Sincronização concluída com sucesso. ${agents.length} agentes processados, ${leadsCreated} novos leads e ${messagesImported} mensagens importadas.`,

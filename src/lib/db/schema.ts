@@ -93,6 +93,7 @@ const baseSettingsFields = () => ({
   uazapiBaseUrl: text('uazapi_base_url'),
   uazapiInstanceToken: text('uazapi_instance_token'),
   notificationPhone: text('notification_phone'),
+  notificationEmail: text('notification_email'),
   // Brevo (E-mail transacional e notificações)
   brevoApiKey: text('brevo_api_key'),
   brevoSenderEmail: text('brevo_sender_email'),
@@ -384,6 +385,7 @@ export const recoveryLeads = pgTable('recovery_leads', {
   metaLeadgenId: text('meta_leadgen_id'),
   metaFormName: text('meta_form_name'),
   formData: jsonb('form_data').$type<Record<string, unknown>>(),
+  newLeadNotifiedAt: timestamp('new_lead_notified_at'),
   // Click identifiers podem chegar do site/CRM e são repassados como
   // parâmetros de atribuição no evento do GA4.
   googleClickId: text('google_click_id'),
@@ -884,6 +886,11 @@ export const companyMembers = pgTable('company_members', {
     .on(table.companyId, table.stackAuthUserId)
     .where(sql`${table.stackAuthUserId} is not null`),
 ])
+
+export const newLeadEmailLimits = pgTable('new_lead_email_limits', {
+  companyId: integer('company_id').primaryKey().references(() => companies.id, { onDelete: 'cascade' }),
+  reservations: timestamp('reservations', { withTimezone: true }).array().notNull(),
+})
 
 // ─── Automações de Comentário vira DM (Instagram Comment-to-DM) ─────────────
 export const instagramCommentAutomations = pgTable('instagram_comment_automations', {

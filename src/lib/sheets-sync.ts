@@ -14,6 +14,7 @@ import { SHEET_SHARING_REQUIRED } from '@/lib/sheets-messages'
 import { formatBrazilianPhone } from '@/lib/phone'
 import { canonicalUazapiPhone, phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
 import { pauseFieldsFromSwitch, pickBlockingSwitch, isPauseSwitchScope, type PauseSwitchState } from '@/lib/bot-pause'
+import { NewLeadNotificationRound } from '@/lib/notify-lead'
 
 export const ATRASO_MAXIMO_MS = 60 * 60 * 1000 // 60 minutos
 export const CRON_SYNC_SHEETS_ADVISORY_LOCK_KEY = 77422003
@@ -734,10 +735,10 @@ async function ingestSheetLeadRow(
   integration: SheetsIntegrationRow,
   lead: ParsedSheetLead,
   now: Date,
-): Promise<'created' | 'skipped' | 'conflict'> {
+): Promise<{ id: number; createdAt: Date | null } | 'skipped' | 'conflict'> {
   const { companyId } = integration
   let existingId = await findExistingLeadForCompany(dbClient, companyId, lead.phone)
-  const { createdAt } = resolveLeadCreatedAt(lead.createdTimeRaw, now)
+  const { createdAt, originalCreatedTime } = resolveLeadCreatedAt(lead.createdTimeRaw, now)
   const channel = lead.phone ? 'whatsapp' : 'email'
   const storedPhone = lead.phone ?? `email:${lead.email}`
   const trackingSource = lead.isOrganic
@@ -786,7 +787,7 @@ async function ingestSheetLeadRow(
 
     const event = sheetSubmission(integration, lead, createdAt)
     // Se o histórico falhar, o PostgreSQL reverte a inserção do lead na mesma instrução.
-    const { rows } = await dbClient.execute(sql`
+    const { rows } = await dbClient.execute<{ lead_id: number }>(sql`
       with inserted_lead as (${insertLead.getSQL()})
       insert into ${sacAuditEvents}
         (company_id, lead_id, type, actor_type, actor_id, actor_name, reference_type, reference_id, payload, occurred_at)
@@ -796,7 +797,9 @@ async function ingestSheetLeadRow(
       from inserted_lead
       returning lead_id
     `)
-    if (rows.length > 0) return 'created'
+    // O aviso exige a data explícita da fonte. `createdAt` pode usar `now`
+    // para persistência, mas data ausente/inválida nunca prova lead recente.
+    if (rows.length > 0) return { id: rows[0].lead_id, createdAt: originalCreatedTime }
 
     // Uma inserção concorrente pode ter criado o lead depois da primeira busca.
     existingId = await findExistingLeadForCompany(dbClient, companyId, lead.phone)
@@ -826,34 +829,27 @@ function integrationScope(integration: SheetsIntegrationRow) {
   return and(eq(sheetsIntegrations.id, integration.id), eq(sheetsIntegrations.companyId, integration.companyId))
 }
 
-function rowRange(tab: string, from: number, to: number, columnCount: number): string {
-  let lastColumn = ''
-  for (let n = Math.min(columnCount, 702); n > 0; n = Math.floor((n - 1) / 26)) {
-    lastColumn = String.fromCharCode(65 + (n - 1) % 26) + lastColumn
-  }
-  return `${quoteTab(tab)}!A${from}:${lastColumn}${to}`
-}
-
 async function saveSyncProgress(
   dbClient: typeof db,
   integration: SheetsIntegrationRow,
-  progress: { nextRow: number; created: number; conflicts: number },
+  progress: { nextRow: number; created: number; conflicts: number; historical: boolean },
   status: 'success' | 'partial',
   now: Date,
 ) {
   const scope = cursorScope(integration.companyId, integration.id)
-  const { nextRow, created, conflicts } = progress
+  const { nextRow, created, conflicts, historical } = progress
   // O cursor anterior guardava só a linha. O segundo campo acumula conflitos da mesma varredura.
   const position = `${nextRow}:${conflicts}`
+  const newestSyncedId = historical ? 'historical' : 'incremental'
   const cursor = status === 'success' ? dbClient.delete(syncCursors).where(scope) : dbClient
     .insert(syncCursors)
     .values({
       companyId: integration.companyId, source: CURSOR_SOURCE, sourceKey: String(integration.id),
-      backfillBeforeId: position, lastRunAt: now, updatedAt: now,
+      backfillBeforeId: position, newestSyncedId, lastRunAt: now, updatedAt: now,
     })
     .onConflictDoUpdate({
       target: [syncCursors.companyId, syncCursors.source, syncCursors.sourceKey],
-      set: { backfillBeforeId: position, lastRunAt: now, updatedAt: now },
+      set: { backfillBeforeId: position, newestSyncedId, lastRunAt: now, updatedAt: now },
     })
   await dbClient.batch([
     cursor,
@@ -871,7 +867,8 @@ async function saveSyncError(
   now: Date,
 ) {
   await dbClient.update(sheetsIntegrations).set({
-    lastSyncedAt: now, lastSyncStatus: 'error', lastSyncError, updatedAt: now,
+    ...(integration.lastSyncedAt === null ? {} : { lastSyncedAt: now }),
+    lastSyncStatus: 'error', lastSyncError, updatedAt: now,
   }).where(integrationScope(integration)).catch(error => {
     console.error('[sheets-sync] Falha ao gravar erro de sincronização', sanitizeSyncError(error))
   })
@@ -881,6 +878,7 @@ export async function syncSingleIntegration(
   integration: SheetsIntegrationRow,
   deps: SyncDependencies = {},
   allowed?: boolean,
+  round?: NewLeadNotificationRound,
 ): Promise<SheetSyncResult> {
   const dbClient = deps.dbClient ?? db
   const fetchFn = deps.fetchSheetDataFn ?? fetchSheetData
@@ -895,11 +893,13 @@ export async function syncSingleIntegration(
   let previousConflicts = 0
   let checkpointRow = nextRow
   let errorClass: SyncErrorClass = 'erro de banco'
+  const notifications = round ?? new NewLeadNotificationRound()
+  let historical = integration.lastSyncedAt === null
 
   const result = () => ({ ok: true, created, skipped, conflicts, total: created + skipped + conflicts })
   const save = async (status: 'success' | 'partial') => {
     await saveSyncProgress(dbClient, integration, {
-      nextRow, created: previousCount + created, conflicts: previousConflicts + conflicts,
+      nextRow, created: previousCount + created, conflicts: previousConflicts + conflicts, historical,
     }, status, now())
     checkpointRow = nextRow
   }
@@ -916,8 +916,15 @@ export async function syncSingleIntegration(
       await saveSyncError(dbClient, integration, SHEET_ACCESS_DENIED, now())
       return { ...result(), ok: false, status: 403, error: SHEET_ACCESS_DENIED }
     }
-    const [cursor] = await dbClient.select({ position: syncCursors.backfillBeforeId })
+    const [cursor] = await dbClient.select({
+      position: syncCursors.backfillBeforeId, scanKind: syncCursors.newestSyncedId,
+    })
       .from(syncCursors).where(cursorScope(integration.companyId, integration.id))
+    // Cursores legados não registravam a fase. Retomada parcial/erro sem a
+    // marca explícita `incremental` é tratada como histórica por segurança.
+    historical ||= cursor?.scanKind === 'historical'
+      || (Boolean(cursor?.position) && cursor?.scanKind !== 'incremental')
+      || (['partial', 'error'].includes(integration.lastSyncStatus ?? '') && cursor?.scanKind !== 'incremental')
     if (cursor?.position) {
       const [row, count] = cursor.position.split(':')
       nextRow = Math.max(2, Number(row) || 2)
@@ -936,36 +943,47 @@ export async function syncSingleIntegration(
       errorClass = 'erro de banco'
       return await suspend()
     }
-    const [headers = []] = await fetchFn(spreadsheetId, rowRange(tab.title, 1, 1, tab.columnCount), signal())
+    // O CRM antigo lê a faixa útil da aba em uma única chamada. Fazer uma
+    // chamada por bloco de 100 linhas usa o rowCount físico do Google (em
+    // geral 1.000+ linhas, quase todas vazias) e estoura a cota por minuto
+    // quando várias planilhas entram juntas. A API já omite linhas vazias no
+    // final; o cursor continua permitindo retomar só o processamento local.
+    const sheetRows = await fetchFn(spreadsheetId, buildSheetRange(tab.title), signal())
+    const [headers = []] = sheetRows
+    const finalRow = sheetRows.length
 
-    while (nextRow <= tab.rowCount && timeLeft() > 0) {
-      errorClass = 'planilha inacessível'
-      const endRow = Math.min(tab.rowCount, nextRow + ROWS_PER_BATCH - 1)
-      const rows = await fetchFn(spreadsheetId, rowRange(tab.title, nextRow, endRow, tab.columnCount), signal())
+    while (nextRow <= finalRow && timeLeft() > 0) {
+      const endRow = Math.min(finalRow, nextRow + ROWS_PER_BATCH - 1)
+      const rows = sheetRows.slice(nextRow - 1, endRow)
       const startRow = nextRow
       while (nextRow < startRow + rows.length && nextRow <= endRow && timeLeft() > 0) {
         errorClass = 'linha inválida'
         const [lead] = parseSheetRows([headers, rows[nextRow - startRow] ?? []], tab.title)
         errorClass = 'erro de banco'
         if (lead) {
-          const outcome = await ingestSheetLeadRow(dbClient, integration, lead, now())
-          if (outcome === 'created') created += 1
+          const insertedAt = now()
+          const outcome = await ingestSheetLeadRow(dbClient, integration, lead, insertedAt)
+          if (typeof outcome === 'object') {
+            created += 1
+            if (!historical && outcome.createdAt) {
+              notifications.add(integration.companyId, { ...outcome, createdAt: outcome.createdAt, insertedAt })
+            }
+          }
           else if (outcome === 'conflict') conflicts += 1
           else skipped += 1
         }
         nextRow += 1
       }
 
-      // Google omits trailing empty rows. The next page may still contain data.
       if (nextRow === startRow + rows.length) nextRow = endRow + 1
       errorClass = 'erro de banco'
-      if (nextRow > tab.rowCount) break
+      if (nextRow > finalRow) break
       await save('partial')
       if (timeLeft() <= 0) return { ...result(), partial: true }
     }
 
     errorClass = 'erro de banco'
-    if (nextRow <= tab.rowCount) return await suspend()
+    if (nextRow <= finalRow) return await suspend()
     await save('success')
     return result()
   } catch (error) {
@@ -988,6 +1006,8 @@ export async function syncSingleIntegration(
     }
     await saveSyncError(dbClient, integration, safeError, now())
     return { ...result(), ok: false, error: safeError }
+  } finally {
+    if (!round) await notifications.flush(dbClient)
   }
 }
 
@@ -1004,13 +1024,14 @@ export async function syncCompanyIntegrations(
     return { ...result, ok: false, status: 403, error: SHEET_ACCESS_DENIED }
   }
 
+  const notifications = new NewLeadNotificationRound()
   for (const { integration, allowed } of links) {
     if (!integration.isActive) continue
     if (deps.deadlineMs !== undefined && (deps.now?.().getTime() ?? Date.now()) >= deps.deadlineMs) {
       result.partial = true
       break
     }
-    const res = await syncSingleIntegration(integration, deps, allowed)
+    const res = await syncSingleIntegration(integration, deps, allowed, notifications)
     result.created += res.created
     result.skipped += res.skipped
     result.conflicts += res.conflicts
@@ -1024,6 +1045,7 @@ export async function syncCompanyIntegrations(
       }
     }
   }
+  await notifications.flush(dbClient)
   return result
 }
 
@@ -1085,6 +1107,7 @@ export async function runSheetsSyncCron(
   let conflicts = 0
   let totalRows = 0
   let pending = 0
+  const notifications = new NewLeadNotificationRound()
 
   for (const { integration, allowed } of activeIntegrations) {
     if (nowFn().getTime() >= deadlineMs) break
@@ -1094,7 +1117,7 @@ export async function runSheetsSyncCron(
       fetchSheetDataFn: options.fetchSheetDataFn,
       now: nowFn,
       deadlineMs,
-    }, allowed)
+    }, allowed, notifications)
 
     processed += 1
     if (res.partial) pending += 1
@@ -1106,6 +1129,7 @@ export async function runSheetsSyncCron(
     totalRows += res.total
   }
 
+  await notifications.flush(dbClient)
   const remaining = activeIntegrations.length - processed + pending
   return {
     processed,

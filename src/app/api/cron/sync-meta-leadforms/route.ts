@@ -1,11 +1,12 @@
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
-import { NextRequest, NextResponse } from 'next/server'
+import { after, NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import postgres from 'postgres'
 import { ensureMetaLeadFormsSettingsReady } from '@/lib/db'
 import { META_LEADFORMS_BUDGET_MS, runMetaLeadFormsCron } from '@/lib/meta-leadforms-sync'
+import { NewLeadNotificationRound } from '@/lib/notify-lead'
 
 const CRON_LOCK_KEY = 77422004
 
@@ -24,6 +25,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
 
   const deadlineMs = Date.now() + META_LEADFORMS_BUDGET_MS
+  const notificationRound = new NewLeadNotificationRound()
   let lockClient: ReturnType<typeof postgres> | undefined
   let timeout: ReturnType<typeof setTimeout> | undefined
   let timedOut = false
@@ -43,7 +45,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       if (timedOut || Date.now() >= deadlineMs) return NextResponse.json({ ok: true, partial: true })
       await ensureMetaLeadFormsSettingsReady()
       if (timedOut || Date.now() >= deadlineMs) return NextResponse.json({ ok: true, partial: true })
-      const summary = await runMetaLeadFormsCron({ deadlineMs })
+      const summary = await runMetaLeadFormsCron({ deadlineMs, notificationRound })
       return NextResponse.json({ ok: true, ...summary })
     })
     const response = await Promise.race([
@@ -62,5 +64,6 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     clearTimeout(timeout)
     const closing = lockClient?.end({ timeout: timedOut ? 0 : 1 }).catch(() => {})
     if (!timedOut) await closing
+    if (notificationRound.hasLeads) after(() => notificationRound.flush())
   }
 }
