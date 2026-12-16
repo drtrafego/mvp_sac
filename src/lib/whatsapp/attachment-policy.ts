@@ -1,11 +1,12 @@
-import { and, eq, gt, isNull, lte, sql, type SQLWrapper } from 'drizzle-orm'
+import { and, desc, eq, isNull, sql, type SQLWrapper } from 'drizzle-orm'
 import { getAutomationPhoneVariants } from '@/lib/automations/policy'
 import { db } from '@/lib/db'
 import { companies, recoveryLeads, sacAuditEvents, whatsappMessages } from '@/lib/db/schema'
 import { normalizeImportedPhone } from '@/lib/import-phone'
 import { inboxMessageThread } from '@/lib/inbox-messages'
 import { withConfirmationTransaction } from '@/lib/mass-dispatch-transaction'
-import { HUMAN_REPLY_WINDOW_MS, OptOutBlockedError } from '@/lib/outbound-opt-out-guard'
+import { getMetaWindowInfo } from '@/lib/meta-window'
+import { OptOutBlockedError } from '@/lib/outbound-opt-out-guard'
 import { phoneOptOutQuery } from '@/lib/phone-opt-out'
 import {
   attachmentAudit, attachmentIntent, lastAttachmentDispatch, liveAttachmentReservation,
@@ -45,18 +46,43 @@ export function normalizeAttachmentPhone(raw: string) {
   return local.length === 10 && /[2-5]/.test(local[2]) ? `55${local}` : normalized.phone
 }
 
+/**
+ * Janela de mídia da Meta: mesma regra de janela da conversa usada no envio de texto
+ * (24h padrão, 72h quando o lead veio de anúncio Meta — src/lib/meta-window.ts), nunca
+ * um prazo fixo próprio. Antes só olhava se havia inbound nas últimas 24h direto no SQL
+ * (ignorava anúncio); por isso um lead de anúncio com 45h de janela ainda via "falha no
+ * transporte, janela de 24h fechada" ao anexar mídia, mesmo com o badge mostrando aberto.
+ */
 export async function hasRecentAttachmentInbound(recipient: Recipient) {
-  const now = new Date()
   const variants = getAutomationPhoneVariants(recipient.phone)
   if (!variants.length) return false
   const variantsSql = sql.join(variants.map(value => sql`${value}`), sql`, `)
-  const [inbound] = await db.select({ id: whatsappMessages.id }).from(whatsappMessages).where(and(
+  const [inbound] = await db.select({ createdAt: whatsappMessages.createdAt }).from(whatsappMessages).where(and(
     eq(whatsappMessages.companyId, recipient.companyId), eq(whatsappMessages.direction, 'inbound'),
-    gt(whatsappMessages.createdAt, new Date(now.getTime() - HUMAN_REPLY_WINDOW_MS)), lte(whatsappMessages.createdAt, now),
     sql`regexp_replace(coalesce(${whatsappMessages.phone}, ''), '[^0-9]', '', 'g') in (${variantsSql})`,
     inboxMessageThread('whatsapp'),
-  )).limit(1)
-  return Boolean(inbound)
+  )).orderBy(desc(whatsappMessages.createdAt)).limit(1)
+  if (!inbound) return false
+
+  const [lead] = await db.select({
+    channel: recoveryLeads.channel,
+    platform: recoveryLeads.platform,
+    eventType: recoveryLeads.eventType,
+    trackingSource: recoveryLeads.trackingSource,
+    utmCampaign: recoveryLeads.utmCampaign,
+  }).from(recoveryLeads)
+    .where(and(eq(recoveryLeads.id, recipient.leadId), eq(recoveryLeads.companyId, recipient.companyId))).limit(1)
+
+  const info = getMetaWindowInfo({
+    lastInboundAt: inbound.createdAt ? inbound.createdAt.toISOString() : null,
+    channel: lead?.channel,
+    platform: lead?.platform,
+    phone: recipient.phone,
+    trackingSource: lead?.trackingSource,
+    eventType: lead?.eventType,
+    utmCampaign: lead?.utmCampaign,
+  })
+  return !info.requiresTemplate
 }
 
 export async function checkAttachmentDispatch(

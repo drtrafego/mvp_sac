@@ -11,7 +11,7 @@ import { fileMediaMarker, uazapiFileMarker } from './inbound-media'
 import { sendMetaMediaById, uploadMetaMedia } from './meta'
 import { sendUazApiAttachment } from './uazapi'
 
-export const MEDIA_WINDOW_ERROR = 'A janela de 24h está fechada. Envie um template Meta aprovado e aguarde a resposta do cliente para anexar mídia.'
+export const MEDIA_WINDOW_ERROR = 'A janela de atendimento está fechada. Envie um template Meta aprovado e aguarde a resposta do cliente para anexar mídia.'
 
 export const sendInboxAttachment = createStoredOutboundSender(async (input, _channel, intent) => {
   const attachment = input.attachment!

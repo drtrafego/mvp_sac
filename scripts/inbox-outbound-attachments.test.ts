@@ -377,6 +377,7 @@ test('envio de anexos do Inbox via rotas reais com banco descartável e provedor
     { id: 104, companyId: 1, phone: '5511999990004', channel: 'whatsapp', eventType: 'atendimento' },
     { id: 105, companyId: 1, phone: '+55 (11) 99999-0005', channel: 'whatsapp', eventType: 'atendimento' },
     { id: 106, companyId: 1, phone: '(11) 9999-0004', channel: 'whatsapp', eventType: 'atendimento' },
+    { id: 109, companyId: 1, phone: '5511999990009', channel: 'whatsapp', eventType: 'atendimento', trackingSource: 'meta_ads' },
   ])
   const messageRows = async (key: string) => db.select().from(schema.whatsappMessages).where(eq(schema.whatsappMessages.clientRequestId, key))
   const params = (lead: number) => ({ params: Promise.resolve({ leadId: String(lead) }) })
@@ -1110,5 +1111,20 @@ test('envio de anexos do Inbox via rotas reais com banco descartável e provedor
     assert.equal((await savedStatus(106)).pending, undefined)
     assert.equal((await request(106, 'expired-pending', amr, 'voz.amr')).status, 200)
     assert.equal((await messageRows('meta-uncertain'))[0].sendState, 'pending')
+  })
+
+  await t.test('janela de anúncio Meta (72h) permite anexo além das 24h padrão', async () => {
+    // Lead 109 tem trackingSource 'meta_ads' (vira anúncio em normalizeOrigin/getMetaWindowInfo).
+    // Mesmo inbound de 25h atrás — que fecharia a janela padrão de 24h, como no teste da linha
+    // 457 com o lead 101/102 — a janela de anúncio (72h) segue aberta e o anexo deve transportar.
+    await db.insert(schema.whatsappMessages).values({
+      companyId: 1, leadId: 109, phone: '5511999990009', channel: 'whatsapp', direction: 'inbound',
+      createdAt: new Date(Date.now() - 25 * 60 ** 2 * 1000),
+    })
+    const before = metaCalls.length
+    const opened = await request(109, 'ad-window-open', jpeg, 'imagem.jpg')
+    assert.ok([200, 202].includes(opened.status))
+    assert.equal(metaCalls.length, before + 2)
+    assert.equal((await messageRows('ad-window-open'))[0].sendState, 'accepted')
   })
 })
