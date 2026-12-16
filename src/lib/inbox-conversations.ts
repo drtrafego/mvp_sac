@@ -264,7 +264,7 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
     ? sql`${normalizedMessagePhone} IN (${sql.join(normalizedPhones.map(phone => sql`${phone}`), sql`, `)})`
     : sql`false`
 
-  const [lastMessageByLeadId, lastMessageByPhone, unreadRows] = await Promise.all([
+  const [lastMessageByLeadId, lastMessageByPhone, lastInboundByLeadId, lastInboundByPhone, unreadRows] = await Promise.all([
     db
       .selectDistinctOn([whatsappMessages.leadId], {
         leadId: whatsappMessages.leadId,
@@ -295,6 +295,39 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
           .orderBy(normalizedMessagePhone, desc(whatsappMessages.createdAt))
       : Promise.resolve([]),
     db
+      .selectDistinctOn([whatsappMessages.leadId], {
+        leadId: whatsappMessages.leadId,
+        createdAt: whatsappMessages.createdAt,
+      })
+      .from(whatsappMessages)
+      .innerJoin(recoveryLeads, and(
+        eq(recoveryLeads.id, whatsappMessages.leadId),
+        eq(recoveryLeads.companyId, whatsappMessages.companyId),
+      ))
+      .where(and(
+        eq(whatsappMessages.companyId, options.companyId),
+        eq(whatsappMessages.direction, 'inbound'),
+        inArray(whatsappMessages.leadId, leadIds),
+        sql`${messageChannelForActivity} = coalesce(${recoveryLeads.channel}, 'whatsapp')`,
+      ))
+      .orderBy(whatsappMessages.leadId, desc(whatsappMessages.createdAt)),
+    phones.length > 0
+      ? db
+          .selectDistinctOn([normalizedMessagePhone, messageChannelForActivity], {
+            normalizedPhone: normalizedMessagePhone,
+            channel: messageChannelForActivity,
+            createdAt: whatsappMessages.createdAt,
+          })
+          .from(whatsappMessages)
+          .where(and(
+            eq(whatsappMessages.companyId, options.companyId),
+            eq(whatsappMessages.direction, 'inbound'),
+            normalizedPhoneFilter,
+            isNull(whatsappMessages.leadId),
+          ))
+          .orderBy(normalizedMessagePhone, messageChannelForActivity, desc(whatsappMessages.createdAt))
+      : Promise.resolve([]),
+    db
       .select({ leadId: whatsappMessages.leadId, count: sql<number>`count(*)::int` })
       .from(whatsappMessages)
       .where(and(
@@ -307,6 +340,10 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
 
   const msgByLead = new Map(lastMessageByLeadId.flatMap(message => message.leadId == null ? [] : [[message.leadId, message] as const]))
   const msgByPhone = new Map(lastMessageByPhone.flatMap(message => message.normalizedPhone ? [[message.normalizedPhone, message] as const] : []))
+  const inboundByLead = new Map(lastInboundByLeadId.flatMap(message => message.leadId == null ? [] : [[message.leadId, message] as const]))
+  const inboundByPhoneAndChannel = new Map(lastInboundByPhone.flatMap(message => message.normalizedPhone
+    ? [[`${message.normalizedPhone}:${message.channel || 'whatsapp'}`, message] as const]
+    : []))
   const unreadCountByLead = new Map(unreadRows.flatMap(row => row.leadId == null ? [] : [[row.leadId, row.count] as const]))
 
   // SAC Lote 1: Se a busca inclui termo textual, localizar a mensagem correspondente para cada conversa
@@ -344,6 +381,9 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
 
   const conversations = leads.map((lead): ConversationSummary => {
     const lastMessage = msgByLead.get(lead.id) || msgByPhone.get(normalizePhoneDigits(lead.phone))
+    const leadChannel = lead.channel || 'whatsapp'
+    const lastInbound = inboundByLead.get(lead.id)
+      || inboundByPhoneAndChannel.get(`${normalizePhoneDigits(lead.phone)}:${leadChannel}`)
     return {
       id: lead.id,
       phone: lead.phone,
@@ -354,7 +394,7 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
       productName: lead.productName,
       productValue: lead.productValue,
       platform: lead.platform,
-      channel: lead.channel || 'whatsapp',
+      channel: leadChannel,
       botPaused: lead.botPaused ?? false,
       botPausedAt: lead.botPausedAt?.toISOString() ?? null,
       botPausedBy: lead.botPausedBy,
@@ -370,7 +410,7 @@ export async function loadInboxPage(options: InboxPageOptions): Promise<InboxPag
       // Otherwise updatedAt could make a card look newer than its position
       // when the lead has no directly linked message.
       lastMessageAt: lead.activityAt || lastMessage?.createdAt?.toISOString() || lead.updatedAt?.toISOString() || null,
-      lastInboundAt: lastMessage?.direction === 'inbound' ? lastMessage.createdAt?.toISOString() ?? null : null,
+      lastInboundAt: lastInbound?.createdAt?.toISOString() ?? null,
       lastOutboundAt: lastMessage?.direction === 'outbound' ? lastMessage.createdAt?.toISOString() ?? null : null,
       unread: unreadCountByLead.get(lead.id) ?? 0,
       emailEngagement: getEmailEngagement(lead.miningTags),

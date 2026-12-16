@@ -34,8 +34,10 @@ test('cursor do loader real conserva microssegundos e desempata timestamps idên
     mock.module('@/lib/db', { namedExports: { db: fixture.db } })
     const { loadInboxPage, decodeInboxCursor } = await import('../src/lib/inbox-conversations')
     await fixture.pg.exec(`
-      INSERT INTO recovery_leads (id, company_id, phone, event_type)
-      SELECT n, 1, n::text, 'test' FROM generate_series(1, 4) AS n;
+      INSERT INTO recovery_leads (id, company_id, phone, event_type, created_at, updated_at, last_action_at)
+      SELECT n, 1, n::text, 'test',
+             '2025-12-31 23:00:00', '2025-12-31 23:00:00', '2025-12-31 23:00:00'
+      FROM generate_series(1, 4) AS n;
       INSERT INTO whatsapp_messages (lead_id, company_id, direction, created_at)
       VALUES (1, 1, 'inbound', '2026-01-01 00:00:00.123900'),
              (2, 1, 'inbound', '2026-01-01 00:00:00.123500'),
@@ -62,6 +64,17 @@ test('cursor do loader real conserva microssegundos e desempata timestamps idên
     const legacyCursor = Buffer.from(JSON.stringify({ at: '2026-01-01 00:00:00.123500', id: 3 })).toString('base64url')
     const afterLegacy = await loadInboxPage({ companyId: 1, limit: 2, cursor: legacyCursor })
     assert.deepEqual(ids(afterLegacy.conversations), [4])
+
+    await fixture.pg.exec(`
+      INSERT INTO recovery_leads (id, company_id, phone, name, channel, event_type)
+      VALUES (5, 1, '5551999999999', 'Meta 72 horas', 'whatsapp', 'test');
+      INSERT INTO whatsapp_messages (lead_id, company_id, channel, direction, content, created_at)
+      VALUES (5, 1, 'whatsapp', 'inbound', 'primeira mensagem do anúncio', '2026-01-02 10:00:00'),
+             (5, 1, 'whatsapp', 'outbound', 'resposta posterior do atendente', '2026-01-02 10:05:00');
+    `)
+    const metaConversation = (await loadInboxPage({ companyId: 1, query: 'Meta 72 horas' })).conversations[0]
+    assert.equal(metaConversation.lastDirection, 'outbound')
+    assert.equal(metaConversation.lastInboundAt, '2026-01-02T10:00:00.000Z')
   } finally {
     await fixture.close()
   }
