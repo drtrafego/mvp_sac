@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import postgres from 'postgres'
-import { and, asc, eq, inArray, ne, exists, sql, type SQL, type SQLWrapper } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, ne, or, exists, sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import {
   companyPauseSwitches,
@@ -15,6 +15,7 @@ import { formatBrazilianPhone } from '@/lib/phone'
 import { canonicalUazapiPhone, phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
 import { pauseFieldsFromSwitch, pickBlockingSwitch, isPauseSwitchScope, type PauseSwitchState } from '@/lib/bot-pause'
 import { NewLeadNotificationRound } from '@/lib/notify-lead'
+import { shouldReuseOpportunity, type OpportunityCandidate } from '@/lib/lead-opportunity-dedup'
 
 export const ATRASO_MAXIMO_MS = 60 * 60 * 1000 // 60 minutos
 export const CRON_SYNC_SHEETS_ADVISORY_LOCK_KEY = 77422003
@@ -653,30 +654,53 @@ async function resolvePauseFields(
   }
 }
 
-async function findExistingLeadForCompany(
+interface MatchingLeadCandidate extends OpportunityCandidate {
+  id: number
+}
+
+async function findExistingLeadsForCompany(
   dbClient: typeof db,
   companyId: number,
   phone: string | null,
-): Promise<number | null> {
-  if (!phone) return null
+  email: string | null,
+): Promise<MatchingLeadCandidate[]> {
+  if (!phone && !email) return []
 
-  const withDdi = phoneLookupVariants(phone)
-  // Só remova o DDI de um número completo, pois 55 também é um DDD.
-  const variants = /^55\d{10,11}$/.test(phone)
+  const withDdi = phone ? phoneLookupVariants(phone) : []
+  const variants = phone && /^55\d{10,11}$/.test(phone)
     ? [...withDdi, ...withDdi.map(variant => variant.slice(2))]
     : withDdi
   const storedDigits = sql<string>`ltrim(regexp_replace(${recoveryLeads.phone}, '[^0-9]', '', 'g'), '0')`
-  const [existing] = await dbClient
-    .select({ id: recoveryLeads.id })
+  const contactMatch = phone
+    ? and(sql`${recoveryLeads.phone} ~ '^[+0-9(). -]+$'`, inArray(storedDigits, variants))
+    : or(
+      eq(recoveryLeads.phone, `email:${email!.toLowerCase()}`),
+      sql`lower(btrim(coalesce(${recoveryLeads.email}, ''))) = ${email!.toLowerCase()}`,
+    )
+  const existing = await dbClient
+    .select({
+      id: recoveryLeads.id,
+      createdAt: recoveryLeads.createdAt,
+      metaLeadgenId: recoveryLeads.metaLeadgenId,
+      lastSubmissionAt: sql<Date | null>`(
+        select max(${sacAuditEvents.occurredAt})
+        from ${sacAuditEvents}
+        where ${sacAuditEvents.companyId} = ${companyId}
+          and ${sacAuditEvents.leadId} = ${recoveryLeads.id}
+          and ${sacAuditEvents.type} = 'lead_form_submitted'
+      )`.mapWith(sacAuditEvents.occurredAt),
+    })
     .from(recoveryLeads)
     .where(and(
       eq(recoveryLeads.companyId, companyId),
-      sql`${recoveryLeads.phone} ~ '^[+0-9(). -]+$'`,
-      inArray(storedDigits, variants),
+      contactMatch,
     ))
-    .orderBy(asc(recoveryLeads.id))
-    .limit(1)
-  return existing?.id ?? null
+    .orderBy(desc(recoveryLeads.createdAt), desc(recoveryLeads.id))
+  return existing.map(row => ({
+    id: row.id,
+    occurredAt: row.lastSubmissionAt ?? row.createdAt ?? null,
+    sourceSubmissionId: row.metaLeadgenId ?? null,
+  }))
 }
 
 function fillSheetLeadBlanks(dbClient: typeof db, companyId: number, id: number, lead: ParsedSheetLead) {
@@ -699,6 +723,49 @@ function fillSheetLeadBlanks(dbClient: typeof db, companyId: number, id: number,
       ), '{}'::jsonb)
       else ${formData} end`,
   }).where(and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, companyId)))
+}
+
+function reopenSheetLeadOpportunity(
+  dbClient: typeof db,
+  companyId: number,
+  id: number,
+  lead: ParsedSheetLead,
+  createdAt: Date,
+  now: Date,
+  event: ReturnType<typeof sheetSubmission>,
+) {
+  const trackingSource = lead.isOrganic
+    ? 'meta_lead_ads_organic'
+    : lead.hasMetaAttribution
+      ? 'meta_lead_ads'
+      : 'google_sheets'
+  return dbClient.batch([
+    dbClient.update(recoveryLeads).set({
+      name: lead.name ?? undefined,
+      email: lead.email ?? undefined,
+      company: lead.company ?? undefined,
+      jobTitle: lead.jobTitle ?? undefined,
+      notes: lead.createdTimeRaw ? `Criado no formulário: ${lead.createdTimeRaw}` : undefined,
+      trackingSource,
+      utmCampaign: lead.utmCampaign,
+      adsetName: lead.adsetName,
+      adName: lead.adName,
+      metaCampaignId: lead.metaCampaignId,
+      metaAdsetId: lead.metaAdsetId,
+      metaAdId: lead.metaAdId,
+      metaFormId: lead.metaFormId,
+      metaLeadgenId: lead.metaLeadgenId,
+      metaFormName: lead.metaFormName,
+      formData: lead.formData,
+      status: 'pending',
+      pipelineStage: null,
+      sacCaseState: 'reaberto',
+      sacCaseEpisode: sql`coalesce(${recoveryLeads.sacCaseEpisode}, 1) + 1`,
+      lastActionAt: createdAt,
+      updatedAt: now,
+    }).where(and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, companyId))),
+    dbClient.insert(sacAuditEvents).values({ ...event, leadId: id }),
+  ])
 }
 
 function sheetSubmission(integration: SheetsIntegrationRow, lead: ParsedSheetLead, occurredAt: Date) {
@@ -737,8 +804,25 @@ async function ingestSheetLeadRow(
   now: Date,
 ): Promise<{ id: number; createdAt: Date | null } | 'skipped' | 'conflict'> {
   const { companyId } = integration
-  let existingId = await findExistingLeadForCompany(dbClient, companyId, lead.phone)
   const { createdAt, originalCreatedTime } = resolveLeadCreatedAt(lead.createdTimeRaw, now)
+  const event = sheetSubmission(integration, lead, createdAt)
+  const [recordedSubmission] = await dbClient.select({ leadId: sacAuditEvents.leadId }).from(sacAuditEvents).where(and(
+    eq(sacAuditEvents.companyId, companyId), eq(sacAuditEvents.type, event.type),
+    eq(sacAuditEvents.referenceType, event.referenceType), eq(sacAuditEvents.referenceId, event.referenceId),
+    sql`${sacAuditEvents.payload} ->> 'submissionFingerprint' = ${event.payload.submissionFingerprint}`,
+  )).limit(1)
+  if (recordedSubmission?.leadId) {
+    await fillSheetLeadBlanks(dbClient, companyId, recordedSubmission.leadId, lead)
+    return 'skipped'
+  }
+
+  let candidates = await findExistingLeadsForCompany(dbClient, companyId, lead.phone, lead.email)
+  const reuseExisting = shouldReuseOpportunity({
+    incomingAt: originalCreatedTime,
+    sourceSubmissionId: lead.metaLeadgenId,
+    candidates,
+  })
+  let existingId = reuseExisting ? candidates[0]?.id ?? null : null
   const channel = lead.phone ? 'whatsapp' : 'email'
   const storedPhone = lead.phone ?? `email:${lead.email}`
   const trackingSource = lead.isOrganic
@@ -749,6 +833,11 @@ async function ingestSheetLeadRow(
   const notes = lead.createdTimeRaw
     ? `Criado no formulário: ${lead.createdTimeRaw}`
     : null
+
+  if (!reuseExisting && candidates[0]) {
+    await reopenSheetLeadOpportunity(dbClient, companyId, candidates[0].id, lead, createdAt, now, event)
+    return { id: candidates[0].id, createdAt: originalCreatedTime }
+  }
 
   if (existingId === null) {
     const pauseFields = await resolvePauseFields(dbClient, companyId, channel, now)
@@ -785,7 +874,6 @@ async function ingestSheetLeadRow(
       .onConflictDoNothing()
       .returning({ id: recoveryLeads.id })
 
-    const event = sheetSubmission(integration, lead, createdAt)
     // Se o histórico falhar, o PostgreSQL reverte a inserção do lead na mesma instrução.
     const { rows } = await dbClient.execute<{ lead_id: number }>(sql`
       with inserted_lead as (${insertLead.getSQL()})
@@ -801,27 +889,23 @@ async function ingestSheetLeadRow(
     // para persistência, mas data ausente/inválida nunca prova lead recente.
     if (rows.length > 0) return { id: rows[0].lead_id, createdAt: originalCreatedTime }
 
-    // Uma inserção concorrente pode ter criado o lead depois da primeira busca.
-    existingId = await findExistingLeadForCompany(dbClient, companyId, lead.phone)
-    // Colisões nos índices de e-mail sintético ou ID da Meta não identificam a pessoa.
+    if (lead.metaLeadgenId) {
+      const [bySubmission] = await dbClient.select({ id: recoveryLeads.id }).from(recoveryLeads).where(and(
+        eq(recoveryLeads.companyId, companyId), eq(recoveryLeads.metaLeadgenId, lead.metaLeadgenId),
+      )).limit(1)
+      existingId = bySubmission?.id ?? null
+    }
+    candidates = await findExistingLeadsForCompany(dbClient, companyId, lead.phone, lead.email)
+    existingId ??= shouldReuseOpportunity({
+      incomingAt: originalCreatedTime,
+      sourceSubmissionId: lead.metaLeadgenId,
+      candidates,
+    }) ? candidates[0]?.id ?? null : null
     if (existingId === null) return 'conflict'
   }
 
   const fillBlanks = fillSheetLeadBlanks(dbClient, companyId, existingId, lead)
-  if (Object.keys(lead.formData).some(key => !key.startsWith('_'))) {
-    const event = sheetSubmission(integration, lead, createdAt)
-    const [recorded] = await dbClient.select({ id: sacAuditEvents.id }).from(sacAuditEvents).where(and(
-      eq(sacAuditEvents.companyId, companyId), eq(sacAuditEvents.leadId, existingId),
-      eq(sacAuditEvents.type, event.type), eq(sacAuditEvents.referenceType, event.referenceType),
-      eq(sacAuditEvents.referenceId, event.referenceId),
-      sql`${sacAuditEvents.payload} ->> 'submissionFingerprint' = ${event.payload.submissionFingerprint}`,
-    )).limit(1)
-    if (!recorded) {
-      await dbClient.batch([fillBlanks, dbClient.insert(sacAuditEvents).values({ ...event, leadId: existingId })])
-      return 'skipped'
-    }
-  }
-  await fillBlanks
+  await dbClient.batch([fillBlanks, dbClient.insert(sacAuditEvents).values({ ...event, leadId: existingId })])
   return 'skipped'
 }
 
