@@ -745,8 +745,9 @@ export function ChatWindow({
   }
 
   function handleInsertReply(reply: ApprovedReply) {
-    if (getMetaWindowInfo(persistedLead).requiresTemplate && threadChannel === 'whatsapp') {
-      setReplyError('A janela de 24h está fechada. Nesta conversa, selecione um template Meta aprovado.')
+    const metaWindow = getMetaWindowInfo(persistedLead)
+    if (metaWindow.requiresTemplate && threadChannel === 'whatsapp') {
+      setReplyError(`A janela de ${metaWindow.windowHours}h está fechada. Nesta conversa, selecione um template Meta aprovado.`)
       return
     }
     const prepared = fillReplyTemplate(reply.body, { nome: leadName, produto: lead.productName })
@@ -1032,7 +1033,7 @@ export function ChatWindow({
     const content = text.trim()
     const metaWindow = getMetaWindowInfo(persistedLead)
     if (threadChannel === 'whatsapp' && metaWindow.requiresTemplate && !selectedMetaTemplate) {
-      setSendError('A janela de 24h está fechada. Selecione um template Meta aprovado antes de enviar.')
+      setSendError(`A janela de ${metaWindow.windowHours}h está fechada. Selecione um template Meta aprovado antes de enviar.`)
       return
     }
     if (selectedMetaTemplate) {
@@ -1598,7 +1599,7 @@ export function ChatWindow({
               {replyError && <p role="alert" className="text-micro text-rose-400">{replyError}</p>}
               {composerMetaWindow.requiresTemplate && threadChannel === 'whatsapp' && (
                 <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-micro text-amber-300">
-                  A janela de 24h está fechada: somente templates Meta APPROVED podem ser enviados nesta conversa.
+                  A janela de {composerMetaWindow.windowHours}h está fechada: somente templates Meta APPROVED podem ser enviados nesta conversa.
                 </p>
               )}
               {variableReply && (

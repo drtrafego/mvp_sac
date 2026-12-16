@@ -7,6 +7,7 @@
 import { getMetaWindowInfo } from '@/lib/meta-window'
 
 export const ERR_OUTSIDE_META_WINDOW = 'fora da janela de 24h, precisa de template aprovado'
+export const ERR_OUTSIDE_META_AD_WINDOW = 'fora da janela de 72h de anúncio da Meta, precisa de template aprovado'
 export const ERR_TEMPLATE_NAME_REQUIRED = 'mensagem marcada como template sem nome de template aprovado'
 
 // Quantos messageJobs 'pending' o executor processa por chamada do cron.
@@ -40,6 +41,12 @@ export function checkMetaWindowForJob(params: {
   messageType?: string | null
   templateName?: string | null
   lastInboundAt: string | Date | null
+  channel?: string | null
+  platform?: string | null
+  phone?: string | null
+  trackingSource?: string | null
+  eventType?: string | null
+  utmCampaign?: string | null
 }): MetaWindowCheck {
   const messageType = params.messageType ?? 'text'
   if (messageType === 'template') {
@@ -51,9 +58,17 @@ export function checkMetaWindowForJob(params: {
   const lastInboundAt =
     params.lastInboundAt instanceof Date ? params.lastInboundAt.toISOString() : params.lastInboundAt
 
-  const info = getMetaWindowInfo({ lastInboundAt })
+  const info = getMetaWindowInfo({
+    lastInboundAt,
+    channel: params.channel,
+    platform: params.platform,
+    phone: params.phone,
+    trackingSource: params.trackingSource,
+    eventType: params.eventType,
+    utmCampaign: params.utmCampaign,
+  })
   if (info.requiresTemplate) {
-    return { allowed: false, error: ERR_OUTSIDE_META_WINDOW }
+    return { allowed: false, error: info.isAd ? ERR_OUTSIDE_META_AD_WINDOW : ERR_OUTSIDE_META_WINDOW }
   }
   return { allowed: true }
 }

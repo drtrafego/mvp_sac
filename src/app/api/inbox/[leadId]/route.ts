@@ -235,7 +235,15 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
     ))
     .orderBy(desc(whatsappMessages.createdAt))
     .limit(1)
-  const metaWindow = getMetaWindowInfo({ lastInboundAt: lastInbound[0]?.createdAt?.toISOString() ?? null })
+  const metaWindow = getMetaWindowInfo({
+    lastInboundAt: lastInbound[0]?.createdAt?.toISOString() ?? null,
+    channel: lead.channel,
+    platform: lead.platform,
+    phone: lead.phone,
+    trackingSource: lead.trackingSource,
+    eventType: lead.eventType,
+    utmCampaign: lead.utmCampaign,
+  })
   const templateName = typeof body.templateName === 'string' ? body.templateName.trim() : ''
   const templateLanguage = typeof body.templateLanguage === 'string' ? body.templateLanguage.trim() : ''
   const templateVariables = (body.templateVariables && typeof body.templateVariables === 'object' && !Array.isArray(body.templateVariables))
@@ -249,7 +257,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
   const isUazapiCompany = providerRow?.whatsappProvider === 'uazapi'
 
   if (effectiveChannel === 'whatsapp' && !isUazapiCompany && metaWindow.requiresTemplate && requestedMessageType !== 'template') {
-    return noStoreJson({ error: 'A janela de 24h está fechada. Selecione um template Meta aprovado antes de enviar.', code: 'META_TEMPLATE_REQUIRED' }, { status: 400 })
+    return noStoreJson({ error: `A janela de ${metaWindow.windowHours}h está fechada. Selecione um template Meta aprovado antes de enviar.`, code: 'META_TEMPLATE_REQUIRED' }, { status: 400 })
   }
 
   let outboundTemplate: { name: string; language: string; values: string[]; names: Array<string | undefined> } | null = null

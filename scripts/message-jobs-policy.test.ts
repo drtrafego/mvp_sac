@@ -11,6 +11,7 @@ import {
   checkMetaWindowForJob,
   estimateMaxMessagesPerHour,
   ERR_OUTSIDE_META_WINDOW,
+  ERR_OUTSIDE_META_AD_WINDOW,
   ERR_TEMPLATE_NAME_REQUIRED,
   MAX_JOBS_PER_RUN,
   CRON_INTERVAL_MINUTES,
@@ -31,6 +32,39 @@ test('(a) job sem messageType explícito (upsell) também é checado como mensag
 test('(b) job fora da janela de 24h: mensagem livre falha com o erro específico, sem tentar enviar', () => {
   const trintaHorasAtras = new Date(Date.now() - 30 * 60 * 60 * 1000)
   const result = checkMetaWindowForJob({ messageType: 'text', lastInboundAt: trintaHorasAtras })
+  assert.deepEqual(result, { allowed: false, error: ERR_OUTSIDE_META_WINDOW })
+})
+
+test('anúncio da Meta usa 72h no executor: 30h ainda permite mensagem livre', () => {
+  const trintaHorasAtras = new Date(Date.now() - 30 * 60 * 60 * 1000)
+  const result = checkMetaWindowForJob({
+    messageType: 'text',
+    lastInboundAt: trintaHorasAtras,
+    trackingSource: 'meta_ads',
+    channel: 'whatsapp',
+  })
+  assert.deepEqual(result, { allowed: true })
+})
+
+test('anúncio da Meta fecha depois de 72h com erro específico', () => {
+  const setentaETresHorasAtras = new Date(Date.now() - 73 * 60 * 60 * 1000)
+  const result = checkMetaWindowForJob({
+    messageType: 'text',
+    lastInboundAt: setentaETresHorasAtras,
+    trackingSource: 'meta_ads',
+    channel: 'whatsapp',
+  })
+  assert.deepEqual(result, { allowed: false, error: ERR_OUTSIDE_META_AD_WINDOW })
+})
+
+test('Google Ads não herda a janela de 72h da Meta', () => {
+  const trintaHorasAtras = new Date(Date.now() - 30 * 60 * 60 * 1000)
+  const result = checkMetaWindowForJob({
+    messageType: 'text',
+    lastInboundAt: trintaHorasAtras,
+    trackingSource: 'google_ads',
+    channel: 'whatsapp',
+  })
   assert.deepEqual(result, { allowed: false, error: ERR_OUTSIDE_META_WINDOW })
 })
 

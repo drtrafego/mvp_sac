@@ -17,12 +17,12 @@ type WindowLead = Parameters<typeof getMetaWindowInfo>[0]
 // Os minutos dependem do relógio. O servidor e o primeiro render do navegador
 // reservam o mesmo espaço, mesmo se a página atravessar a virada do minuto.
 function useDisplayedWindow(lead: WindowLead, refreshMs: number) {
-  const { lastInboundAt, trackingSource, eventType, utmCampaign, lastMessageAt, lastDirection } = lead
+  const { channel, platform, phone, lastInboundAt, trackingSource, eventType, utmCampaign, lastMessageAt, lastDirection } = lead
   const [info, setInfo] = useState<MetaWindowInfo | null>(null)
 
   useEffect(() => {
     const update = () => setInfo(getMetaWindowInfo({
-      lastInboundAt, trackingSource, eventType, utmCampaign, lastMessageAt, lastDirection,
+      channel, platform, phone, lastInboundAt, trackingSource, eventType, utmCampaign, lastMessageAt, lastDirection,
     }))
     const first = window.requestAnimationFrame(update)
     const timer = window.setInterval(update, refreshMs)
@@ -30,7 +30,7 @@ function useDisplayedWindow(lead: WindowLead, refreshMs: number) {
       window.cancelAnimationFrame(first)
       window.clearInterval(timer)
     }
-  }, [lastInboundAt, trackingSource, eventType, utmCampaign, lastMessageAt, lastDirection, refreshMs])
+  }, [channel, platform, phone, lastInboundAt, trackingSource, eventType, utmCampaign, lastMessageAt, lastDirection, refreshMs])
 
   return info
 }
@@ -77,7 +77,7 @@ export function MetaWindowBanner({ lead }: { lead: WindowLead }) {
         <div className="flex items-center gap-2">
           <Lock size={14} className="shrink-0 text-rose-500" />
           <span>
-            <strong>Janela de 24h Fechada:</strong> Mais de 24 horas se passaram desde a última mensagem enviada pelo cliente. A Meta bloqueia mensagens normais e exige um <strong>Template Aprovado</strong> para retomar o contato.
+            <strong>Janela de {info.windowHours}h Fechada:</strong> Mais de {info.windowHours} horas se passaram desde a última mensagem enviada pelo cliente. A Meta bloqueia mensagens normais e exige um <strong>Template Aprovado</strong> para retomar o contato.
           </span>
         </div>
         <a
@@ -96,7 +96,7 @@ export function MetaWindowBanner({ lead }: { lead: WindowLead }) {
         <div className="flex items-center gap-2">
           <AlertTriangle size={14} className="shrink-0 text-amber-600" />
           <span>
-            <strong>Janela de 24h Expirando:</strong> Restam apenas <strong>{info.remainingHours}h {info.remainingMinutes}m</strong> desde a última mensagem do cliente para envio livre. Templates aprovados continuam disponíveis fora dela.
+            <strong>Janela de {info.windowHours}h Expirando:</strong> Restam apenas <strong>{info.remainingHours}h {info.remainingMinutes}m</strong> desde a última mensagem do cliente para envio livre. Templates aprovados continuam disponíveis fora dela.
           </span>
         </div>
       </div>
@@ -109,10 +109,10 @@ export function MetaWindowBanner({ lead }: { lead: WindowLead }) {
         <div className="flex items-center gap-2">
           <CheckCircle2 size={13} className="shrink-0 text-emerald-500" />
           <span>
-            <strong>Janela de 24h Aberta:</strong> Restam <strong>{info.remainingHours}h {info.remainingMinutes}m</strong> para envio de mensagens livres (contados a partir da última mensagem do cliente). Templates aprovados podem ser enviados fora dela.
+            <strong>Janela de {info.windowHours}h Aberta:</strong> Restam <strong>{info.remainingHours}h {info.remainingMinutes}m</strong> para envio de mensagens livres (contados a partir da última mensagem do cliente). Templates aprovados podem ser enviados fora dela.
           </span>
         </div>
-        <span className="text-[10px] font-mono opacity-80 shrink-0">Regra Oficial WhatsApp Meta: 24h</span>
+        <span className="text-[10px] font-mono opacity-80 shrink-0">Regra WhatsApp Meta: {info.windowHours}h</span>
       </div>
     )
   }
@@ -123,7 +123,7 @@ export function MetaWindowBanner({ lead }: { lead: WindowLead }) {
       <div className="flex items-center gap-2">
         <MessageSquare size={13} className="shrink-0 text-fg-faint" />
         <span>
-          <strong>Aguardando Resposta do Cliente:</strong> Assim que a pessoa responder, uma janela oficial de <strong>24 horas</strong> será iniciada automaticamente.
+          <strong>Aguardando Resposta do Cliente:</strong> Assim que a pessoa responder, uma janela de <strong>{info.windowHours} horas</strong> será iniciada automaticamente.
         </span>
       </div>
     </div>

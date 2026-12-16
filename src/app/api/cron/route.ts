@@ -761,6 +761,12 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
           const upsellWindow = checkMetaWindowForJob({
             messageType: 'text',
             lastInboundAt: lastInboundFor(job.leadId, leadPhone),
+            channel: lead.channel,
+            platform: lead.platform,
+            phone: lead.phone,
+            trackingSource: lead.trackingSource,
+            eventType: lead.eventType,
+            utmCampaign: lead.utmCampaign,
           })
           if (!upsellWindow.allowed) {
             await db.update(messageJobs).set({
@@ -951,6 +957,12 @@ async function runDispatchPendingJobs(lockClient: any, targetBatchId: number | n
           messageType: msgType,
           templateName: message.templateName,
           lastInboundAt: lastInboundFor(job.leadId, leadPhone),
+          channel: lead.channel,
+          platform: lead.platform,
+          phone: lead.phone,
+          trackingSource: lead.trackingSource,
+          eventType: lead.eventType,
+          utmCampaign: lead.utmCampaign,
         })
         if (!windowCheck.allowed) {
           await db.update(messageJobs).set({
