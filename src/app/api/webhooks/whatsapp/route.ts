@@ -30,6 +30,7 @@ import { phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
 import { brazilianMobilePhoneAlternatives } from '@/lib/whatsapp/sheet-lead-phone'
 import { stopAutomationEnrollmentsForPhone } from '@/lib/automations/enroll'
 import { applyOptOutForLead, OPT_OUT_TAG } from '@/lib/opt-out-tag'
+import { notifyGastaoNovoLeadAutonomia } from '@/lib/telegram-notify'
 
 // O erro do Drizzle pode incluir os parâmetros da consulta, inclusive o CLID.
 function safeSqlErrorCode(err: unknown): string | null {
@@ -558,6 +559,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     const [companyForOptOut] = await db.select({ slug: companies.slug })
       .from(companies).where(eq(companies.id, companyId)).limit(1)
+
+    // Pedido do Gastão em 16/12/2026 (áudio 16478): avisar ele no Telegram
+    // toda vez que um lead GENUINAMENTE novo chegar na AutonomIA pelo
+    // WhatsApp, mesmo a Nina mandando a abertura automática sozinha.
+    // `inserted` já vem do xmax=0 do upsert acima (linha ~497): true só
+    // quando esta linha foi INSERIDA agora, nunca quando o ON CONFLICT
+    // apenas atualizou um lead que já existia. after() porque é aviso
+    // nosso, não pode atrasar o ack pro Meta nem derrubar o webhook.
+    if (inserted && companyForOptOut?.slug === 'autonomia') {
+      after(() => notifyGastaoNovoLeadAutonomia({ name: lead.name, phone: lead.phone }))
+    }
+
     // Meta oficial: legenda de mídia e a descrição de localização/contato/reação não são texto
     // digitado e continuam fora do opt-out por texto, como eram antes de serem gravadas.
     // UazAPI já gravava a legenda como content (imagem/vídeo/figurinha): lá o opt-out por legenda
