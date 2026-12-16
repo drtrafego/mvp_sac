@@ -29,6 +29,11 @@ export interface AiReplyDependencies {
   readCompany(companyId: number): Promise<Company | undefined>
   readHistory(companyId: number, leadId: number): Promise<AiReplyHistoryRow[]>
   readIntent(companyId: number, requestId: string): Promise<Message | undefined>
+  /**
+   * Confirma que a mensagem recebida é a primeira conversa registrada do lead.
+   * Obrigatório no modo de abertura única: sem essa prova, o envio falha fechado.
+   */
+  hasOtherConversationMessage?(companyId: number, leadId: number, currentMessageId: number): Promise<boolean>
   /** Nara-only transcript recovery while human handoff remains paused. */
   transcribePausedAudio?(lead: Lead): Promise<void>
   persistInboundAudioTranscription?(companyId: number, messageId: number, transcription: string): Promise<void>
@@ -59,11 +64,15 @@ import {
 
 const BOT_POR_SLUG: Record<string, Bot> = {
   autonomia: 'nina',
+  'autonomia-abertura-unica': 'nina',
   amanda: 'amanda',
   bela: 'bela',
   'isabela-fanini': 'bela',
   fanini: 'bela',
 }
+export const AUTONOMIA_OPENING_ONLY_AGENT_KEY = 'autonomia-abertura-unica'
+export const AUTONOMIA_OPENING_MESSAGE = 'Olá, tudo bem? Meu nome é Gastão e sou CEO da AutonomIA. Vi que você quer entender melhor como a automação pode ajudar sua operação. O que você gostaria de automatizar primeiro?'
+const AUTONOMIA_OPENING_PAUSE_REASON = 'AutonomIA (abertura única enviada)'
 const textOf = (row: AiReplyHistoryRow) => row.content?.trim() ? row.content : `[${row.messageType || 'mídia'}]`
 
 function emailMetadata(row: AiReplyHistoryRow): { subject?: string; references?: string } {
@@ -160,6 +169,71 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       const current = rows[currentIndex]
       const delivery = emailDelivery(lead, current)
       const previous = rows.slice(currentIndex + 1).reverse()
+
+      // Modo comercial pedido pelo Gastão: a AutonomIA envia uma única
+      // apresentação quando chega a PRIMEIRA mensagem de um lead novo e para.
+      // Não chama modelo, não executa ação e nunca continua a conversa. A chave
+      // por lead torna reentregas do webhook e corridas idempotentes.
+      if (config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY) {
+        if (lead.channel !== 'whatsapp') return
+        const requestId = `autonomia-opening:v1:${lead.companyId}:${lead.id}`
+        const existing = await deps.readIntent(lead.companyId, requestId)
+        const pauseAfterAccepted = async () => {
+          await deps.pauseIfUnchanged(lead, version, AUTONOMIA_OPENING_PAUSE_REASON)
+        }
+
+        if (existing) {
+          if (existing.sendState === 'accepted') await pauseAfterAccepted()
+          if (existing.sendState !== 'failed' || !existing.content) return
+          const retry = await deps.send({
+            companyId: lead.companyId,
+            lead,
+            content: existing.content,
+            messageType: 'text',
+            clientRequestId: requestId,
+            sentBy: 'bot',
+            senderName: 'Gastão',
+            agentId: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+            beforeTransport: controlAllowsEffects,
+          })
+          if (retry.ok) await pauseAfterAccepted()
+          await audit({
+            type: retry.ok ? 'autonomia_opening_sent' : 'autonomia_opening_send_failed',
+            referenceId: String(current.id),
+            payload: { status: retry.status, sendState: retry.message?.sendState ?? null, retry: true },
+          })
+          return
+        }
+
+        if (!deps.hasOtherConversationMessage) {
+          await audit({ type: 'autonomia_opening_skipped_unproven_first_message', referenceId: String(current.id) })
+          return
+        }
+        if (await deps.hasOtherConversationMessage(lead.companyId, lead.id, current.id)) {
+          await audit({ type: 'autonomia_opening_skipped_existing_conversation', referenceId: String(current.id) })
+          return
+        }
+
+        const sent = await deps.send({
+          companyId: lead.companyId,
+          lead,
+          content: AUTONOMIA_OPENING_MESSAGE,
+          messageType: 'text',
+          clientRequestId: requestId,
+          sentBy: 'bot',
+          senderName: 'Gastão',
+          agentId: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+          beforeTransport: controlAllowsEffects,
+        })
+        if (sent.ok) await pauseAfterAccepted()
+        await audit({
+          type: sent.ok ? 'autonomia_opening_sent' : 'autonomia_opening_send_failed',
+          referenceId: String(current.id),
+          payload: { status: sent.status, sendState: sent.message?.sendState ?? null, retry: false },
+        })
+        return
+      }
+
       // Stable per inbound event: a failed notice is retried without regenerating or redoing an action.
       const requestId = `ai-reply:${lead.companyId}:${lead.id}:${current.id}`
       await audit({

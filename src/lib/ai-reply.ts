@@ -14,7 +14,7 @@
 // executar de verdade a ação de agenda que a ponte apenas detectar
 // (`acao_detectada`) — a ponte só gera texto, nunca mexe na agenda sozinha.
 
-import { and, or, isNull, isNotNull, eq, desc, inArray, sql } from 'drizzle-orm'
+import { and, or, isNull, isNotNull, eq, ne, desc, inArray, sql } from 'drizzle-orm'
 import { OUTBOUND_EVIDENCE_STATES } from '@/lib/email/brevo-history'
 import { db } from '@/lib/db'
 import { baseSettingsColumns } from '@/lib/db/meta-leadforms-settings'
@@ -181,6 +181,14 @@ const productionDependencies: AiReplyDependencies = {
     const [intent] = await db.select().from(whatsappMessages)
       .where(and(eq(whatsappMessages.companyId, companyId), eq(whatsappMessages.clientRequestId, requestId))).limit(1)
     return intent
+  },
+  async hasOtherConversationMessage(companyId, leadId, currentMessageId) {
+    const [other] = await db.select({ id: whatsappMessages.id }).from(whatsappMessages).where(and(
+      eq(whatsappMessages.companyId, companyId),
+      eq(whatsappMessages.leadId, leadId),
+      ne(whatsappMessages.id, currentMessageId),
+    )).limit(1)
+    return Boolean(other)
   },
   async transcribePausedAudio(lead) {
     // This recovery path is deliberately tenant-scoped. A human handoff stays

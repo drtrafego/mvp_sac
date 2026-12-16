@@ -14,6 +14,7 @@ mock.module('@/lib/agenda-autonomia', { namedExports: {
 } })
 async function main() {
 const { generateAndSendAiReply } = await import('../src/lib/ai-reply')
+const { AUTONOMIA_OPENING_MESSAGE, AUTONOMIA_OPENING_ONLY_AGENT_KEY } = await import('../src/lib/ai/ai-reply-flow')
 const { executarAcaoDetectada } = await import('../src/lib/ai/agenda-actions')
 
 type Lead = NonNullable<Awaited<ReturnType<AiReplyDependencies['readLead']>>>
@@ -89,6 +90,68 @@ test('handler real envia resposta normal e libera lock', async () => {
     'ai_reply_interpreted',
     'ai_reply_sent',
   ])
+})
+
+test('AutonomIA em abertura única envia a mensagem fixa uma vez, não chama IA e pausa o lead', async () => {
+  const f = fixture()
+  f.deps.readConfig = async () => ({
+    companyId: 7,
+    aiSystemPrompt: 'gate',
+    aiAgentKey: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+  }) as Awaited<ReturnType<AiReplyDependencies['readConfig']>>
+  f.deps.hasOtherConversationMessage = async () => false
+  let senderName = ''
+  let agentId = ''
+  const send = f.deps.send
+  f.deps.send = async input => {
+    senderName = input.senderName || ''
+    agentId = input.agentId || ''
+    return send(input)
+  }
+
+  await generateAndSendAiReply(20, f.deps)
+
+  assert.equal(f.intent()?.content, AUTONOMIA_OPENING_MESSAGE)
+  assert.equal(f.intent()?.clientRequestId, 'autonomia-opening:v1:7:20')
+  assert.equal(senderName, 'Gastão')
+  assert.equal(agentId, AUTONOMIA_OPENING_ONLY_AGENT_KEY)
+  assert.equal(f.lead().botPaused, true)
+  assert.equal(f.lead().botPausedBy, 'AutonomIA (abertura única enviada)')
+  assert.deepEqual(f.counts(), { generateCount: 0, actionCount: 0, sendCount: 1, transportCount: 1, releaseCount: 1 })
+  assert.deepEqual(f.audit().map(event => event.type), ['autonomia_opening_sent'])
+
+  await generateAndSendAiReply(20, f.deps)
+  assert.equal(f.counts().transportCount, 1, 'nova rodada não pode mandar uma segunda mensagem')
+})
+
+test('AutonomIA em abertura única falha fechado quando já existe conversa', async () => {
+  const f = fixture()
+  f.deps.readConfig = async () => ({
+    companyId: 7,
+    aiSystemPrompt: 'gate',
+    aiAgentKey: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+  }) as Awaited<ReturnType<AiReplyDependencies['readConfig']>>
+  f.deps.hasOtherConversationMessage = async () => true
+
+  await generateAndSendAiReply(20, f.deps)
+
+  assert.deepEqual(f.counts(), { generateCount: 0, actionCount: 0, sendCount: 0, transportCount: 0, releaseCount: 1 })
+  assert.deepEqual(f.audit().map(event => event.type), ['autonomia_opening_skipped_existing_conversation'])
+})
+
+test('AutonomIA em abertura única não envia sem prova de primeira mensagem', async () => {
+  const f = fixture()
+  f.deps.readConfig = async () => ({
+    companyId: 7,
+    aiSystemPrompt: 'gate',
+    aiAgentKey: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+  }) as Awaited<ReturnType<AiReplyDependencies['readConfig']>>
+  f.deps.hasOtherConversationMessage = undefined
+
+  await generateAndSendAiReply(20, f.deps)
+
+  assert.equal(f.counts().transportCount, 0)
+  assert.deepEqual(f.audit().map(event => event.type), ['autonomia_opening_skipped_unproven_first_message'])
 })
 
 test('chave de pausa da empresa ligada: não gera, não executa ação e não envia, mesmo com o lead despausado', async () => {
