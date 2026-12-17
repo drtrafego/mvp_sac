@@ -381,6 +381,20 @@ export async function processInstagramComment(event: CommentEventData) {
   }
 
   if (!matchedRule) {
+    // Antes não deixava rastro nenhum: um comentário que nunca casou com
+    // palavra nenhuma era indistinguível, depois do fato, de um bloqueio por
+    // opt-out/anti-loop ou de qualquer outra causa (caso real: comentário
+    // "141226" no Reel #369, sem nenhuma linha em instagram_comment_logs).
+    await db.insert(instagramCommentLogs).values({
+      companyId,
+      commentId,
+      commenterId,
+      commenterUsername,
+      mediaId,
+      commentText,
+      status: 'skipped',
+      errorMessage: 'no_keyword_matched',
+    }).onConflictDoNothing()
     return { status: 'skipped', reason: 'no_keyword_matched' }
   }
   const dedupeScope = matchedRule.triggerType === 'both' ? 'both' as const : undefined
@@ -388,9 +402,37 @@ export async function processInstagramComment(event: CommentEventData) {
   // Opt-out e anti-loop continuam bloqueando, independentemente da pausa.
   try {
     const block = await commentSafetyBlock(companyId, commenterId)
-    if (block) return { status: 'blocked', reason: block }
+    if (block) {
+      await db.insert(instagramCommentLogs).values({
+        companyId,
+        automationId: matchedRule.id,
+        commentId,
+        commenterId,
+        commenterUsername,
+        mediaId,
+        commentText,
+        matchedKeyword: matchedKeywordFound,
+        dedupeScope,
+        status: 'blocked',
+        errorMessage: block,
+      }).onConflictDoNothing()
+      return { status: 'blocked', reason: block }
+    }
   } catch (err) {
     console.error('[Comment-to-DM Safety Check Error]:', err)
+    await db.insert(instagramCommentLogs).values({
+      companyId,
+      automationId: matchedRule.id,
+      commentId,
+      commenterId,
+      commenterUsername,
+      mediaId,
+      commentText,
+      matchedKeyword: matchedKeywordFound,
+      dedupeScope,
+      status: 'blocked',
+      errorMessage: 'safety_check_failed',
+    }).onConflictDoNothing()
     return { status: 'blocked', reason: 'safety_check_failed' }
   }
 
