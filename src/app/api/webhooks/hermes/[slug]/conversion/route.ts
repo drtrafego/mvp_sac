@@ -53,12 +53,15 @@
  *     "dataReserva": "2026-09-25",     // opcional, formato AAAA-MM-DD
  *     "horario":     "20:00"           // opcional, formato HH:MM, fuso da
  *                                       // casa (America/Sao_Paulo, UTC-3).
- *                                       // Junto com dataReserva vira o
- *                                       // horário do evento de conversão
- *                                       // (event_time da Graph API); se
- *                                       // qualquer um dos dois faltar, usa
- *                                       // o momento em que este webhook foi
- *                                       // recebido.
+ *                                       // Junto com dataReserva, entra só na
+ *                                       // chave de dedup do event_id (pode
+ *                                       // ser uma data futura, do jantar).
+ *                                       // NUNCA vai como event_time da Graph
+ *                                       // API: esse campo é sempre o momento
+ *                                       // em que este webhook foi recebido
+ *                                       // (a Meta rejeita event_time no
+ *                                       // futuro, erro corrigido em 17/12,
+ *                                       // ver metaEventTime no POST abaixo).
  *   }
  *
  *   Resposta (sempre volta rápido, em poucos ms — o envio de verdade pro
@@ -280,6 +283,17 @@ export async function POST(
 
   const { time: eventTime, deterministic: eventTimeDeterministic } = resolveEventTime(body.dataReserva, body.horario)
 
+  // CAUSA RAIZ do "Invalid parameter"/subcode 2804004 ("registro de data e
+  // hora do evento no futuro") que derrubava ~34% dos envios: eventTime é a
+  // data/hora DA RESERVA (quase sempre no futuro: alguém reserva hoje pro
+  // jantar de dia 24), e isso é correto como semente do event_id (dedup
+  // determinístico), mas NUNCA pode ser o event_time mandado à Graph API —
+  // a Meta exige que event_time seja o momento em que a CONVERSÃO aconteceu
+  // (a reserva foi confirmada agora), não quando o jantar vai acontecer.
+  // metaEventTime fica sempre no passado/presente; eventTime (acima)
+  // continua intocado para a chave de dedup.
+  const metaEventTime = new Date()
+
   // Resolve/cria lead por telefone: REAPROVEITA o lead existente (a mesma
   // conversa do bot no WhatsApp já deve ter um) sem mexer nos campos de
   // atendimento dele (nome, mensagens, responsável). Só cria um registro
@@ -473,7 +487,7 @@ export async function POST(
         rawPayload: body,
         value: body.valor ?? null,
         currency: 'BRL',
-        eventTime,
+        eventTime: metaEventTime,
       }).catch((err) => console.error('[meta-capi] erro no after() do webhook Hermes:', err)),
     )
   }

@@ -296,9 +296,20 @@ async function main() {
       assert.equal(call.value, 250.5)
       assert.equal(call.currency, 'BRL')
       assert.equal(typeof call.leadId, 'number')
-      assert.equal(call.eventId, realScheduleEventId(company.id, call.leadId as number, call.eventTime as Date))
-      // dataReserva + horario => 2026-09-25T20:00:00-03:00 = 2026-09-25T23:00:00Z
-      assert.equal((call.eventTime as Date).toISOString(), '2026-09-25T23:00:00.000Z')
+      // O event_id de dedup usa a data/hora DA RESERVA (pode ser futura, é só
+      // a semente determinística): dataReserva + horario => 2026-09-25T20:00
+      // -03:00 = timestamp 1790377200000.
+      assert.equal(call.eventId, realScheduleEventId(company.id, call.leadId as number, 1790377200000))
+      // Correção de 17/12/2026 (causa real do "Invalid parameter"/subcode
+      // 2804004 "evento no futuro" em produção): eventTime mandado à Graph
+      // API NUNCA é a data da reserva (quase sempre futura), e sim o momento
+      // em que este webhook foi recebido — por isso fica perto de `started`,
+      // não da data da reserva.
+      const eventTimeMs = (call.eventTime as Date).getTime()
+      assert.ok(
+        eventTimeMs >= started && eventTimeMs <= Date.now(),
+        `eventTime deveria ser o momento do webhook (entre ${started} e ${Date.now()}), veio ${eventTimeMs}`,
+      )
 
       const [lead] = await testDb
         .select()
