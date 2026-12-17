@@ -53,6 +53,7 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
   if (body.status !== undefined) updateData.status = body.status
   if (body.name !== undefined) updateData.name = body.name ? String(body.name).trim() : null
   if (body.email !== undefined) updateData.email = body.email ? String(body.email).trim() : null
+  if (body.company !== undefined) updateData.company = body.company ? String(body.company).trim() : null
   if (body.jobTitle !== undefined) {
     try {
       updateData.jobTitle = parseJobTitle(body.jobTitle)

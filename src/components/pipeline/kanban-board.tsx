@@ -13,12 +13,12 @@ import {
   Trash2,
   Megaphone,
   Clock,
+  Calendar,
   CheckCircle2,
   X,
   ChevronLeft,
   ChevronRight,
   Check,
-  Globe,
   DollarSign,
   User,
   Phone,
@@ -44,6 +44,48 @@ function InstagramIcon({ size = 13, className = '' }: { size?: number; className
       <rect width="20" height="20" x="2" y="2" rx="5" ry="5"/>
       <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/>
       <line x1="17.5" x2="17.51" y1="6.5" y2="6.5"/>
+    </svg>
+  )
+}
+
+// Logo real da Meta ("infinito"), não um ícone genérico de megafone — pedido
+// explícito dele (áudio 17/12 21h12): "quando for meta, tem que ser a meta".
+function MetaIcon({ size = 13, className = '' }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" className={className}>
+      <path fill="#0081FB" d="M6.5 24.7C6.5 32.6 11.4 38.6 17.8 38.6c3.8 0 6.6-1.8 9.5-6.1 1.9 3 4.8 6.1 8.9 6.1 6.6 0 11.4-6 11.4-13.9 0-8.1-5.2-16.1-12.2-16.1-4 0-7 2.6-9.6 6.6-2.6-4-5.6-6.6-9.6-6.6C9.5 8.6 6.5 16.6 6.5 24.7Z"/>
+      <path fill="url(#meta-g1)" d="M11 24.9c0 5.6 2.5 9.4 6.1 9.4 2.2 0 3.9-1.3 6.2-4.8-2.6-4-4.4-8.6-5.1-12.5-3.9 1.1-7.2 4.4-7.2 7.9Z"/>
+      <path fill="url(#meta-g2)" d="M34.5 12.5c-3.5 0-6.1 2.5-8.3 6.1 2.1 3.3 3.6 7.1 4.4 10.5.4 1.8 1.6 2.9 3.1 2.9 3.6 0 6.3-4.3 6.3-9.6 0-4.9-2.2-9.9-5.5-9.9Z"/>
+      <defs>
+        <linearGradient id="meta-g1" x1="11" y1="24.9" x2="23.3" y2="24.9" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#0064E1"/><stop offset="1" stopColor="#0081FB"/>
+        </linearGradient>
+        <linearGradient id="meta-g2" x1="26.2" y1="21.1" x2="40.9" y2="21.1" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#0081FB"/><stop offset="1" stopColor="#0064E1"/>
+        </linearGradient>
+      </defs>
+    </svg>
+  )
+}
+
+// "G" colorido oficial do Google, 4 cores — pedido dele: "quando for Google, tem que ser o Google".
+function GoogleIcon({ size = 13, className = '' }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" className={className}>
+      <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3c-1.6 4.7-6.1 8-11.3 8-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.1 8 3l5.7-5.7C34.5 6.1 29.5 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.2-.1-2.3-.4-3.5Z"/>
+      <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.6 15.6 18.9 13 24 13c3.1 0 5.9 1.1 8 3l5.7-5.7C34.5 6.1 29.5 4 24 4c-7.5 0-14 4.2-17.7 10.4Z"/>
+      <path fill="#4CAF50" d="M24 44c5.4 0 10.3-2.1 14-5.5l-6.5-5.5c-2 1.4-4.6 2.3-7.5 2.3-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.9 39.6 16.4 44 24 44Z"/>
+      <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.3-2.2 4.2-4.1 5.6l6.5 5.5C41.5 36 44 30.5 44 24c0-1.2-.1-2.3-.4-3.5Z"/>
+    </svg>
+  )
+}
+
+// Ícone real do WhatsApp (balão + telefone), verde — pedido dele: "WhatsApp, mostra o WhatsApp".
+function WhatsAppIcon({ size = 13, className = '' }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className} xmlns="http://www.w3.org/2000/svg">
+      <path d="M17.498 14.382c-.301-.15-1.767-.867-2.04-.966-.274-.101-.473-.15-.673.15-.197.295-.771.964-.944 1.162-.175.195-.349.21-.646.065-.301-.15-1.265-.462-2.406-1.485-.888-.795-1.484-1.77-1.66-2.07-.174-.3-.019-.465.13-.615.136-.135.301-.345.451-.523.146-.181.194-.301.297-.496.095-.21.049-.375-.025-.524-.075-.15-.672-1.62-.922-2.206-.24-.584-.487-.51-.672-.51-.172-.015-.371-.015-.571-.015-.197 0-.523.074-.797.359-.273.3-1.045 1.02-1.045 2.475s1.07 2.865 1.219 3.075c.149.21 2.095 3.2 5.077 4.485.709.305 1.262.485 1.694.62.713.225 1.362.195 1.874.115.576-.09 1.767-.721 2.016-1.426.248-.705.248-1.305.174-1.425-.074-.121-.274-.196-.574-.346z" />
+      <path d="M12.001 22.45h-.006c-1.844 0-3.654-.489-5.24-1.414l-.375-.224-3.899 1.021 1.04-3.799-.247-.393a10.428 10.428 0 01-1.597-5.592c0-5.766 4.704-10.457 10.485-10.457 2.793 0 5.419 1.088 7.391 3.065A10.422 10.422 0 0122.484 12c0 5.766-4.704 10.456-10.483 10.45l-.001.002zM6.92 18.23l.317.189c1.45.861 3.128 1.317 4.881 1.319 4.269 0 7.747-3.473 7.747-7.739a7.712 7.712 0 00-2.268-5.464 7.72 7.72 0 00-5.474-2.274C7.854 4.261 4.376 7.734 4.376 12A7.72 7.72 0 005.8 16.518l.206.328-.616 2.251 2.306-.604-.776-.263z" />
     </svg>
   )
 }
@@ -106,8 +148,25 @@ function getChannelIcon(channel?: string) {
     case 'email':
       return <Mail size={13} className="text-blue-400" />
     default:
-      return <MessageSquare size={13} className="text-emerald-400" />
+      return <WhatsAppIcon size={13} className="text-emerald-400" />
   }
+}
+
+// Badge "logozinha": só o ícone da origem, compacto, com o texto completo no
+// title (tooltip nativo) — o rótulo por extenso saiu do card, igual pedido.
+function originIconBadge(key: string, title: string, icon: React.ReactNode, colorClass: string) {
+  return (
+    <span
+      key={key}
+      title={title}
+      className={cn(
+        "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border",
+        colorClass
+      )}
+    >
+      {icon}
+    </span>
+  )
 }
 
 function getLeadOriginBadge(lead: KanbanLead) {
@@ -122,87 +181,59 @@ function getLeadOriginBadge(lead: KanbanLead) {
   // 1. Mineração (AutonomIA)
   if (src.includes('miner') || ev.includes('prospeccao') || src.includes('prospeccao')) {
     seenKeys.add('mineracao')
-    badges.push(
-      <span key="min" className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30">
-        <span>⛏️</span>
-        <span>Mineração</span>
-      </span>
-    )
+    badges.push(originIconBadge('min', 'Mineração', <span className="text-xs">⛏️</span>, "bg-amber-500/15 border-amber-500/30"))
   }
 
   // 2. Meta Ads / Tráfego Pago
-  const legacyAdBadge = !src.includes('unattributed')
+  const legacyAdBadge = !src.includes('unattributed') && !src.includes('google')
     && (src.includes('meta') || src.includes('facebook') || src.includes('ads') || Boolean(lead.utmCampaign))
   if (lead.adOrigin || legacyAdBadge) {
     const title = lead.adOrigin
       ? lead.adOrigin.campaign || 'Meta Ads'
       : lead.utmCampaign || lead.trackingSource || 'Meta Ads'
-    const label = !lead.adOrigin && lead.utmCampaign ? lead.utmCampaign.slice(0, 18) : title
-    badges.push(
-      <span
-        key="meta"
-        title={title}
-        className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/30"
-      >
-        <Megaphone size={11} className="text-blue-400" />
-        <span className="truncate max-w-[130px]">{label}</span>
-      </span>
-    )
+    badges.push(originIconBadge('meta', title, <MetaIcon size={14} />, "bg-blue-500/15 border-blue-500/30"))
   }
 
   // 3. Google Ads
   if (src.includes('google') && !seenKeys.has('google')) {
     seenKeys.add('google')
-    badges.push(
-      <span key="google" className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/15 text-red-400 border border-red-500/30">
-        <Globe size={11} className="text-red-400" />
-        <span>Google Ads</span>
-      </span>
-    )
+    badges.push(originIconBadge('google', 'Google Ads', <GoogleIcon size={14} />, "bg-red-500/15 border-red-500/30"))
   }
 
   // 4. Plataformas de Checkout (Hotmart / Kiwify / Greenn / Zouti)
   if (plat.includes('hotmart') && !seenKeys.has('hotmart')) {
     seenKeys.add('hotmart')
-    badges.push(<span key="hot" className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-400 border border-orange-500/20">Hotmart</span>)
+    badges.push(originIconBadge('hot', 'Hotmart', <ShoppingBag size={13} className="text-orange-400" />, "bg-orange-500/10 border-orange-500/20"))
   }
   if (plat.includes('kiwify') && !seenKeys.has('kiwify')) {
     seenKeys.add('kiwify')
-    badges.push(<span key="kiw" className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">Kiwify</span>)
+    badges.push(originIconBadge('kiw', 'Kiwify', <ShoppingBag size={13} className="text-cyan-400" />, "bg-cyan-500/10 border-cyan-500/20"))
   }
   if (plat.includes('greenn') && !seenKeys.has('greenn')) {
     seenKeys.add('greenn')
-    badges.push(<span key="grn" className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-green-500/10 text-green-400 border border-green-500/20">Greenn</span>)
+    badges.push(originIconBadge('grn', 'Greenn', <ShoppingBag size={13} className="text-green-400" />, "bg-green-500/10 border-green-500/20"))
   }
   if (plat.includes('zouti') && !seenKeys.has('zouti')) {
     seenKeys.add('zouti')
-    badges.push(<span key="zou" className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-400 border border-purple-500/20">Zouti</span>)
+    badges.push(originIconBadge('zou', 'Zouti', <ShoppingBag size={13} className="text-purple-400" />, "bg-purple-500/10 border-purple-500/20"))
   }
 
   // 5. Instagram Direct
   if ((ch === 'instagram' || src.includes('instagram')) && !seenKeys.has('instagram')) {
     seenKeys.add('instagram')
-    badges.push(
-      <span key="ig" className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-pink-500/15 text-pink-400 border border-pink-500/30">
-        Instagram DM
-      </span>
-    )
+    badges.push(originIconBadge('ig', 'Instagram DM', <InstagramIcon size={13} className="text-pink-400" />, "bg-pink-500/15 border-pink-500/30"))
   }
 
   // 6. WhatsApp Reserva / Presencial
   if (src.includes('reserva') && !seenKeys.has('reserva')) {
     seenKeys.add('reserva')
-    badges.push(<span key="res" className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-400 border border-purple-500/30">Reserva</span>)
+    badges.push(originIconBadge('res', 'Reserva', <Calendar size={13} className="text-purple-400" />, "bg-purple-500/15 border-purple-500/30"))
   }
 
   // Se não teve nenhuma identificada, usa trackingSource ou Direto
   if (badges.length === 0) {
     const defaultLabel = lead.trackingSource || 'Direto'
-    badges.push(
-      <span key="def" className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-surface-inset text-fg-subtle border border-line-subtle truncate max-w-[120px]">
-        {defaultLabel}
-      </span>
-    )
+    badges.push(originIconBadge('def', defaultLabel, <User size={13} className="text-fg-subtle" />, "bg-surface-inset border-line-subtle"))
   }
 
   return <div className="flex flex-wrap items-center gap-1">{badges}</div>
@@ -827,7 +858,7 @@ export function KanbanBoard({
                       draggable
                       onDragStart={() => handleDragStart(lead.id)}
                       onClick={() => openEditModal(lead)}
-                      className="studio-pipeline-card card bg-surface-raised border border-line-subtle p-3 rounded-[var(--r-sm)] shadow-xs hover:border-brand-ink/60 hover:-translate-y-0.5 transition-all cursor-pointer space-y-2 group select-none"
+                      className="studio-pipeline-card card bg-surface-raised border border-line-subtle p-3.5 rounded-[var(--r-sm)] shadow-xs hover:border-brand-ink/60 hover:-translate-y-0.5 transition-all cursor-pointer space-y-2.5 group select-none"
                     >
                       {/* Selos de Origem, Canal e Agente */}
                       <div className="flex items-center justify-between gap-1 flex-wrap">
@@ -863,12 +894,17 @@ export function KanbanBoard({
                         <h4 className="text-body font-semibold text-fg truncate group-hover:text-brand-ink transition-colors">
                           {lead.name || 'Contato sem nome'}
                         </h4>
-                        {lead.jobTitle && (
-                          <p title={lead.jobTitle} className="text-[11px] text-fg-subtle truncate">
-                            {lead.jobTitle}{lead.company ? ` · ${lead.company}` : ''}
+                        {(lead.jobTitle || lead.company) && (
+                          <p title={[lead.jobTitle, lead.company].filter(Boolean).join(' · ')} className="text-[11px] text-fg-subtle truncate">
+                            {lead.jobTitle}{lead.jobTitle && lead.company ? ' · ' : ''}{lead.company}
                           </p>
                         )}
-                        <div className="flex items-center justify-between gap-2 text-micro text-fg-subtle">
+                        {lead.notes && (
+                          <p title={lead.notes} className="text-[11px] text-fg-faint line-clamp-2 leading-snug mt-0.5">
+                            {lead.notes}
+                          </p>
+                        )}
+                        <div className="flex items-center justify-between gap-2 text-micro text-fg-subtle mt-1">
                           <span className="min-w-0 truncate">{lead.productName || 'Interesse Comercial'}</span>
                           {/* Botões de 36 px (toque) na linha do produto, para o nome não ser cortado; "Copiar WhatsApp" só com telefone válido. */}
                           <span className="-my-1 flex shrink-0 items-center gap-0.5" data-testid="card-copy-actions">

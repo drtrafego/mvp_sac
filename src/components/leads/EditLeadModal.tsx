@@ -13,13 +13,13 @@ import {
   Compass,
   MessageSquare,
   Clock,
-  FileText,
   Calendar,
   ExternalLink,
   CreditCard,
   Edit,
   Trash2,
   Briefcase,
+  Building2,
   X,
 } from "lucide-react"
 import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -39,6 +39,7 @@ export interface LeadForEdit {
   phone: string
   name?: string | null
   email?: string | null
+  company?: string | null
   jobTitle?: string | null
   productName?: string | null
   productValue?: number | null
@@ -67,6 +68,7 @@ export interface EditLeadForm {
   name: string
   phone: string
   email: string
+  company: string
   jobTitle: string
   productName: string
   productValue: string
@@ -91,6 +93,7 @@ export function editLeadFormFromLead(lead: LeadForEdit): EditLeadForm {
     name: lead.name || "",
     phone: lead.phone || "",
     email: lead.email || "",
+    company: lead.company || "",
     jobTitle: lead.jobTitle || "",
     productName: lead.productName || "",
     productValue: lead.productValue != null ? (lead.productValue / 100).toFixed(2).replace(".", ",") : "",
@@ -122,7 +125,7 @@ export function buildEditLeadPatch(
   const changed = (key: keyof EditLeadForm) => original[key].trim() !== edited[key].trim()
 
   const nullableTextKeys = [
-    "name", "email", "jobTitle", "productName", "productValue",
+    "name", "email", "company", "jobTitle", "productName", "productValue",
     "platform", "notes", "requestSummary", "commitment", "nextAction",
     "nextActionDueAt", "followUpNote",
   ] as const
@@ -322,6 +325,7 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
   const [email, setEmail] = useState("")
+  const [company, setCompany] = useState("")
   const [jobTitle, setJobTitle] = useState("")
   const [productName, setProductName] = useState("")
   const [productValue, setProductValue] = useState("")
@@ -365,6 +369,7 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
     setName(initial.name)
     setPhone(initial.phone)
     setEmail(initial.email)
+    setCompany(initial.company)
     setJobTitle(initial.jobTitle)
     setProductName(initial.productName)
     setProductValue(initial.productValue)
@@ -425,6 +430,7 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
       name,
       phone,
       email,
+      company,
       jobTitle,
       productName,
       productValue,
@@ -572,8 +578,8 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
                     1. Dados do Contato
                   </span>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1.5 sm:col-span-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1.5">
                       <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
                         <User size={13} className="text-fg-subtle" /> Nome
                       </Label>
@@ -585,7 +591,7 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
                       />
                     </div>
 
-                    <div className="space-y-1.5 sm:col-span-1">
+                    <div className="space-y-1.5">
                       <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
                         <Phone size={13} className="text-emerald-400" /> WhatsApp / Tel <span className="text-red-400">*</span>
                       </Label>
@@ -598,7 +604,7 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
                       />
                     </div>
 
-                    <div className="space-y-1.5 sm:col-span-1">
+                    <div className="space-y-1.5">
                       <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
                         <Mail size={13} className="text-indigo-400" /> E-mail
                       </Label>
@@ -611,7 +617,31 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
                       />
                     </div>
 
-                    <div className="space-y-1.5 sm:col-span-1">
+                    <div className="space-y-1.5">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <Building2 size={13} className="text-fg-subtle" /> Empresa
+                      </Label>
+                      <Input
+                        value={company}
+                        onChange={(e) => setCompany(e.target.value)}
+                        placeholder="Ex: Padaria do João"
+                        className="bg-surface-inset border-line-subtle h-10 text-sm"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
+                        <DollarSign size={13} className="text-brand-ink" /> Valor (R$)
+                      </Label>
+                      <Input
+                        value={productValue}
+                        onChange={(e) => setProductValue(e.target.value)}
+                        placeholder="Ex: 1500,00"
+                        className="bg-surface-inset border-line-subtle h-10 text-sm font-mono"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
                       <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
                         <Briefcase size={13} className="text-fg-subtle" /> Cargo
                       </Label>
@@ -626,7 +656,7 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
                   </div>
                 </div>
 
-                {/* Seção 2: Produto, Valor e Status Comercial */}
+                {/* Seção 2: Produto e Status Comercial */}
                 <div className="p-3.5 sm:p-4 rounded-xl bg-surface-panel border border-line-subtle space-y-3">
                   <span className="text-[11px] font-bold text-brand-ink uppercase tracking-wider block">
                     2. Venda, Produto & Status
@@ -647,18 +677,6 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
 
                     <div className="space-y-1.5">
                       <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                        <DollarSign size={13} className="text-brand-ink" /> Valor (R$)
-                      </Label>
-                      <Input
-                        value={productValue}
-                        onChange={(e) => setProductValue(e.target.value)}
-                        placeholder="Ex: 1500,00"
-                        className="bg-surface-inset border-line-subtle h-10 text-sm font-mono"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
                         <Tag size={13} className="text-amber-400" /> Status Comercial
                       </Label>
                       <Select value={status} onValueChange={(v) => v && setStatus(v)} items={STATUS_SELECT_OPTIONS}>
@@ -674,9 +692,7 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
                         </SelectContent>
                       </Select>
                     </div>
-                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="space-y-1.5">
                       <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
                         <CreditCard size={13} className="text-cyan-400" /> Forma de Pagamento
@@ -694,99 +710,44 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
                         </SelectContent>
                       </Select>
                     </div>
-
                   </div>
-
-                  <LeadTagsField value={tags} onChange={setTags} id="edit-lead-tags" disabled={saving} />
                 </div>
 
-                {/* Seção 3: Card de Contexto SAC & Operação */}
+                {/* Seção 3: Lembrete de retorno */}
                 <div className="p-3.5 sm:p-4 rounded-xl bg-surface-panel border border-line-subtle space-y-3">
                   <span className="text-[11px] font-bold text-brand-ink uppercase tracking-wider block">
-                    3. Atendimento & Contexto SAC
+                    3. Lembrete
                   </span>
 
                   <div className="space-y-1.5">
                     <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                      <FileText size={13} className="text-fg-subtle" /> Pedido do Cliente (O que ele precisa)
+                      <Calendar size={13} className="text-purple-400" /> Quando falar com a pessoa
                     </Label>
-                    <Input
-                      value={requestSummary}
-                      onChange={(e) => setRequestSummary(e.target.value)}
-                      placeholder="Ex: Quer agendar para terça ou parcelar via Pix"
-                      className="bg-surface-inset border-line-subtle h-10 text-sm"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                        <CheckCircle2 size={13} className="text-emerald-400" /> Compromisso Assumido
-                      </Label>
-                      <Input
-                        value={commitment}
-                        onChange={(e) => setCommitment(e.target.value)}
-                        placeholder="Ex: Enviar link com desconto até 16h"
-                        className="bg-surface-inset border-line-subtle h-10 text-sm"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                        <Clock size={13} className="text-amber-400" /> Próxima Ação
-                      </Label>
-                      <Input
-                        value={nextAction}
-                        onChange={(e) => setNextAction(e.target.value)}
-                        placeholder="Ex: Cobrar retorno do link"
-                        className="bg-surface-inset border-line-subtle h-10 text-sm"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                        <Calendar size={13} className="text-blue-400" /> Prazo da Ação
-                      </Label>
+                    <div className="grid grid-cols-2 gap-2">
                       <Input
                         type="date"
-                        value={nextActionDueAt}
-                        onChange={(e) => setNextActionDueAt(e.target.value)}
+                        aria-label="Data de Retorno"
+                        value={followUpDate}
+                        onChange={(e) => {
+                          setFollowUpDate(e.target.value)
+                          if (!e.target.value) setFollowUpTime("")
+                        }}
                         className="bg-surface-inset border-line-subtle h-10 text-sm"
                       />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                        <Calendar size={13} className="text-purple-400" /> Retorno (Data e Horário opcional)
-                      </Label>
-                      <div className="grid grid-cols-2 gap-2">
-                        <Input
-                          type="date"
-                          aria-label="Data de Retorno"
-                          value={followUpDate}
-                          onChange={(e) => {
-                            setFollowUpDate(e.target.value)
-                            if (!e.target.value) setFollowUpTime("")
-                          }}
-                          className="bg-surface-inset border-line-subtle h-10 text-sm"
-                        />
-                        <Input
-                          type="time"
-                          aria-label="Horário de Retorno (opcional)"
-                          value={followUpTime}
-                          disabled={!followUpDate}
-                          onChange={(e) => setFollowUpTime(e.target.value)}
-                          className="bg-surface-inset border-line-subtle h-10 text-sm disabled:opacity-50"
-                        />
-                      </div>
+                      <Input
+                        type="time"
+                        aria-label="Horário de Retorno (opcional)"
+                        value={followUpTime}
+                        disabled={!followUpDate}
+                        onChange={(e) => setFollowUpTime(e.target.value)}
+                        className="bg-surface-inset border-line-subtle h-10 text-sm disabled:opacity-50"
+                      />
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
                     <Label className="text-micro font-semibold text-fg flex items-center gap-1.5">
-                      <Clock size={13} className="text-purple-400" /> Motivo do Retorno
+                      <Clock size={13} className="text-purple-400" /> Motivo do lembrete
                     </Label>
                     <Input
                       value={followUpNote}
@@ -828,6 +789,11 @@ export function EditLeadModal({ lead, open, onOpenChange, onSuccess }: EditLeadM
                     </Select>
                   </div>
                 </LeadDialogOrigin>
+
+                {/* Tags no final, como pedido */}
+                <div className="p-3.5 sm:p-4 rounded-xl bg-surface-panel border border-line-subtle">
+                  <LeadTagsField value={tags} onChange={setTags} id="edit-lead-tags" disabled={saving} />
+                </div>
               </form>
 
               {/* Footer Fixo */}
