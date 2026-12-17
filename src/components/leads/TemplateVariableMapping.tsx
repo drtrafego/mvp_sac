@@ -55,7 +55,7 @@ export function TemplateVariableMapping({
           <label className="text-micro font-bold text-fg" htmlFor={`${fieldId}-fixed`}>Valor fixo</label>
           <Input
             id={`${fieldId}-fixed`}
-            value={value.trim()}
+            value={value}
             disabled={disabled}
             onChange={event => {
               if (disabled) return
