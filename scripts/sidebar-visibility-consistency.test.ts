@@ -418,3 +418,9 @@ test('Automações de venda fica desligada por padrão e só aparece com a chave
   assert.match(source, /label: 'Automações de venda', href: '\/automacoes', icon: Workflow, configKey: 'showAutomacoesVenda'/)
   assert.match(source, /item\.configKey === 'showAutomacoesVenda'\) return sidebarConfig\?\.showAutomacoesVenda === true/)
 })
+
+test('Analytics do SaaS CRM fica desligado por padrão e só aparece com a chave ligada', async () => {
+  const source = await readFile(new URL('../src/components/layout/sidebar.tsx', import.meta.url), 'utf8')
+  assert.match(source, /label: 'Analytics', href: '\/crm-analytics', icon: BarChart3, configKey: 'showAnalyticsCrm'/)
+  assert.match(source, /item\.configKey === 'showAnalyticsCrm'\) return sidebarConfig\?\.showAnalyticsCrm === true/)
+})

@@ -24,6 +24,7 @@ import {
   Mail,
   PlayCircle,
   Workflow,
+  BarChart3,
 } from 'lucide-react'
 import { useUser } from '@stackframe/stack'
 import { cn } from '@/lib/utils'
@@ -181,6 +182,8 @@ export const atendimentoNav: Array<{
   { label: 'Conversas', href: '/inbox', icon: MessageSquare, configKey: 'showConversas' },
   { label: 'CRM', href: '/pipeline', icon: Columns3, configKey: 'showPipeline' },
   { label: 'Leads', href: '/leads', icon: Users, configKey: 'showLeads' },
+  // SaaS CRM (pedido do Gastão, 17-18/12/2026): primeira versão do Analytics, só pra quem está no modo.
+  { label: 'Analytics', href: '/crm-analytics', icon: BarChart3, configKey: 'showAnalyticsCrm' },
   { label: 'Automações de venda', href: '/automacoes', icon: Workflow, configKey: 'showAutomacoesVenda' },
   // Ordem do Gastão em 04/12/2026: Comentário → DM fica só dentro do submenu Instagram, não no principal.
   { label: 'Agente', href: '/agente', icon: Bot, configKey: 'showAgente' },
@@ -281,6 +284,7 @@ export interface SidebarMenuConfig {
   showConversas?: boolean
   showPipeline?: boolean
   showLeads?: boolean
+  showAnalyticsCrm?: boolean
   showAutomacoesVenda?: boolean
 
   // Configuração legada preservada por compatibilidade, sem grupo no menu.
@@ -478,6 +482,8 @@ export function SidebarNavContent({
       if (item.configKey === "showApiOficial") return visibility.apiOficial
       // Aba nova: desligada por padrão em todas as empresas; só aparece com a chave ligada nas Configurações.
       if (item.configKey === 'showAutomacoesVenda') return sidebarConfig?.showAutomacoesVenda === true
+      // Aba nova (SaaS CRM): mesma regra, só aparece ligada de propósito — hoje só no sidebarConfig do próprio modo.
+      if (item.configKey === 'showAnalyticsCrm') return sidebarConfig?.showAnalyticsCrm === true
       return sidebarConfig?.[item.configKey] !== false
     })
   const visibleInstagramNav = filterAvailableNavItems(instagramNav, activeConnections)

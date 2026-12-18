@@ -48,12 +48,14 @@ test('setor sem capacidade operacional não expõe nem Mensagens nem inbox', () 
 })
 
 // Ordens do Gastão (16/11 e 04/12/2026, SAC E): ordem fixa; o disparo em massa é só um log e vive em Mais, num único atalho.
+// Analytics (18/12/2026): item novo do SaaS CRM, atrás da chave showAnalyticsCrm — só aparece quando o modo está ligado (ver sidebar-visibility-consistency.test.ts).
 test('menu principal vendável tem a ordem e os rótulos aprovados', () => {
   assert.deepEqual(sidebar.atendimentoNav.map(({ label, href }) => ({ label, href })), [
     { label: 'Início', href: '/' },
     { label: 'Conversas', href: '/inbox' },
     { label: 'CRM', href: '/pipeline' },
     { label: 'Leads', href: '/leads' },
+    { label: 'Analytics', href: '/crm-analytics' },
     { label: 'Automações de venda', href: '/automacoes' },
     { label: 'Agente', href: '/agente' },
     { label: 'Configuração', href: '/configuracoes' },

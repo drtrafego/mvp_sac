@@ -14,6 +14,7 @@ const CRM_MODE_SIDEBAR_CONFIG: SidebarMenuConfig = {
   showConversas: false,
   showPipeline: true,
   showLeads: true,
+  showAnalyticsCrm: true,
   showAutomacoesVenda: false,
   showAnalise: false,
   showAnalyticsVendas: false,
