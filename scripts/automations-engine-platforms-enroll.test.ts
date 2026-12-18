@@ -718,6 +718,40 @@ describe('Motor multiplataforma: inscrição, paradas e orquestrador (PEN-1 a PE
     assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 0)
   })
 
+  test('PEN-10b: carrinho_abandonado sem orderDate inscreve com sucesso nas 3 plataformas usando createdAt (mesmo achado real do incidente Hotmart, ENR-25)', async () => {
+    for (const platform of ['kiwify', 'greenn', 'zouti'] as const) {
+      await seedBoletoRuleFixture(harness.pg, {
+        companyId: COMPANY_A.id,
+        platform,
+        triggerEvent: 'carrinho_abandonado',
+        name: `Carrinho ${platform}`,
+      })
+
+      const lead = await insertLead({
+        platform,
+        transactionId: `TX-PEN-10B-${platform}`,
+        orderDate: null,
+        createdAt: TEST_T0,
+      })
+
+      expectInscrito(
+        await enrollMod.enrollFromPlatformEvent({
+          platform,
+          company: COMPANY_A,
+          lead,
+          trigger: 'carrinho_abandonado',
+          legacySequenceMatched: false,
+          now: new Date(TEST_T0.getTime() + 10_000),
+          cartEnabled: true,
+        }),
+      )
+    }
+
+    const enrollments = await harness.db.select().from(schema.automationEnrollments)
+    assert.equal(enrollments.length, 3)
+    assert.ok(enrollments.every(e => e.companyId === COMPANY_A.id))
+  })
+
   test('PEN-11: Isabela com o id na variável é inscrita nas 3 plataformas, como qualquer empresa (dono, 08/12/2026)', async () => {
     harness.setCompanyIdsEnv(`${COMPANY_A.id},${COMPANY_ISABELA.id}`)
 

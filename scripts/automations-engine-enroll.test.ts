@@ -1510,6 +1510,32 @@ describe('Motor de Automações — Inscrição Hotmart (ENR-1 a ENR-24)', () =>
     assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 2)
   })
 
+  test('ENR-25: carrinho_abandonado sem orderDate (payload real da Hotmart não traz data de pedido) usa o recebimento do webhook em vez de skipar com evento_sem_data', async () => {
+    await seedBoletoRuleFixture(harness.pg, {
+      companyId: COMPANY_A.id,
+      triggerEvent: 'carrinho_abandonado',
+    })
+
+    const lead = await insertLead({
+      eventType: 'carrinho_abandonado',
+      transactionId: null,
+      productId: 'P-CART',
+      orderDate: null,
+    })
+
+    const res = await enrollMod.enrollFromHotmartEvent({
+      company: COMPANY_A,
+      lead,
+      trigger: 'carrinho_abandonado',
+      legacySequenceMatched: false,
+      now: new Date(lead.createdAt!.getTime() + 10_000),
+      cartEnabled: true,
+    })
+
+    assert.equal(res.status, 'inscrito')
+    assert.equal((await harness.db.select().from(schema.automationEnrollments)).length, 1)
+  })
+
   test('ENR-24: falha no meio da CTE (erro ao inserir em message_jobs) reverte inscrição e jobs (atomicidade)', async () => {
     await seedBoletoRuleFixture(harness.pg, { companyId: COMPANY_A.id })
     const lead = await insertLead({ transactionId: 'HP-ENR-24-ATOMIC' })

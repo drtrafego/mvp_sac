@@ -298,13 +298,20 @@ export async function enrollFromPlatformEvent(
   }
 
   // 4. Data de ocorrência do evento (S7): sem data falha fechado; > 5 min no futuro vira now.
+  // Carrinho abandonado nunca vira pedido, então plataforma de payload pode não trazer orderDate:
+  // usa o recebimento do webhook como data do evento (achado real em 18/12/2026 — todo carrinho_
+  // abandonado da Hotmart caía em "evento_sem_data" e nunca disparava, mesmo com o motor ligado
+  // para a empresa). Fica dentro do ramo 'payload': plataforma 'recebimento' (Greenn) sempre usa
+  // createdAt, nunca confia em data vinda do payload, gatilho novo ou não.
   const now = input.now ?? new Date()
   const rawEventAt =
     PLATFORM_EVENT_TIME_SOURCE[input.platform] === 'recebimento'
       ? input.lead.createdAt
-      : input.trigger === 'compra_aprovada'
-        ? (input.lead.approvedDate ?? input.lead.orderDate)
-        : input.lead.orderDate
+      : input.trigger === 'carrinho_abandonado'
+        ? (input.lead.orderDate ?? input.lead.createdAt)
+        : input.trigger === 'compra_aprovada'
+          ? (input.lead.approvedDate ?? input.lead.orderDate)
+          : input.lead.orderDate
   const parsedEventAt =
     rawEventAt instanceof Date ? rawEventAt : rawEventAt ? new Date(rawEventAt) : null
 
