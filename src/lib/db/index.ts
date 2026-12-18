@@ -830,6 +830,24 @@ function ensureCoreSchema(client: SchemaSqlClient): Promise<void> {
         // Fica no bloco sequencial inicial, antes de Promise.allSettled, para
         // evitar SQLSTATE 42703 em queries SELECT * do Drizzle.
         await ensureCrmParityColumns(client)
+
+        // Modo CRM (pedido do Gastão, 17/12/2026): marca base por empresa,
+        // ainda não lida por nenhuma rota. NULL = SAC completo, 'crm' = modo
+        // CRM. Mesmo padrão idempotente do home_layout acima.
+        await client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS experience TEXT`
+        await client`
+          DO $$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'settings_experience_check' AND conrelid = 'settings'::regclass
+            ) THEN
+              ALTER TABLE settings ADD CONSTRAINT settings_experience_check
+                CHECK (experience IS NULL OR experience IN ('crm'));
+            END IF;
+          END
+          $$
+        `
         await ensureLeadNotificationSchema(client)
 
         // Keep this DDL sequential: the indexes depend on the table and must

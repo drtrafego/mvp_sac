@@ -154,6 +154,13 @@ const baseSettingsFields = () => ({
   // Primeira tela (Início) desta empresa. Escolha MANUAL em Configurações (ordem do Gastão, 05/12/2026: nada de
   // escolha automática por tipo de empresa). 'atendimento' | 'vendas'; NULL = a tela de hoje, sem mudança.
   homeLayout: text('home_layout'),
+  // Modo CRM (pedido do Gastão, 17/12/2026): visão alternativa mais simples,
+  // parecida com o CRM antigo (crm.casaldotrafego.com), pra clientes já
+  // acostumados àquele layout. NULL = SAC completo (comportamento de hoje);
+  // 'crm' = modo CRM. Alternável, não exclusivo (confirmado por ele: "vamos
+  // marcar em ambos") — ainda não lido por nenhuma rota nem trava de acesso;
+  // é só a marca base pra construir a tela própria /crm em cima.
+  experience: text('experience'),
   // Meta Lead Ads: token da Página para leitura de leadgen via Graph API (segredo,
   // mascarado por settings-mask.ts) e token de verificação do handshake do webhook
   // (público no mesmo modelo de metaVerifyToken).
