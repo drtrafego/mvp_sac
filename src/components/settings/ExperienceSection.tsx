@@ -5,8 +5,9 @@ import { cn } from '@/lib/utils'
 import type { Experience } from '@/lib/dashboard/experience'
 
 /**
- * Configurações > Modo CRM. Visão alternativa mais simples (Quadro + Lista),
- * parecida com o CRM antigo, pra empresas já acostumadas àquele layout.
+ * Configurações > SaaS CRM (nome definido pelo Gastão em 18/12/2026; era "Modo CRM").
+ * Visão alternativa mais simples (Quadro + Lista), parecida com o CRM antigo,
+ * pra empresas já acostumadas àquele layout.
  * Alternável: desligar volta pro SAC completo de sempre, sem perder dado.
  * Só muda o estado do formulário; quem grava é o botão Salvar Configurações.
  */
@@ -17,7 +18,7 @@ export function ExperienceSection({ value, onChange }: { value: Experience | nul
       <div>
         <h2 id="experience-title" className="text-h2 text-fg flex items-center gap-2">
           <Columns3 size={18} className="text-brand-ink" aria-hidden="true" />
-          Modo CRM
+          SaaS CRM
         </h2>
         <p className="text-body text-fg-muted mt-0.5">
           Visão mais simples e limpa (só Quadro e Lista de leads), parecida com o CRM antigo. Pode ligar e desligar quando quiser; nenhum dado é perdido ou duplicado.
@@ -30,7 +31,7 @@ export function ExperienceSection({ value, onChange }: { value: Experience | nul
         enabled ? 'border-brand-solid bg-brand-glow' : 'border-line-subtle bg-surface-inset hover:bg-surface-raised',
       )}>
         <span className="min-w-0">
-          <span className="block text-sm font-semibold text-fg">Ativar o Modo CRM pra esta empresa</span>
+          <span className="block text-sm font-semibold text-fg">Ativar o SaaS CRM pra esta empresa</span>
           <span className="mt-0.5 block text-micro text-fg-muted">Desligado: SAC completo, como é hoje.</span>
         </span>
         <input
