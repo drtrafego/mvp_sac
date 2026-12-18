@@ -4,6 +4,43 @@ import { and, eq } from 'drizzle-orm'
 import { channelWhereCondition } from '@/lib/inbox-channel-filter'
 import type { SidebarMenuConfig } from '@/components/layout/sidebar'
 
+// Modo CRM (pedido do Gastão, 17/12/2026): visão alternativa mais simples,
+// parecida com o CRM antigo (crm.casaldotrafego.com) — só Quadro (Pipeline),
+// Lista (Leads) e Configurações. Sobrepõe o sidebarConfig manual da empresa
+// enquanto o modo estiver ligado; desligar o modo (em Configurações) volta
+// a usar a preferência manual de sempre.
+const CRM_MODE_SIDEBAR_CONFIG: SidebarMenuConfig = {
+  showVisaoGeral: false,
+  showConversas: false,
+  showPipeline: true,
+  showLeads: true,
+  showAutomacoesVenda: false,
+  showAnalise: false,
+  showAnalyticsVendas: false,
+  showCanais: false,
+  showOrigens: false,
+  showOperacao: false,
+  showRecuperadorAdmin: false,
+  showApiOficial: false,
+  showApiDocs: false,
+  showHotmart: false,
+  showKiwify: false,
+  showGreenn: false,
+  showZouti: false,
+  showInstagram: false,
+  showEmail: false,
+  showMineracao: false,
+  showHotmartMessages: false,
+  showGreennMessages: false,
+  showZoutiMessages: false,
+  showMineracaoMessages: false,
+  showAgente: false,
+  showConfiguracoes: true,
+  showWebhooksLog: false,
+  showBiblioteca: false,
+  showAprenda: false,
+}
+
 export interface ActiveConnectionsData {
   whatsappOfficial: boolean
   hotmart: boolean
@@ -105,15 +142,18 @@ export async function getCompanySidebarData(companyId: number): Promise<{
     const hasMineracao = mineracaoLeads.length > 0
 
     const sidebarConfig = (settingsRow?.sidebarConfig as SidebarMenuConfig | undefined) || null
-    const effectiveSidebarConfig = sidebarConfig
-      ? {
-          ...sidebarConfig,
-          ...(!hotmartEnabled ? { showHotmart: false } : {}),
-          ...(!kiwifyEnabled ? { showKiwify: false } : {}),
-          ...(!greennEnabled ? { showGreenn: false } : {}),
-          ...(!zoutiEnabled ? { showZouti: false } : {}),
-        }
-      : null
+    const inCrmMode = settingsRow?.experience === 'crm'
+    const effectiveSidebarConfig = inCrmMode
+      ? CRM_MODE_SIDEBAR_CONFIG
+      : sidebarConfig
+        ? {
+            ...sidebarConfig,
+            ...(!hotmartEnabled ? { showHotmart: false } : {}),
+            ...(!kiwifyEnabled ? { showKiwify: false } : {}),
+            ...(!greennEnabled ? { showGreenn: false } : {}),
+            ...(!zoutiEnabled ? { showZouti: false } : {}),
+          }
+        : null
 
     return {
       activeConnections: {

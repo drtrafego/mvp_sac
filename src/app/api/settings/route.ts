@@ -10,6 +10,7 @@ import { parseAgentDisplayName } from '@/lib/agent-display-name'
 import { parseSacObject, getCompanyPipelineStageIds, SacInputError } from '@/lib/sac-access'
 import { isInstagramInboxPlacement } from '@/lib/instagram-inbox-placement'
 import { homeLayoutFromRow, isHomeLayout } from '@/lib/dashboard/home-layout'
+import { experienceFromRow, isExperience } from '@/lib/dashboard/experience'
 import { parseNotificationEmail } from '@/lib/notification-email'
 
 async function canManageCompanyIntegrations(): Promise<boolean> {
@@ -92,6 +93,8 @@ const WRITABLE_SETTING_FIELDS = [
   ['sacFollowupStageIds', 'present'],
   // Tela inicial da empresa: 'atendimento' | 'vendas' | null (padrão atual). Validada em PUT; só admin grava (campo administrativo).
   ['homeLayout', 'present'],
+  // Modo CRM: 'crm' | null (SAC completo). Validada em PUT; só admin grava (campo administrativo).
+  ['experience', 'present'],
 ] as const
 
 function buildWritableSettingsFields(body: Record<string, unknown>): Record<string, unknown> {
@@ -133,6 +136,7 @@ export async function GET(): Promise<NextResponse> {
       canManageIntegrations,
       sacFollowupStageIds: [],
       homeLayout: null,
+      experience: null,
       hotmartEnabled: true,
       hotmartWebhookToken: '',
       hotmartClientId: '',
@@ -198,6 +202,7 @@ export async function GET(): Promise<NextResponse> {
     metaLeadsPageId: row.metaLeadsPageId ?? '',
     sidebarConfig: row.sidebarConfig ?? null,
     homeLayout: homeLayoutFromRow(row.homeLayout),
+    experience: experienceFromRow(row.experience),
   })
 }
 
@@ -213,6 +218,9 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
     }
     if (body.homeLayout !== undefined && body.homeLayout !== null && !isHomeLayout(body.homeLayout)) {
       throw new SacInputError('A tela inicial escolhida não existe.')
+    }
+    if (body.experience !== undefined && body.experience !== null && !isExperience(body.experience)) {
+      throw new SacInputError('O modo de visão escolhido não existe.')
     }
     if (body.sacFollowupStageIds !== undefined) {
       const ids = body.sacFollowupStageIds

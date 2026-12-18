@@ -27,6 +27,8 @@ import { GoogleSheetsSection } from '@/components/settings/GoogleSheetsSection'
 import { HealthFeaturesSection } from '@/components/settings/HealthFeaturesSection'
 import { HomeLayoutSection } from '@/components/settings/HomeLayoutSection'
 import { homeLayoutFromRow, type HomeLayout } from '@/lib/dashboard/home-layout'
+import { ExperienceSection } from '@/components/settings/ExperienceSection'
+import { experienceFromRow, type Experience } from '@/lib/dashboard/experience'
 
 const GABI_AVISO = 'A pausa valeu no SAC, mas a Gabi (WhatsApp do restaurante) NÃO foi avisada. Repita a ação em instantes; o sistema também tenta refazer sozinho.'
 
@@ -91,6 +93,8 @@ interface SettingsData {
   instagramInboxPlacement: 'general' | 'exclusive'
   // Tela inicial da empresa (Configurações > Tela inicial). Nulo = a primeira tela de sempre.
   homeLayout: HomeLayout | null
+  // Modo CRM (Configurações > Modo CRM). Nulo = SAC completo, como hoje.
+  experience: Experience | null
   sidebarConfig?: {
     showVisaoGeral?: boolean
     showConversas?: boolean
@@ -174,6 +178,7 @@ const defaults: SettingsData = {
   instagramAppSecret: '',
   instagramInboxPlacement: 'general',
   homeLayout: null,
+  experience: null,
 }
 
 function SecretInput({ id, value, onChange, placeholder }: { id?: string; value: string; onChange: (v: string) => void; placeholder?: string }) {
@@ -1129,6 +1134,7 @@ export default function ConfiguracoesPage() {
         instagramAppSecret: data.instagramAppSecret ?? '',
         instagramInboxPlacement: data.instagramInboxPlacement === 'exclusive' ? 'exclusive' : 'general',
         homeLayout: homeLayoutFromRow(data.homeLayout),
+        experience: experienceFromRow(data.experience),
         sidebarConfig: data.sidebarConfig ?? null,
       })
   }, [])
@@ -1268,6 +1274,9 @@ export default function ConfiguracoesPage() {
 
       {/* Tela inicial (Início) desta empresa: escolha manual */}
       <HomeLayoutSection value={form.homeLayout} onChange={next => set('homeLayout', next)} />
+
+      {/* Modo CRM: visão simplificada, estilo o CRM antigo. Esconde menus inteiros, então é campo administrativo. */}
+      {canManageIntegrations && <ExperienceSection value={form.experience} onChange={next => set('experience', next)} />}
 
       {/* Pausar Tudo */}
       {slug && <PausarTudoSection slug={slug} />}
