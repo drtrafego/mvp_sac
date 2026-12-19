@@ -30,7 +30,7 @@ import { phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
 import { brazilianMobilePhoneAlternatives } from '@/lib/whatsapp/sheet-lead-phone'
 import { stopAutomationEnrollmentsForPhone } from '@/lib/automations/enroll'
 import { applyOptOutForLead, OPT_OUT_TAG } from '@/lib/opt-out-tag'
-import { notifyGastaoNovoLeadAutonomia } from '@/lib/telegram-notify'
+import { notifyGastaoNovoLeadAutonomia, isLeadFromMetaCampaign } from '@/lib/telegram-notify'
 
 // O erro do Drizzle pode incluir os parâmetros da consulta, inclusive o CLID.
 function safeSqlErrorCode(err: unknown): string | null {
@@ -567,7 +567,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // quando esta linha foi INSERIDA agora, nunca quando o ON CONFLICT
     // apenas atualizou um lead que já existia. after() porque é aviso
     // nosso, não pode atrasar o ack pro Meta nem derrubar o webhook.
-    if (inserted && companyForOptOut?.slug === 'autonomia') {
+    // Lead de anúncio Meta NÃO entra aqui: o cron `vigia_lead_autonomia.py`
+    // já avisa esse caso com mais diagnóstico, e o Gastão pediu (19/12/2026,
+    // msg 16836) pra manter só um aviso por lead.
+    if (inserted && companyForOptOut?.slug === 'autonomia' && !isLeadFromMetaCampaign(lead)) {
       after(() => notifyGastaoNovoLeadAutonomia({ name: lead.name, phone: lead.phone }))
     }
 

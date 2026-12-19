@@ -30,8 +30,35 @@ async function sendTelegramToGastao(text: string): Promise<void> {
  * sabendo, pelo Telegram, toda vez que um lead novo chegar na AutonomIA pelo
  * WhatsApp, mesmo com a Nina mandando a abertura automática sozinha — ele
  * quer decidir se precisa falar com aquela pessoa também.
+ *
+ * Lead que veio de anúncio Meta NÃO passa mais por aqui: o cron
+ * `vigia_lead_autonomia.py` (pedido de 11/12/2026, msg 16030) já avisa esse
+ * caso com mais diagnóstico, e o Gastão pediu em 19/12/2026 (msg 16836,
+ * resposta ao item "2" do vigia) pra manter só um aviso por lead — ver quem
+ * chama esta função.
  */
 export async function notifyGastaoNovoLeadAutonomia(lead: { name: string | null; phone: string }): Promise<void> {
   const nome = lead.name?.trim() || 'sem nome'
   await sendTelegramToGastao(`Novo lead na AutonomIA (WhatsApp): ${nome} — ${lead.phone}`)
+}
+
+/**
+ * Mesmo critério "lead da campanha" do cron `vigia_lead_autonomia.py`
+ * (CRITERIO), pra decidir ali e aqui exatamente o mesmo conjunto de leads.
+ * Mudou num lugar, muda no outro.
+ */
+export function isLeadFromMetaCampaign(lead: {
+  trackingSource: string | null
+  metaCampaignId: string | null
+  metaLeadgenId: string | null
+  metaFormId: string | null
+  utmCampaign: string | null
+}): boolean {
+  return (
+    ['meta_ads', 'instagram_ad', 'facebook_ad'].includes(lead.trackingSource ?? '') ||
+    lead.metaCampaignId != null ||
+    lead.metaLeadgenId != null ||
+    lead.metaFormId != null ||
+    Boolean(lead.utmCampaign)
+  )
 }
