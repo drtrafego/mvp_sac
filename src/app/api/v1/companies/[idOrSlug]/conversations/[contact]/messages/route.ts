@@ -3,13 +3,16 @@ export const dynamic = 'force-dynamic'
 import { getInheritedPauseFields } from '@/lib/bot-pause'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { recoveryLeads, whatsappMessages } from '@/lib/db/schema'
+import { recoveryLeads, whatsappMessages, settings } from '@/lib/db/schema'
 import { authenticateAgentRequest } from '@/lib/agent-auth'
 import { sendOutboundForLead } from '@/lib/outbound-send'
 import { eq, and, asc, or, sql, inArray, isNull } from 'drizzle-orm'
 import { resolveLeadForContact, type ResolvedLeadForContact } from '@/lib/contact-resolution'
 import { BREVO_HISTORY_STATES, brevoHistoryStateRank, deriveBrevoHistoryState, normalizeBrevoEvents } from '@/lib/email/brevo-history'
 import { applyOptOutForLead } from '@/lib/opt-out-tag'
+import { resolveLeadDeliveryChannel } from '@/lib/lead-delivery-channel'
+import { listMetaTemplates } from '@/lib/whatsapp/meta'
+import { findApprovedMetaTemplate, renderApprovedMetaTemplate } from '@/lib/composer-policy'
 
 type Params = { params: Promise<{ idOrSlug: string; contact: string }> }
 
@@ -91,7 +94,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
     if (body.recordOnly != null && typeof body.recordOnly !== 'boolean') {
       return NextResponse.json({ error: 'O campo recordOnly deve ser booleano.' }, { status: 400 })
     }
-    for (const key of ['content', 'mediaUrl', 'messageType', 'clientRequestId', 'subject', 'senderName', 'leadName', 'channel', ...(body.recordOnly === true ? ['externalId', 'sendState', 'createdAt', 'providerEvents'] : [])]) {
+    for (const key of ['content', 'mediaUrl', 'messageType', 'clientRequestId', 'subject', 'senderName', 'leadName', 'channel', 'templateName', 'templateLanguage', ...(body.recordOnly === true ? ['externalId', 'sendState', 'createdAt', 'providerEvents'] : [])]) {
       if (body[key] != null && typeof body[key] !== 'string') {
         return NextResponse.json({ error: `O campo ${key} deve ser texto.` }, { status: 400 })
       }
@@ -99,7 +102,15 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
     if (body.channel && !['whatsapp', 'instagram', 'email'].includes(body.channel)) {
       return NextResponse.json({ error: 'Canal inválido.' }, { status: 400 })
     }
+    if (body.templateVariables != null && (typeof body.templateVariables !== 'object' || Array.isArray(body.templateVariables))) {
+      return NextResponse.json({ error: 'O campo templateVariables deve ser um objeto (ex.: {"1":"valor"}).' }, { status: 400 })
+    }
     const { content, messageType = 'text', mediaUrl, channel: requestedChannel = 'whatsapp' } = body
+    const templateName = typeof body.templateName === 'string' ? body.templateName.trim() : ''
+    const templateLanguage = typeof body.templateLanguage === 'string' ? body.templateLanguage.trim() : ''
+    const templateVariables = (body.templateVariables && typeof body.templateVariables === 'object' && !Array.isArray(body.templateVariables))
+      ? body.templateVariables as Record<string, unknown>
+      : {}
     const recordOnly = body.recordOnly === true
 
     // Brevo can be called by an external runner. This branch records the
@@ -275,8 +286,11 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
       return NextResponse.json({ ok: true, message: inserted ? 'Histórico Brevo registrado sem envio.' : 'Histórico Brevo já existente.', idempotentReplay: !inserted, sentMessage: recorded }, { status: inserted ? 201 : 200 })
     }
 
-    if (!recordOnly && !content?.trim() && !mediaUrl) {
+    if (!recordOnly && !content?.trim() && !mediaUrl && messageType !== 'template') {
       return NextResponse.json({ error: 'Conteúdo da mensagem ou mediaUrl é obrigatório' }, { status: 400 })
+    }
+    if (!recordOnly && messageType === 'template' && (!templateName || !templateLanguage)) {
+      return NextResponse.json({ error: 'templateName e templateLanguage são obrigatórios para messageType template.' }, { status: 400 })
     }
     if (recordOnly) {
       if (messageType !== 'template') return NextResponse.json({ error: 'recordOnly aceita somente messageType template.' }, { status: 400 })
@@ -406,12 +420,50 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
       }, { status: inserted ? 201 : 200 })
     }
 
+    let preparedContent: string = content || ''
+    let outboundTemplate: { name: string; language: string; values: string[]; names: Array<string | undefined> } | null = null
+    if (messageType === 'template') {
+      const effectiveChannel = resolveLeadDeliveryChannel(lead)
+      if (effectiveChannel !== 'whatsapp') {
+        return NextResponse.json({ error: 'Templates Meta só podem ser enviados em uma conversa WhatsApp.' }, { status: 400 })
+      }
+      const [config] = await db.select({
+        whatsappProvider: settings.whatsappProvider,
+        metaWabaId: settings.metaWabaId,
+        metaAccessToken: settings.metaAccessToken,
+        metaPhoneNumberId: settings.metaPhoneNumberId,
+      }).from(settings).where(eq(settings.companyId, context.company.id)).limit(1)
+      if (config?.whatsappProvider !== 'meta' || !config.metaWabaId || !config.metaAccessToken || !config.metaPhoneNumberId) {
+        return NextResponse.json({ error: 'A empresa não tem uma conta WhatsApp Meta configurada para este template.' }, { status: 400 })
+      }
+      let approvedTemplate
+      try {
+        const templates = await listMetaTemplates(config.metaWabaId, config.metaAccessToken)
+        approvedTemplate = findApprovedMetaTemplate(templates, templateName, templateLanguage)
+      } catch {
+        return NextResponse.json({ error: 'Não foi possível confirmar o template aprovado na Meta agora.' }, { status: 502 })
+      }
+      if (!approvedTemplate) return NextResponse.json({ error: 'Este template não está APPROVED para a WABA desta empresa.' }, { status: 400 })
+      const rendered = renderApprovedMetaTemplate(approvedTemplate, templateVariables)
+      if (rendered.missing.length > 0) {
+        return NextResponse.json({ error: `Preencha as variáveis obrigatórias do template: ${rendered.missing.map(index => `{{${index}}}`).join(', ')}.` }, { status: 400 })
+      }
+      preparedContent = rendered.content
+      outboundTemplate = { name: templateName, language: templateLanguage, values: rendered.values, names: rendered.names }
+    } else if (templateName || templateLanguage || Object.keys(templateVariables).length > 0) {
+      return NextResponse.json({ error: 'Dados de template só podem ser enviados com messageType template.' }, { status: 400 })
+    }
+
     const sendResult = await sendOutboundForLead({
       companyId: context.company.id,
       lead,
-      content,
+      content: preparedContent,
       mediaUrl,
       messageType,
+      templateName: outboundTemplate?.name,
+      templateLanguage: outboundTemplate?.language,
+      templateVariableValues: outboundTemplate?.values,
+      templateVariableNames: outboundTemplate?.names,
       clientRequestId,
       sentBy: 'bot',
       senderName: senderDisplayName,
