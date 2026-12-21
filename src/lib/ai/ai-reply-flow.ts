@@ -72,6 +72,12 @@ const BOT_POR_SLUG: Record<string, Bot> = {
 }
 export const AUTONOMIA_OPENING_ONLY_AGENT_KEY = 'autonomia-abertura-unica'
 export const AUTONOMIA_OPENING_MESSAGE = 'Olá, tudo bem? Meu nome é Gastão e sou CEO da AutonomIA. Vi que você quer entender melhor como a automação pode ajudar sua operação. O que você gostaria de automatizar primeiro?'
+// Teste do Gastão (21/12/2026, pedido via Luana): só este telefone sai do modo
+// "abertura única" e recebe resposta normal da IA (bot nina), pra fechar o
+// laço completo (sai, aparece no SAC, responde) sem mudar o comportamento de
+// nenhum lead real da AutonomIA.
+const AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_PHONES = new Set(['5491151133210'])
+const AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_EMAILS = new Set(['dr.trafego@gmail.com'])
 const AUTONOMIA_OPENING_PAUSE_REASON = 'AutonomIA (abertura única enviada)'
 const textOf = (row: AiReplyHistoryRow) => row.content?.trim() ? row.content : `[${row.messageType || 'mídia'}]`
 
@@ -88,14 +94,24 @@ function emailMetadata(row: AiReplyHistoryRow): { subject?: string; references?:
   }
 }
 
-function emailDelivery(lead: Lead, current: AiReplyHistoryRow) {
+// Identidade de resposta por empresa: Amanda usa nara@ (endereço vivo, com
+// cliente real). AutonomIA só tem endereço de e-mail de TESTE (21/12/2026,
+// pedido via Luana); empresa sem mapa cai na identidade da Amanda, igual
+// sempre foi.
+const EMAIL_REPLY_IDENTITY: Record<string, { email: string; name: string }> = {
+  amanda: { email: 'nara@casaldotrafego.email', name: 'Nara' },
+  autonomia: { email: 'teste-autonomia@casaldotrafego.email', name: 'Nina' },
+}
+
+function emailDelivery(lead: Lead, current: AiReplyHistoryRow, company?: Company) {
   if (lead.channel !== 'email' || !current.externalId) return {}
   const metadata = emailMetadata(current)
   const references = [metadata.references, current.externalId].filter(Boolean).join(' ').slice(0, 998)
+  const identity = EMAIL_REPLY_IDENTITY[company?.slug ?? ''] ?? EMAIL_REPLY_IDENTITY.amanda
   return {
     channelOverride: 'email' as const,
     subject: metadata.subject ? `Re: ${metadata.subject.replace(/^(?:Re:\s*)+/i, '')}` : undefined,
-    emailReplyTo: { email: 'nara@casaldotrafego.email', name: 'Nara' },
+    emailReplyTo: identity,
     emailHeaders: {
       'In-Reply-To': current.externalId,
       References: references,
@@ -167,14 +183,16 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       const currentIndex = rows.findIndex(row => row.direction === 'inbound' && !isPassiveInstagram(row))
       if (currentIndex < 0) return
       const current = rows[currentIndex]
-      const delivery = emailDelivery(lead, current)
+      const delivery = emailDelivery(lead, current, company)
       const previous = rows.slice(currentIndex + 1).reverse()
 
       // Modo comercial pedido pelo Gastão: a AutonomIA envia uma única
       // apresentação quando chega a PRIMEIRA mensagem de um lead novo e para.
       // Não chama modelo, não executa ação e nunca continua a conversa. A chave
       // por lead torna reentregas do webhook e corridas idempotentes.
-      if (config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY) {
+      const isOpeningOnlyTestExempt = AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_PHONES.has(lead.phone)
+        || (lead.channel === 'email' && !!lead.email && AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_EMAILS.has(lead.email))
+      if (config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY && !isOpeningOnlyTestExempt) {
         if (lead.channel !== 'whatsapp') return
         const requestId = `autonomia-opening:v1:${lead.companyId}:${lead.id}`
         const existing = await deps.readIntent(lead.companyId, requestId)

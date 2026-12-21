@@ -16,6 +16,20 @@ export const dynamic = 'force-dynamic'
 const NARA_EMAIL = 'nara@casaldotrafego.email'
 const AMANDA_COMPANY_ID = 498
 
+// Teste do Gastão (21/12/2026, pedido via Luana): segundo endereço de
+// e-mail de entrada, amarrado à empresa autonomia, pra fechar o laço
+// completo (sai, aparece no SAC, responde) em teste. O domínio inteiro
+// casaldotrafego.email já cai no mesmo webhook Brevo/signer; só o endereço
+// muda quem recebe. O caminho da Amanda/nara@ não muda em nada.
+const INBOUND_EMAIL_ROUTES: Record<string, { companyId: number; slug: string; aiAgentKey: string; actorName: string; allowedSenders?: string[] }> = {
+  [NARA_EMAIL]: { companyId: AMANDA_COMPANY_ID, slug: 'amanda', aiAgentKey: 'amanda', actorName: 'Brevo Inbound Nara' },
+  // allowedSenders: achado do qa (21/12/2026) - sem isso, qualquer terceiro
+  // que descubra este endereço de teste cria lead de verdade na empresa 292.
+  // Só o Gastão (remetente do teste) passa; qualquer outro remetente é
+  // ignorado como se o endereço não existisse (mesmo retorno de 'skipped').
+  'teste-autonomia@casaldotrafego.email': { companyId: 292, slug: 'autonomia', aiAgentKey: 'autonomia-abertura-unica', actorName: 'Brevo Inbound AutonomIA (teste)', allowedSenders: ['dr.trafego@gmail.com'] },
+}
+
 type BrevoAddress = { Address?: unknown; Name?: unknown; address?: unknown; name?: unknown }
 type BrevoItem = {
   From?: BrevoAddress | string
@@ -105,12 +119,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
   const subject = typeof item.Subject === 'string' ? item.Subject.trim().slice(0, 998) : ''
   const content = bodyOf(item)
   if (!fromEmail || !messageId || !content) return jsonResponse({ error: 'missing_email_fields' }, 400)
-  if (fromEmail === NARA_EMAIL || !toEmails.includes(NARA_EMAIL)) return jsonResponse({ ok: true, skipped: true })
+  const matchedRecipient = Object.keys(INBOUND_EMAIL_ROUTES).find(recipient => toEmails.includes(recipient))
+  if (fromEmail === matchedRecipient || !matchedRecipient) return jsonResponse({ ok: true, skipped: true })
+  const route = INBOUND_EMAIL_ROUTES[matchedRecipient]
+  if (route.allowedSenders && !route.allowedSenders.includes(fromEmail)) return jsonResponse({ ok: true, skipped: true })
 
-  const [company] = await db.select().from(companies).where(and(eq(companies.id, AMANDA_COMPANY_ID), eq(companies.slug, 'amanda'))).limit(1)
-  if (!company) return jsonResponse({ error: 'amanda_company_not_found' }, 503)
+  const [company] = await db.select().from(companies).where(and(eq(companies.id, route.companyId), eq(companies.slug, route.slug))).limit(1)
+  if (!company) return jsonResponse({ error: `${route.slug}_company_not_found` }, 503)
   const [config] = await db.select({ aiAgentKey: settings.aiAgentKey, aiSystemPrompt: settings.aiSystemPrompt }).from(settings).where(eq(settings.companyId, company.id)).limit(1)
-  if (config?.aiAgentKey !== 'amanda' || !config.aiSystemPrompt) return jsonResponse({ error: 'amanda_ai_not_configured' }, 503)
+  if (config?.aiAgentKey !== route.aiAgentKey || !config.aiSystemPrompt) return jsonResponse({ error: `${route.slug}_ai_not_configured` }, 503)
 
   if (await db.select({ id: whatsappMessages.id }).from(whatsappMessages).where(and(
     eq(whatsappMessages.companyId, company.id), eq(whatsappMessages.channel, 'email'),
@@ -142,8 +159,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
   await markLeadContacted(lead.id)
   await db.insert(sacAuditEvents).values({
     companyId: company.id, leadId: lead.id, type: 'email_received', actorType: 'system', actorId: 'brevo_inbound',
-    actorName: 'Brevo Inbound Nara', referenceType: 'whatsapp_message', referenceId: messageId,
-    payload: { channel: 'email', recipient: NARA_EMAIL, subject, inReplyTo: item.InReplyTo ?? null },
+    actorName: route.actorName, referenceType: 'whatsapp_message', referenceId: messageId,
+    payload: { channel: 'email', recipient: matchedRecipient, subject, inReplyTo: item.InReplyTo ?? null },
   }).catch(error => console.error('[Brevo inbound] audit failed', error))
 
   if (isOptOut(content)) {
