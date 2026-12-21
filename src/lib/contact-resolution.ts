@@ -23,6 +23,23 @@ export function parseContactIdentifier(contact: string): ContactIdentifier {
     throw new Error('leadId inválido: use lead:<id> com um inteiro positivo.')
   }
 
+  // qa (21/12/2026) achou e reproduziu um bug real: pra um pseudo-contato
+  // "email:<endereço>" (convenção usada pro canal e-mail em toda a base,
+  // ver phone = `email:${fromEmail}` no webhook Brevo), `digits` saía da
+  // string inteira — ou seja, de QUALQUER dígito que o endereço tivesse
+  // (comum: "contato2024@..."). Dois e-mails diferentes com os mesmos
+  // dígitos (ex.: dois domínios de 2024) colidiam no match por dígitos em
+  // resolveLeadForContact (exato e por sufixo) e no GET desta mesma rota
+  // (que usa este `digits` direto), e a mensagem de um ia pro e-mail do
+  // outro, sem erro nenhum. Pseudo-contato de e-mail nunca casa por dígito:
+  // só pelo `raw` exato (`email:<endereço>`, já normalizado em minúsculo).
+  if (trimmed.toLowerCase().startsWith('email:')) {
+    // minúsculo sempre: mesma normalização do webhook Brevo (função
+    // `address()`), senão "email:Foo@X.com" e "email:foo@x.com" nunca
+    // se encontram no match exato por `raw` abaixo.
+    return { kind: 'phone', raw: `email:${trimmed.slice('email:'.length).trim().toLowerCase()}`, digits: '' }
+  }
+
   const digits = normalizeContactDigits(trimmed)
   return { kind: 'phone', raw: trimmed, digits }
 }

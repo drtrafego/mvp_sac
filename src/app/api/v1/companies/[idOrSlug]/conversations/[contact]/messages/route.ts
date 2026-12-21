@@ -335,15 +335,45 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
 
     // Se lead não existir, auto-cria
     if (!lead) {
+      // BUG real achado em 21/12/2026 (Lote 1 de mineração, 1º envio de
+      // e-mail a contato nunca visto): este bloco nunca setava a coluna
+      // `email`, só `phone` com o pseudo-identificador "email:<endereço>"
+      // (mesma convenção do webhook Brevo, src/app/api/webhooks/brevo/
+      // [slug]/route.ts). Sem `email`, o envio seguinte falhava sempre em
+      // outbound-send.ts ("Contato sem endereço de e-mail.") — todo
+      // primeiro contato por e-mail pela API estava bloqueado.
+      const contactEmail = requestedChannel === 'email' && contact.trim().toLowerCase().startsWith('email:')
+        ? contact.trim().slice('email:'.length).trim().toLowerCase()
+        : null
+      // Pedido do Gastão (21/12/2026, via Luana, áudio): disparo em massa
+      // (Lote 1) criava lead com nome genérico "Contato 1234" por não ter
+      // como informar o nome real (ex.: nome da empresa minerada) na
+      // criação. `leadName` é opcional e só vale na CRIAÇÃO: lead já
+      // existente nunca tem o nome trocado por aqui.
+      const leadNameInput = typeof body.leadName === 'string' ? body.leadName.trim().slice(0, 200) : ''
+      // qa (21/12/2026) achou e reproduziu um bug real aqui: pra contato
+      // "email:<endereço>", `resolved.identifier.kind` é sempre 'phone' (não
+      // existe kind 'email' em contact-resolution.ts), e `digits` vem de
+      // normalizeContactDigits aplicado à string INTEIRA "email:<endereço>".
+      // Se o e-mail tem QUALQUER dígito (comum: "contato2024@...",
+      // "vendas01@..."), `digits` fica truthy e vira o phone gravado — só os
+      // dígitos, não o e-mail inteiro. Dois e-mails diferentes com os mesmos
+      // dígitos (ex.: dois domínios de 2024) colidiam no mesmo lead, e a 2ª
+      // mensagem ia pro contato ERRADO, sem erro nenhum. `contactEmail`
+      // sempre vence aqui, nunca passa pela extração de dígitos.
+      const leadPhone = contactEmail
+        ? `email:${contactEmail}`
+        : resolved.identifier.kind === 'phone'
+          ? (resolved.identifier.digits || resolved.identifier.raw)
+          : contact
       const [newLead] = await db
         .insert(recoveryLeads)
         .values({
           ...(await getInheritedPauseFields(context.company.id, requestedChannel)),
           companyId: context.company.id,
-          phone: resolved.identifier.kind === 'phone'
-            ? (resolved.identifier.digits || resolved.identifier.raw)
-            : contact,
-          name: `Contato ${contact.slice(-4)}`,
+          phone: leadPhone,
+          ...(contactEmail ? { email: contactEmail } : {}),
+          name: leadNameInput || (contactEmail ? `Contato ${contactEmail.split('@')[0].slice(-4)}` : `Contato ${contact.slice(-4)}`),
           channel: requestedChannel,
           status: 'in_conversation',
           eventType: 'api_outbound',

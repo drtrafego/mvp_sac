@@ -30,7 +30,6 @@ import { phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
 import { brazilianMobilePhoneAlternatives } from '@/lib/whatsapp/sheet-lead-phone'
 import { stopAutomationEnrollmentsForPhone } from '@/lib/automations/enroll'
 import { applyOptOutForLead, OPT_OUT_TAG } from '@/lib/opt-out-tag'
-import { notifyGastaoNovoLeadAutonomia, isLeadFromMetaCampaign } from '@/lib/telegram-notify'
 
 // O erro do Drizzle pode incluir os parâmetros da consulta, inclusive o CLID.
 function safeSqlErrorCode(err: unknown): string | null {
@@ -563,16 +562,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // Pedido do Gastão em 16/12/2026 (áudio 16478): avisar ele no Telegram
     // toda vez que um lead GENUINAMENTE novo chegar na AutonomIA pelo
     // WhatsApp, mesmo a Nina mandando a abertura automática sozinha.
-    // `inserted` já vem do xmax=0 do upsert acima (linha ~497): true só
-    // quando esta linha foi INSERIDA agora, nunca quando o ON CONFLICT
-    // apenas atualizou um lead que já existia. after() porque é aviso
-    // nosso, não pode atrasar o ack pro Meta nem derrubar o webhook.
-    // Lead de anúncio Meta NÃO entra aqui: o cron `vigia_lead_autonomia.py`
-    // já avisa esse caso com mais diagnóstico, e o Gastão pediu (19/12/2026,
-    // msg 16836) pra manter só um aviso por lead.
-    if (inserted && companyForOptOut?.slug === 'autonomia' && !isLeadFromMetaCampaign(lead)) {
-      after(() => notifyGastaoNovoLeadAutonomia({ name: lead.name, phone: lead.phone }))
-    }
+    //
+    // DESLIGADO (21/12/2026, ordem direta do Gastão, Telegram 16873: "vai
+    // começar uma mineração nova eu não quero receber leads novos aqui que
+    // não seja das campanhas de trafego"): o Lote 1 de mineração cria leads
+    // novos de WhatsApp que NÃO são de campanha (`isLeadFromMetaCampaign`
+    // dá false pra eles), e cada resposta de lead frio virava um aviso
+    // aqui — exatamente o que ele pediu pra parar. Lead de campanha Meta
+    // continua avisado, só que pelo cron `vigia_lead_autonomia.py`, nunca
+    // por aqui (pedido de 19/12/2026, msg 16836, pra manter só um aviso
+    // por lead). Removido o disparo e o import de `notifyGastaoNovoLeadAutonomia`/
+    // `isLeadFromMetaCampaign` (lib/telegram-notify.ts) deste arquivo; se um
+    // dia ele quiser aviso de lead de campanha também aqui, reimportar e
+    // filtrar pelo sentido contrário deste comentário.
 
     // Meta oficial: legenda de mídia e a descrição de localização/contato/reação não são texto
     // digitado e continuam fora do opt-out por texto, como eram antes de serem gravadas.
