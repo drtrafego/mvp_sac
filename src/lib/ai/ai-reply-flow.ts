@@ -76,38 +76,64 @@ export const AUTONOMIA_OPENING_MESSAGE = 'Olá, tudo bem? Meu nome é Gastão e 
 // "abertura única" e recebe resposta normal da IA (bot nina), pra fechar o
 // laço completo (sai, aparece no SAC, responde) sem mudar o comportamento de
 // nenhum lead real da AutonomIA.
-const AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_PHONES = new Set(['5491151133210'])
-const AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_EMAILS = new Set(['dr.trafego@gmail.com'])
+//
+// Produção do Lote 1 de mineração (21/12/2026, pedido do Gastão via Luana:
+// "mensagens têm que sair, aparecer no SAC e ser RESPONDIDAS"): os contatos
+// de uma campanha de abordagem fria (cadastro_1 por WhatsApp, e-mail frio)
+// também precisam sair do modo "abertura única" — sem isso, a resposta do
+// lead a um disparo NOSSO nunca gera nem a abertura fixa (porque a conversa
+// "já existe", ver hasOtherConversationMessage abaixo) nem resposta de IA:
+// fica muda pra sempre. A lista desses contatos entra por variável de
+// ambiente (AUTONOMIA_OUTREACH_EXEMPT_PHONES / _EMAILS, dígitos/endereços
+// separados por vírgula), não hardcoded no código: cada lote novo só precisa
+// de uma troca de variável na Vercel, sem deploy, e o telefone/e-mail de
+// lead real não fica cravado no histórico do git.
+function parseEnvList(value: string | undefined): string[] {
+  return (value || '').split(',').map(v => v.trim()).filter(Boolean)
+}
+const AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_PHONES = new Set([
+  '5491151133210',
+  ...parseEnvList(process.env.AUTONOMIA_OUTREACH_EXEMPT_PHONES),
+])
+const AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_EMAILS = new Set([
+  'dr.trafego@gmail.com',
+  ...parseEnvList(process.env.AUTONOMIA_OUTREACH_EXEMPT_EMAILS).map(v => v.toLowerCase()),
+])
 const AUTONOMIA_OPENING_PAUSE_REASON = 'AutonomIA (abertura única enviada)'
 const textOf = (row: AiReplyHistoryRow) => row.content?.trim() ? row.content : `[${row.messageType || 'mídia'}]`
 
-function emailMetadata(row: AiReplyHistoryRow): { subject?: string; references?: string } {
+function emailMetadata(row: AiReplyHistoryRow): { subject?: string; references?: string; recipient?: string } {
   if (!row.reasoning) return {}
   try {
-    const value = JSON.parse(row.reasoning) as { emailSubject?: unknown; references?: unknown }
+    const value = JSON.parse(row.reasoning) as { emailSubject?: unknown; references?: unknown; recipient?: unknown }
     return {
       subject: typeof value.emailSubject === 'string' ? value.emailSubject.slice(0, 998) : undefined,
       references: typeof value.references === 'string' ? value.references.slice(0, 998) : undefined,
+      recipient: typeof value.recipient === 'string' ? value.recipient.toLowerCase() : undefined,
     }
   } catch {
     return {}
   }
 }
 
-// Identidade de resposta por empresa: Amanda usa nara@ (endereço vivo, com
-// cliente real). AutonomIA só tem endereço de e-mail de TESTE (21/12/2026,
-// pedido via Luana); empresa sem mapa cai na identidade da Amanda, igual
-// sempre foi.
+// Identidade de resposta por ENDEREÇO DE ENTRADA, não por empresa (correção
+// do qa, 21/12/2026): a mesma empresa pode ter mais de um endereço (teste e
+// produção), e responder pelo endereço errado prende a PRÓXIMA mensagem do
+// lead numa caixa com allowedSenders restrito, travando a conversa de novo.
+// "recipient" vem gravado na mensagem pelo webhook (route.ts); endereço sem
+// mapa (mensagem antiga ou rota nova esquecida aqui) cai no padrão da Amanda,
+// igual sempre foi.
 const EMAIL_REPLY_IDENTITY: Record<string, { email: string; name: string }> = {
-  amanda: { email: 'nara@casaldotrafego.email', name: 'Nara' },
-  autonomia: { email: 'teste-autonomia@casaldotrafego.email', name: 'Nina' },
+  'nara@casaldotrafego.email': { email: 'nara@casaldotrafego.email', name: 'Nara' },
+  'teste-autonomia@casaldotrafego.email': { email: 'teste-autonomia@casaldotrafego.email', name: 'Nina' },
+  'oportunidade@casaldotrafego.email': { email: 'oportunidade@casaldotrafego.email', name: 'Nina' },
 }
 
-function emailDelivery(lead: Lead, current: AiReplyHistoryRow, company?: Company) {
+function emailDelivery(lead: Lead, current: AiReplyHistoryRow) {
   if (lead.channel !== 'email' || !current.externalId) return {}
   const metadata = emailMetadata(current)
   const references = [metadata.references, current.externalId].filter(Boolean).join(' ').slice(0, 998)
-  const identity = EMAIL_REPLY_IDENTITY[company?.slug ?? ''] ?? EMAIL_REPLY_IDENTITY.amanda
+  const identity = EMAIL_REPLY_IDENTITY[metadata.recipient ?? ''] ?? EMAIL_REPLY_IDENTITY['nara@casaldotrafego.email']
   return {
     channelOverride: 'email' as const,
     subject: metadata.subject ? `Re: ${metadata.subject.replace(/^(?:Re:\s*)+/i, '')}` : undefined,
@@ -183,15 +209,19 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       const currentIndex = rows.findIndex(row => row.direction === 'inbound' && !isPassiveInstagram(row))
       if (currentIndex < 0) return
       const current = rows[currentIndex]
-      const delivery = emailDelivery(lead, current, company)
+      const delivery = emailDelivery(lead, current)
       const previous = rows.slice(currentIndex + 1).reverse()
 
       // Modo comercial pedido pelo Gastão: a AutonomIA envia uma única
       // apresentação quando chega a PRIMEIRA mensagem de um lead novo e para.
       // Não chama modelo, não executa ação e nunca continua a conversa. A chave
       // por lead torna reentregas do webhook e corridas idempotentes.
+      // QA (21/12/2026): lead.email chega com a caixa do CSV/planilha de origem
+      // (nem sempre minúsculo); o Set de isenção é todo minúsculo, então o lado
+      // do lead também precisa baixar caixa, senão o e-mail nunca bate e o lead
+      // real fica mudo pra sempre (é exatamente o bug que essa isenção evita).
       const isOpeningOnlyTestExempt = AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_PHONES.has(lead.phone)
-        || (lead.channel === 'email' && !!lead.email && AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_EMAILS.has(lead.email))
+        || (lead.channel === 'email' && !!lead.email && AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_EMAILS.has(lead.email.toLowerCase()))
       if (config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY && !isOpeningOnlyTestExempt) {
         if (lead.channel !== 'whatsapp') return
         const requestId = `autonomia-opening:v1:${lead.companyId}:${lead.id}`

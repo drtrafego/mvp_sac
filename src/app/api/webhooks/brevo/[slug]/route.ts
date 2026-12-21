@@ -28,6 +28,21 @@ const INBOUND_EMAIL_ROUTES: Record<string, { companyId: number; slug: string; ai
   // Só o Gastão (remetente do teste) passa; qualquer outro remetente é
   // ignorado como se o endereço não existisse (mesmo retorno de 'skipped').
   'teste-autonomia@casaldotrafego.email': { companyId: 292, slug: 'autonomia', aiAgentKey: 'autonomia-abertura-unica', actorName: 'Brevo Inbound AutonomIA (teste)', allowedSenders: ['dr.trafego@gmail.com'] },
+  // Produção do Lote 1 de mineração (21/12/2026, pedido do Gastão via Luana).
+  // oportunidade@casaldotrafego.email é o próprio remetente da AutonomIA
+  // (settings.brevoSenderEmail da empresa 292): sem Reply-To customizado no
+  // envio, a resposta do lead já cai aqui por padrão (From = Reply-To
+  // implícito). allowedSenders vem de env (nunca hardcoded: lead real não
+  // fica no código) e, com a env ausente ou vazia, bloqueia todo mundo
+  // (fail-closed) em vez de abrir pro mundo.
+  'oportunidade@casaldotrafego.email': {
+    companyId: 292,
+    slug: 'autonomia',
+    aiAgentKey: 'autonomia-abertura-unica',
+    actorName: 'Brevo Inbound AutonomIA (produção, lote mineração)',
+    allowedSenders: (process.env.AUTONOMIA_OUTREACH_EXEMPT_EMAILS || '')
+      .split(',').map(v => v.trim().toLowerCase()).filter(Boolean),
+  },
 }
 
 type BrevoAddress = { Address?: unknown; Name?: unknown; address?: unknown; name?: unknown }
@@ -150,7 +165,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
     await db.insert(whatsappMessages).values({
       companyId: company.id, leadId: lead.id, phone, channel: 'email', direction: 'inbound',
       content, messageType: 'text', sentBy: 'user', senderName: displayName(item.From), externalId: messageId,
-      reasoning: JSON.stringify({ emailSubject: subject, inReplyTo: item.InReplyTo ?? null, references: item.References ?? null, to: toEmails }),
+      // "recipient" (achado do qa, 21/12/2026) é o endereço de ENTRADA que
+      // bateu a rota (matchedRecipient), não a lista completa de "to" do
+      // e-mail: é o que decide por qual caixa a RESPOSTA da IA tem que voltar
+      // a entrar (ai-reply-flow.ts, EMAIL_REPLY_IDENTITY), já que uma empresa
+      // pode ter mais de um endereço de entrada (teste e produção).
+      reasoning: JSON.stringify({ emailSubject: subject, inReplyTo: item.InReplyTo ?? null, references: item.References ?? null, to: toEmails, recipient: matchedRecipient }),
     })
   } catch (error) {
     if (isUniqueViolation(error)) return jsonResponse({ ok: true, duplicate: true })
