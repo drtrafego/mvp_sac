@@ -45,7 +45,7 @@ export function mapHotmartAutomationEvent(
   switch (event) {
     case 'PURCHASE_APPROVED':
     case 'PURCHASE_COMPLETE': {
-      if (status === '' || status === 'APPROVED' || status === 'COMPLETE') {
+      if (status === '' || status === 'APPROVED' || status === 'COMPLETE' || status === 'COMPLETED') {
         if (Number(input.recurrenceNumber) > 1) {
           return {
             trigger: null,
