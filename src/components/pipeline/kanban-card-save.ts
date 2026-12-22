@@ -124,7 +124,7 @@ export function kanbanLeadFromRow(row: {
   pipelineStage?: string | null; priority?: number | null; channel?: string | null; rawPayload?: unknown
   trackingSource?: string | null; utmCampaign?: string | null; utmContent?: string | null; adOrigin?: KanbanLead['adOrigin']
   followUpDate?: DateLike; followUpHasTime?: boolean | null; followUpNote?: string | null; responsibleAgent?: string | null
-  lastActionBy?: string | null; lastActionAt?: DateLike; updatedAt?: DateLike; contextVersion?: number | null
+  lastActionBy?: string | null; lastActionAt?: DateLike; updatedAt?: DateLike; contextVersion?: number | null; createdAt?: DateLike
 }): KanbanLead {
   const payloadChannel = (row.rawPayload && typeof row.rawPayload === 'object' ? (row.rawPayload as { channel?: unknown }).channel : undefined)
   const channel = (typeof payloadChannel === 'string' && payloadChannel) || row.channel || 'whatsapp'
@@ -154,6 +154,7 @@ export function kanbanLeadFromRow(row: {
     lastActionBy: row.lastActionBy ?? null,
     lastActionAt: iso(row.lastActionAt),
     updatedAt: iso(row.updatedAt),
+    createdAt: iso(row.createdAt),
     contextVersion: row.contextVersion ?? 1,
   }
 }

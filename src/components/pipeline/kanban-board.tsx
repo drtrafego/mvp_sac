@@ -116,6 +116,7 @@ export interface KanbanLead {
   lastActionBy?: string | null
   lastActionAt?: string | Date | null
   updatedAt?: string | Date | null
+  createdAt?: string | Date | null
   /** Versão do card (recovery_leads.context_version) enviada em toda gravação. */
   contextVersion?: number | null
 }
@@ -139,6 +140,15 @@ const DEFAULT_STAGES: KanbanStage[] = [
 function formatBRL(cents: number | null | undefined): string {
   if (!cents) return 'R$ 0,00'
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+}
+
+/** Data de entrada do lead, compacta no card: dd/mm (com ano só se for de outro ano) — pedido dele, 22/12. */
+function formatEntryDate(value?: string | Date | null): string | null {
+  if (!value) return null
+  const date = value instanceof Date ? value : new Date(value)
+  if (!Number.isFinite(date.getTime())) return null
+  const sameYear = date.getFullYear() === new Date().getFullYear()
+  return date.toLocaleDateString('pt-BR', sameYear ? { day: '2-digit', month: '2-digit' } : { day: '2-digit', month: '2-digit', year: '2-digit' })
 }
 
 function getChannelIcon(channel?: string) {
@@ -883,7 +893,10 @@ export function KanbanBoard({
                             </span>
                           )}
                         </div>
-                        <span className="flex items-center gap-1 text-[11px] text-fg-subtle shrink-0">
+                        <span className="flex items-center gap-1.5 text-[11px] text-fg-subtle shrink-0">
+                          {formatEntryDate(lead.createdAt) && (
+                            <span title="Data de entrada do lead" className="text-fg-faint">{formatEntryDate(lead.createdAt)}</span>
+                          )}
                           {getChannelIcon(lead.channel)}
                           <span className="capitalize">{lead.channel || 'WhatsApp'}</span>
                         </span>
@@ -967,10 +980,11 @@ export function KanbanBoard({
                               href={`https://wa.me/${phoneForCopy(lead.phone)}`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] text-emerald-400 hover:text-emerald-300 font-medium px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20"
+                              title="Abrir no WhatsApp"
+                              aria-label="Abrir no WhatsApp"
+                              className="inline-flex items-center text-emerald-400 hover:text-emerald-300 px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20"
                             >
-                              <MessageSquare size={11} />
-                              Zap
+                              <MessageSquare size={13} />
                             </a>
                           )}
                           <button
