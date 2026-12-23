@@ -922,9 +922,9 @@ export function KanbanBoard({
                           {lead.productName && <span className="min-w-0 truncate">{lead.productName}</span>}
                           {/* Botões de 36 px (toque) na linha do produto, para o nome não ser cortado; "Copiar WhatsApp" só com telefone válido. */}
                           <span className="-my-1 flex shrink-0 items-center gap-0.5" data-testid="card-copy-actions">
-                            <CopyButton compact value={lead.name} label="Copiar nome" />
-                            <CopyButton compact value={phoneForCopy(lead.phone)} label="Copiar WhatsApp" />
-                            <CopyButton compact value={lead.email} label="Copiar e-mail" />
+                            <CopyButton compact icon={User} value={lead.name} label="Copiar nome" />
+                            <CopyButton compact icon={Phone} value={phoneForCopy(lead.phone)} label="Copiar WhatsApp" />
+                            <CopyButton compact icon={Mail} value={lead.email} label="Copiar e-mail" />
                           </span>
                         </div>
                         {lead.lastActionBy && (

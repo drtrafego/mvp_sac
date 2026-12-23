@@ -2,6 +2,7 @@
 
 // Botão Copiar com retorno visual (fatia 3: card do Kanban e lista de Leads).
 import { useEffect, useRef, useState } from 'react'
+import type { LucideIcon } from 'lucide-react'
 import { Check, Copy, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -31,7 +32,15 @@ export function phoneForCopy(phone: string | null | undefined): string {
   return digits.length >= 10 && digits.length <= 15 ? digits : ''
 }
 
-export function CopyButton({ value, label, compact = false, className }: { value: string | null | undefined; label: string; compact?: boolean; className?: string }) {
+/**
+ * `icon`: no modo `compact` (card do Kanban), 2-3 botões ficam lado a lado
+ * sem texto, só o ícone de cópia genérico repetido — numa captura de tela
+ * (não dá pra passar o mouse e ler o `title`) ficam indistinguíveis. Achado
+ * do Gastão (23/12/2026, áudio): perguntou mais de uma vez "por que tem dois
+ * desse botão" porque, pro olho dele, eram o mesmo ícone duas/três vezes.
+ * Cada chamador passa um ícone diferente por campo (nome/WhatsApp/e-mail).
+ */
+export function CopyButton({ value, label, compact = false, className, icon: Icon }: { value: string | null | undefined; label: string; compact?: boolean; className?: string; icon?: LucideIcon }) {
   const [state, setState] = useState<'idle' | 'ok' | 'fail'>('idle')
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(timer.current), [])
@@ -60,7 +69,7 @@ export function CopyButton({ value, label, compact = false, className }: { value
         className,
       )}
     >
-      {state === 'ok' ? <Check size={14} /> : state === 'fail' ? <X size={14} /> : <Copy size={14} />}
+      {state === 'ok' ? <Check size={14} /> : state === 'fail' ? <X size={14} /> : Icon ? <Icon size={14} /> : <Copy size={14} />}
       {!compact && <span>{state === 'ok' ? 'Copiado' : state === 'fail' ? 'Falhou' : label}</span>}
       <span aria-live="polite" className="sr-only">{state === 'ok' ? 'Copiado' : state === 'fail' ? 'Não foi possível copiar' : ''}</span>
     </button>
