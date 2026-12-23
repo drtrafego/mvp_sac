@@ -848,6 +848,12 @@ function ensureCoreSchema(client: SchemaSqlClient): Promise<void> {
           END
           $$
         `
+
+        // Tags de exceção de pausa do bot (drizzle/0058_bot_pause_exempt_tags.sql).
+        // Fica no bloco sequencial porque leituras de settings usam baseSettingsColumns.
+        await client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS bot_pause_exempt_tags text[] NOT NULL DEFAULT '{}'`
+        await client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS bot_pause_exempt_since timestamptz NULL`
+
         await ensureLeadNotificationSchema(client)
 
         // Keep this DDL sequential: the indexes depend on the table and must

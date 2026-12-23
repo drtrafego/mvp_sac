@@ -127,6 +127,13 @@ const baseSettingsFields = () => ({
   allowedIps: text('allowed_ips'),
   // Configuração e personalização de colunas do Pipeline
   pipelineColumns: jsonb('pipeline_columns'),
+  // Tags que isentam um lead da pausa geral/canal do bot nesta empresa.
+  // Comparação feita com normalizeTag() (trim + lowercase); NÃO remove acento
+  // (ex.: 'anuncio' != 'anúncio'). Default '{}' = nenhuma isenção (comportamento padrão).
+  botPauseExemptTags: text('bot_pause_exempt_tags').array().notNull().default(sql`'{}'::text[]`),
+  // Quando preenchida, só conta tag do lead com lead_tags.created_at >= bot_pause_exempt_since.
+  // NULL aceita tag de qualquer data.
+  botPauseExemptSince: timestamp('bot_pause_exempt_since', { withTimezone: true }),
   // Configuração personalizada de menus da barra lateral (visibilidade por cliente/empresa)
   sidebarConfig: jsonb('sidebar_config'),
   // Grade semanal de horário de atendimento da agenda (por dia da semana), fuso e

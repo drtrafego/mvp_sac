@@ -1,4 +1,4 @@
-import { getInheritedPauseFields } from '@/lib/bot-pause'
+import { createImportedLead } from '@/lib/lead-import-create'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { leadTags, massDispatchBatches, massDispatchRecipients, messageJobs, recoveryLeads, settings } from '@/lib/db/schema'
@@ -359,40 +359,21 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         alreadyExisting++
         updated++
       } else {
-        const [created] = await db
-          .insert(recoveryLeads)
-          .values({
-            ...(await getInheritedPauseFields(company.id, 'whatsapp')),
-            companyId: company.id,
-            platform: itemPlatform,
-            eventType,
-            phone,
-            name,
-            email,
-            productName,
-            productValue,
-            trackingSource,
-            rawPayload: importedMetadata,
-            status: recordType === 'closed_sale' ? 'completed' : 'pending',
-            pipelineStage: recordType === 'closed_sale' ? 'fechado' : undefined,
-          })
-          .onConflictDoUpdate({
-            target: [recoveryLeads.companyId, recoveryLeads.phone],
-            targetWhere: sql`${recoveryLeads.platform} in ('instagram', 'sac', 'hermes', 'import_planilha')`,
-            set: {
-              name: name ? sql`coalesce(nullif(${recoveryLeads.name}, ''), ${name})` : undefined,
-              email: email ? sql`coalesce(nullif(${recoveryLeads.email}, ''), ${email})` : undefined,
-              productName: productName ? sql`coalesce(nullif(${recoveryLeads.productName}, ''), ${productName})` : undefined,
-              productValue: productValue > 0 ? sql`coalesce(${recoveryLeads.productValue}, ${productValue})` : undefined,
-              trackingSource: trackingSource ? sql`coalesce(nullif(${recoveryLeads.trackingSource}, ''), ${trackingSource})` : undefined,
-              updatedAt: new Date(),
-            },
-          })
-          .returning({
-            id: recoveryLeads.id,
-            phone: recoveryLeads.phone,
-            channel: recoveryLeads.channel,
-          })
+        const created = await createImportedLead({
+          companyId: company.id,
+          channel: 'whatsapp',
+          platform: itemPlatform,
+          eventType,
+          phone,
+          name,
+          email,
+          productName,
+          productValue,
+          trackingSource,
+          rawPayload: importedMetadata,
+          status: recordType === 'closed_sale' ? 'completed' : 'pending',
+          pipelineStage: recordType === 'closed_sale' ? 'fechado' : undefined,
+        })
 
         targetLeads = [{ id: created.id, phone: created.phone, channel: created.channel }]
         inserted++

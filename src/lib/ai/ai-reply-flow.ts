@@ -5,7 +5,7 @@ import type { detectarBotDoOutroLado } from './bot-detector'
 import type { sendOutboundForLead } from '@/lib/outbound-send'
 import { extractAudioMediaId } from '@/lib/whatsapp/audio-media'
 import { isOutboundEvidence } from '@/lib/email/brevo-history'
-import { isLeadPauseBlockingChannel } from '@/lib/bot-pause'
+import { isLeadPauseBlockingChannel, isPauseOverridableByExemption } from '@/lib/bot-pause'
 import { PASSIVE_INSTAGRAM_MESSAGE_TYPES, isInstagramAttachmentLabel } from '@/lib/instagram-attachments'
 
 type Lead = typeof recoveryLeads.$inferSelect
@@ -25,6 +25,11 @@ export interface AiReplyDependencies {
    * a resposta NÃO sai (fail-closed). Opcional só para os testes antigos.
    */
   isCompanyPaused?(companyId: number, channel: string | null): Promise<boolean>
+  /**
+   * Consulta se o lead tem tag configurada em `settings.bot_pause_exempt_tags`
+   * para furar a pausa automática/geral da empresa. Opcional: sem ela, nunca isento.
+   */
+  readPauseExemption?(lead: Lead): Promise<{ exempt: boolean; tag: string | null }>
   readConfig(companyId: number): Promise<Config | undefined>
   readCompany(companyId: number): Promise<Company | undefined>
   readHistory(companyId: number, leadId: number): Promise<AiReplyHistoryRow[]>
@@ -99,7 +104,7 @@ const AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_EMAILS = new Set([
   'dr.trafego@gmail.com',
   ...parseEnvList(process.env.AUTONOMIA_OUTREACH_EXEMPT_EMAILS).map(v => v.toLowerCase()),
 ])
-const AUTONOMIA_OPENING_PAUSE_REASON = 'AutonomIA (abertura única enviada)'
+export const AUTONOMIA_OPENING_PAUSE_REASON = 'AutonomIA (abertura única enviada)'
 const textOf = (row: AiReplyHistoryRow) => row.content?.trim() ? row.content : `[${row.messageType || 'mídia'}]`
 
 function emailMetadata(row: AiReplyHistoryRow): { subject?: string; references?: string; recipient?: string } {
@@ -168,19 +173,35 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       const lead = await deps.readLead(leadId)
       if (!lead) return
       auditCompanyId = lead.companyId
+      let cachedExemption: { exempt: boolean; tag: string | null } | null = null
+      const getRoundExemption = async (): Promise<{ exempt: boolean; tag: string | null }> => {
+        if (cachedExemption !== null) return cachedExemption
+        cachedExemption = (await deps.readPauseExemption?.(lead)) ?? { exempt: false, tag: null }
+        return cachedExemption
+      }
       if (isLeadPauseBlockingChannel({ ...lead, channel: lead.channel })) {
-        // Handoff blocks the paused channel only. Nara may recover the
-        // transcript while paused; this never calls send.
-        if (deps.transcribePausedAudio) {
-          await deps.transcribePausedAudio(lead).catch(error => {
-            console.error('[AI Reply] transcrição Nara em conversa pausada falhou', { leadId, error })
-          })
+        const exemption = isPauseOverridableByExemption(lead)
+          ? await getRoundExemption()
+          : { exempt: false, tag: null }
+        if (!exemption.exempt) {
+          // Handoff blocks the paused channel only. Nara may recover the
+          // transcript while paused; this never calls send.
+          if (deps.transcribePausedAudio) {
+            await deps.transcribePausedAudio(lead).catch(error => {
+              console.error('[AI Reply] transcrição Nara em conversa pausada falhou', { leadId, error })
+            })
+          }
+          return
         }
-        return
+        await audit({ type: 'ai_reply_pause_exempted', payload: { layer: 'lead', tag: exemption.tag } })
       }
       if (deps.isCompanyPaused && await deps.isCompanyPaused(lead.companyId, lead.channel ?? null)) {
-        await audit({ type: 'ai_reply_skipped_company_pause', payload: { channel: lead.channel ?? null } })
-        return
+        const exemption = await getRoundExemption()
+        if (!exemption.exempt) {
+          await audit({ type: 'ai_reply_skipped_company_pause', payload: { channel: lead.channel ?? null } })
+          return
+        }
+        await audit({ type: 'ai_reply_pause_exempted', payload: { layer: 'company', tag: exemption.tag } })
       }
       const version = lead.botControlVersion ?? 0
       let ownClosure: { version: number; reason: string } | undefined
@@ -188,9 +209,22 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
         const current = await deps.readLead(leadId)
         if (!current || current.companyId !== lead.companyId) return false
         if (ownClosure) return current.botPaused === true && current.botPausedBy === ownClosure.reason && (current.botControlVersion ?? 0) === ownClosure.version
+        if ((current.botControlVersion ?? 0) !== version) return false
+        let currentExemption: { exempt: boolean; tag: string | null } | null = null
+        const readCurrentExemption = async (): Promise<{ exempt: boolean; tag: string | null }> => {
+          if (currentExemption !== null) return currentExemption
+          currentExemption = (await deps.readPauseExemption?.(current)) ?? { exempt: false, tag: null }
+          return currentExemption
+        }
+        if (isLeadPauseBlockingChannel({ ...current, channel: current.channel })) {
+          if (!isPauseOverridableByExemption(current)) return false
+          if (!(await readCurrentExemption()).exempt) return false
+        }
         // A chave da empresa pode ter sido ligada depois do início da geração.
-        if (deps.isCompanyPaused && await deps.isCompanyPaused(current.companyId, current.channel ?? null)) return false
-        return !isLeadPauseBlockingChannel({ ...current, channel: current.channel }) && (current.botControlVersion ?? 0) === version
+        if (deps.isCompanyPaused && await deps.isCompanyPaused(current.companyId, current.channel ?? null)) {
+          if (!(await readCurrentExemption()).exempt) return false
+        }
+        return true
       }
       const config = await deps.readConfig(lead.companyId)
       if (!config?.aiSystemPrompt) return
@@ -222,7 +256,9 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       // real fica mudo pra sempre (é exatamente o bug que essa isenção evita).
       const isOpeningOnlyTestExempt = AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_PHONES.has(lead.phone)
         || (lead.channel === 'email' && !!lead.email && AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_EMAILS.has(lead.email.toLowerCase()))
-      if (config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY && !isOpeningOnlyTestExempt) {
+      const openingExemption = isOpeningOnlyTestExempt
+        || (config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY && (await getRoundExemption()).exempt)
+      if (config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY && !openingExemption) {
         if (lead.channel !== 'whatsapp') return
         const requestId = `autonomia-opening:v1:${lead.companyId}:${lead.id}`
         const existing = await deps.readIntent(lead.companyId, requestId)

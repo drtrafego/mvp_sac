@@ -5,7 +5,7 @@ import { db } from '@/lib/db'
 import { recoveryLeads } from '@/lib/db/schema'
 import { authenticateAgentRequest, logAgentActivity } from '@/lib/agent-auth'
 import { eq, and, sql } from 'drizzle-orm'
-import { getPauseSwitchMap, setPauseSwitch } from '@/lib/bot-pause'
+import { getPauseSwitchMap, pauseFieldsFromSwitch, setPauseSwitch } from '@/lib/bot-pause'
 import { propagateCentralBotPause } from '@/lib/central-bot-pause'
 
 type Params = { params: Promise<{ idOrSlug: string }> }
@@ -61,15 +61,17 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
 
   await setPauseSwitch({ companyId, scope: channel, active: action === 'pause', by: actionBy, reason })
 
+  const pauseFields = pauseFieldsFromSwitch(
+    { scope: channel, active: true, pausedAt: now, pausedBy: actionBy, reason },
+    now,
+  )
+
   const updated =
     action === 'pause'
       ? await db
           .update(recoveryLeads)
           .set({
-            botPaused: true,
-            botPausedAt: now,
-            botPausedBy: actionBy,
-            botPausedChannel: channel,
+            ...pauseFields,
             lastActionBy: actionBy,
             lastActionAt: now,
             updatedAt: now,

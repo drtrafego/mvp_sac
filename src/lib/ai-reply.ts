@@ -23,8 +23,8 @@ import { gerarResposta } from '@/lib/ai/ai-bridge'
 import { executarAcaoDetectada } from '@/lib/ai/agenda-actions'
 import { detectarBotDoOutroLado } from '@/lib/ai/bot-detector'
 import { sendOutboundForLead } from '@/lib/outbound-send'
-import { getBlockingPauseSwitch } from '@/lib/bot-pause'
-import { createAiReplyHandler, type AiReplyDependencies } from '@/lib/ai/ai-reply-flow'
+import { getBlockingPauseSwitch, getPauseExemption } from '@/lib/bot-pause'
+import { AUTONOMIA_OPENING_PAUSE_REASON, createAiReplyHandler, type AiReplyDependencies } from '@/lib/ai/ai-reply-flow'
 import type { FunilCursosState } from '@/lib/funnels/funil-cursos'
 import { isConfiguredIsabelaFlow } from '@/lib/recovery-sequence-policy'
 import { extractAudioMediaId } from '@/lib/whatsapp/audio-media'
@@ -159,6 +159,9 @@ const productionDependencies: AiReplyDependencies = {
   async isCompanyPaused(companyId, channel) {
     return (await getBlockingPauseSwitch(companyId, channel)) !== null
   },
+  async readPauseExemption(lead) {
+    return getPauseExemption({ companyId: lead.companyId, leadId: lead.id, channel: lead.channel ?? null })
+  },
   async readConfig(companyId) {
     const [config] = await db.select(baseSettingsColumns).from(settings).where(eq(settings.companyId, companyId)).limit(1)
     if (!config) return undefined
@@ -244,7 +247,7 @@ const productionDependencies: AiReplyDependencies = {
     }).where(and(
       eq(recoveryLeads.id, lead.id), eq(recoveryLeads.companyId, lead.companyId),
       sql`coalesce(${recoveryLeads.botControlVersion}, 0) = ${version}`,
-      sql`coalesce(${recoveryLeads.botPaused}, false) = false`,
+      sql`(coalesce(${recoveryLeads.botPaused}, false) = false OR ${recoveryLeads.botPausedAll} = true OR ${recoveryLeads.botPausedBy} LIKE 'auto (%' OR ${recoveryLeads.botPausedBy} = ${AUTONOMIA_OPENING_PAUSE_REASON})`,
     )).returning()
     return paused
   },

@@ -1,6 +1,9 @@
-import { and, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import { db } from '@/lib/db'
-import { companyPauseSwitches, recoveryLeads } from '@/lib/db/schema'
+import { companyPauseSwitches, leadTags, recoveryLeads, settings } from '@/lib/db/schema'
+import { normalizeTag } from '@/lib/lead-tags'
+import { isOptOutTag } from '@/lib/opt-out-tag'
+import { AUTONOMIA_OPENING_PAUSE_REASON } from '@/lib/ai/ai-reply-flow'
 
 /**
  * Chave persistente de pausa do bot, por empresa e escopo.
@@ -268,4 +271,110 @@ export async function setPauseSwitch(input: {
         updatedAt: now,
       },
     })
+}
+
+/**
+ * Puro: devolve `true` SÓ quando a pausa gravada no lead foi criada por
+ * automação de chave/abertura e, portanto, pode ser sobreposta por uma tag
+ * de exceção configurada pela empresa.
+ *
+ * Qualquer outro motivo (opt-out, revisão de opt-out, tag:pessoa, atendente
+ * humano, anti-loop, encerramento pela IA, funil pausado ou motivo nulo sem
+ * botPausedAll) devolve `false`.
+ */
+export function isPauseOverridableByExemption(lead: {
+  botPausedAll?: boolean | null
+  botPausedBy?: string | null
+}): boolean {
+  if (lead.botPausedAll === true) return true
+  if (!lead.botPausedBy) return false
+  return lead.botPausedBy.startsWith('auto (') || lead.botPausedBy === AUTONOMIA_OPENING_PAUSE_REASON
+}
+
+export interface PauseExemptionResult {
+  exempt: boolean
+  tag: string | null
+}
+
+/**
+ * Consulta se o lead possui alguma tag de exceção de pausa configurada na
+ * empresa (`settings.bot_pause_exempt_tags`). Nunca lança exceção: em qualquer
+ * erro devolve `{ exempt: false, tag: null }` e registra o erro em console.error.
+ *
+ * - Lista vazia na empresa: devolve `{ exempt: false, tag: null }` sem segunda consulta.
+ * - Opt-out vence sempre (tag de opt-out ou `whatsappConsentStatus === 'opted_out'`).
+ * - Comparação usa `normalizeTag()` (minúsculo, sem espaços nas pontas); NÃO remove
+ *   acento (`anuncio` != `anúncio`).
+ * - Aceita `scope_channel` nulo ou igual ao canal do lead, e exige
+ *   `lead_tags.created_at >= bot_pause_exempt_since` quando `since` estiver definido.
+ */
+export async function getPauseExemption(input: {
+  companyId: number
+  leadId: number
+  channel: string | null
+}): Promise<PauseExemptionResult> {
+  try {
+    const [config] = await db
+      .select({
+        botPauseExemptTags: settings.botPauseExemptTags,
+        botPauseExemptSince: settings.botPauseExemptSince,
+      })
+      .from(settings)
+      .where(eq(settings.companyId, input.companyId))
+      .limit(1)
+
+    const exemptTags = [...new Set(
+      (config?.botPauseExemptTags ?? [])
+        .map(tag => normalizeTag(tag))
+        .filter(Boolean),
+    )]
+    if (exemptTags.length === 0) return { exempt: false, tag: null }
+
+    const exemptSet = new Set(exemptTags)
+    const since = config?.botPauseExemptSince ?? null
+    const normalizedChannel = input.channel?.trim().toLowerCase() || null
+
+    // lead_tags não possui company_id direto: o join com recovery_leads garante
+    // o isolamento por empresa e já lê o status de consentimento de opt-out.
+    const rows = await db
+      .select({
+        whatsappConsentStatus: recoveryLeads.whatsappConsentStatus,
+        tag: leadTags.tag,
+        scopeChannel: leadTags.scopeChannel,
+        createdAt: leadTags.createdAt,
+      })
+      .from(recoveryLeads)
+      .leftJoin(leadTags, eq(leadTags.leadId, recoveryLeads.id))
+      .where(and(
+        eq(recoveryLeads.id, input.leadId),
+        eq(recoveryLeads.companyId, input.companyId),
+      ))
+      .orderBy(asc(leadTags.createdAt), asc(leadTags.id))
+
+    if (rows.length === 0) return { exempt: false, tag: null }
+    if (rows[0].whatsappConsentStatus === 'opted_out') return { exempt: false, tag: null }
+
+    // Opt-out vence sempre (OPT_OUT_TAG = 'não receber mais' e legados como 'naoenviar').
+    if (rows.some(row => row.tag != null && isOptOutTag(row.tag))) {
+      return { exempt: false, tag: null }
+    }
+
+    for (const row of rows) {
+      if (!row.tag) continue
+      const normalizedTag = normalizeTag(row.tag)
+      if (!exemptSet.has(normalizedTag)) continue
+      const scope = row.scopeChannel?.trim().toLowerCase() || null
+      if (scope !== null && scope !== normalizedChannel) continue
+      if (since && (!row.createdAt || row.createdAt.getTime() < since.getTime())) continue
+      return { exempt: true, tag: normalizedTag }
+    }
+
+    return { exempt: false, tag: null }
+  } catch (err) {
+    console.error(
+      '[bot-pause] falha ao consultar isenção de pausa por tag:',
+      err instanceof Error ? err.message : err,
+    )
+    return { exempt: false, tag: null }
+  }
 }
