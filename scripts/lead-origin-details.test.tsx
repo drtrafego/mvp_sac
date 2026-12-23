@@ -22,6 +22,7 @@ import {
   cleanText,
   isAdTrackingSource,
   safeMetaUrl,
+  sanitizeFormAnswers,
   toIso,
   type LeadOriginDetails,
   type LeadOriginInput,
@@ -341,6 +342,55 @@ test('linha do tempo: ordena do mais recente, traduz etapas e eventos, ignora se
     'Primeira mensagem do contato (whatsapp)',
     'Clique em anúncio Click-to-WhatsApp registrado',
     'Entrada no SAC',
+  ])
+})
+
+test('pergunta/resposta real de formulário (Meta Lead Ads/Planilha, chave com "_" em vez de espaço) não é confundida com token/segredo', () => {
+  const answers = sanitizeFormAnswers({
+    _platform: 'ig', _is_organic: 'false', _sheet_name: '[ESPECIAL DEZEMBRO]',
+    quando_pretende_tomar_uma_decisão: 'nos_próximos_3_meses',
+    o_que_você_gostaria_de_entender_primeiro: 'valores_e_condições_',
+    você_procura_um_imóvel_na_planta_ou_pronto: 'na_planta',
+    quanto_você_teria_disponível_para_a_entrada: 'mais_de_r$_100_mil__',
+  })
+  assert.deepEqual(answers.map(a => a.label).sort(), [
+    'o_que_você_gostaria_de_entender_primeiro',
+    'quando_pretende_tomar_uma_decisão',
+    'quanto_você_teria_disponível_para_a_entrada',
+    'você_procura_um_imóvel_na_planta_ou_pronto',
+  ].sort(), '_platform/_is_organic/_sheet_name continuam de fora (prefixo "_"); as 4 perguntas reais aparecem')
+})
+
+test('token/segredo real (sem separador, 20+ caracteres) continua bloqueado', () => {
+  const answers = sanitizeFormAnswers({ observacao: 'a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6' })
+  assert.deepEqual(answers, [])
+})
+
+test('[achado do qa] token tipo nanoid colado por engano (poucos dígitos, "_"/"-" fazem parte do próprio token) continua bloqueado mesmo com separador', () => {
+  assert.deepEqual(sanitizeFormAnswers({ observacao: 'V1StGXR8_Z5jdHi6B-myT' }), [])
+  assert.deepEqual(sanitizeFormAnswers({ observacao: 'AbCdEfGh-IjKlMnOp_QrStUv' }), [])
+})
+
+test('nome próprio (maiúscula só na 1ª letra) junto por "_" não é confundido com token', () => {
+  assert.deepEqual(sanitizeFormAnswers({ observacao: 'Joao_Da_Silva' }), [{ label: 'observacao', value: 'Joao_Da_Silva' }])
+})
+
+test('[achado do qa, 2ª rodada] chave de licença/ativação (grupos tudo em maiúscula, sem minúscula nenhuma) continua bloqueada', () => {
+  assert.deepEqual(sanitizeFormAnswers({ observacao: 'QRXTZMBKP-LMNPQRSTU-WXYZABCDE-FGHJKLMNP' }), [])
+})
+
+test('mesma chave de licença em minúscula (sem maiúscula nenhuma, mas também sem vogal) continua bloqueada', () => {
+  assert.deepEqual(sanitizeFormAnswers({ observacao: 'qrxtzmbkp-lmnpqrstu-wxyzabcde-fghjklmnp' }), [])
+})
+
+test('[achado do qa, 4ª rodada] token em grupos de 1-2 caracteres sem vogal (estilo fingerprint/MAC) continua bloqueado', () => {
+  assert.deepEqual(sanitizeFormAnswers({ observacao: 'xk-qm-rt-vn-lp-bz-jf-hd' }), [])
+  assert.deepEqual(sanitizeFormAnswers({ observacao: 'x-k-q-m-r-t-v-n-l-p-b-z-j-f-h-d-w-g' }), [])
+})
+
+test('endereço com abreviação real sem vogal ("nr", "qto", "pq") em meio a texto humano não é bloqueado por engano', () => {
+  assert.deepEqual(sanitizeFormAnswers({ observacao: 'apto_nr_12_qto_3_pq_central' }), [
+    { label: 'observacao', value: 'apto_nr_12_qto_3_pq_central' },
   ])
 })
 

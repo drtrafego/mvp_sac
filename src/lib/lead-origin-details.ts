@@ -346,18 +346,61 @@ const FORM_ROLE_KEYS = new Set(['cargo', 'qualseucargo'])
 const FORM_EMAIL_PATTERN = /[^\s@<>(),;:"]@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/u
 const FORM_TOKEN_PATTERN = /[\p{L}\p{N}_-]{20,}/u
 
+/**
+ * Bateu no FORM_TOKEN_PATTERN (20+ caracteres junto, "_"/"-" inclusos) mas
+ * parece uma frase real, não um token/segredo colado por engano: pergunta e
+ * resposta de formulário (Meta Lead Ads, Planilha Google) vem com espaço
+ * virando "_" ("quando_pretende_tomar_uma_decisão") e isso tinha virado o
+ * próprio filtro de token, escondendo a pergunta/resposta inteira.
+ *
+ * 4 rodadas de revisão (qa) mostraram que checar palavra por palavra sempre
+ * deixa escapar o formato vizinho (maiúscula misturada -> tudo maiúsculo ->
+ * tudo minúsculo -> grupo de 1-2 caracteres sem vogal). O sinal que resistiu
+ * às 4 rodadas é a DENSIDADE DE VOGAL DO TEXTO INTEIRO: português/inglês tem
+ * vogal em fartura (todo exemplo real do IMF ficou acima de 35%); token/id
+ * gerado por máquina, em qualquer tamanho de grupo, fica perto de 0%. Risco
+ * residual aceito (documentado, não um bug não visto, medido pelo qa com
+ * 20 mil tokens aleatórios reais formato nanoid: ~1 em 10.000 vaza, quando a
+ * maiúscula fora da posição 0 e a densidade de vogal cruzam 25% ao mesmo
+ * tempo por coincidência). É uma camada complementar de privacidade, não o
+ * perímetro de segurança do sistema; aceitável publicar com essa taxa.
+ */
+const VOGAL = /[aeiouáàâãéêíóôõúAEIOUÁÀÂÃÉÊÍÓÔÕÚ]/
+const DENSIDADE_VOGAL_MINIMA = 0.25
+
+function isHumanLikePhrase(text: string): boolean {
+  const words = text.split(/[_\s-]+/).filter(Boolean)
+  if (words.length < 3) return false
+  if (words.some(word => word.length > 18)) return false
+  // Maiúscula fora da 1ª letra desqualifica sozinha (sem exigir minúscula
+  // junto): alfabeto de token/id gerado por máquina, ninguém digita assim
+  // (maiúscula só na 1ª letra, tipo nome próprio, não conta).
+  if (words.some(word => /[A-Z]/.test(word.slice(1)))) return false
+  const letras = text.match(/\p{L}/gu) ?? []
+  if (letras.length === 0) return true
+  const vogais = letras.filter(ch => VOGAL.test(ch)).length
+  return vogais / letras.length >= DENSIDADE_VOGAL_MINIMA
+}
+
 function hasPrivateFormText(value: string): boolean {
   const text = value.normalize('NFKC').replace(UNSAFE_CHARS, '')
   const digitCount = text.match(/\p{Nd}/gu)?.length ?? 0
-  return digitCount >= 7 || FORM_EMAIL_PATTERN.test(text) || FORM_TOKEN_PATTERN.test(text)
+  if (digitCount >= 7 || FORM_EMAIL_PATTERN.test(text)) return true
+  return FORM_TOKEN_PATTERN.test(text) && !isHumanLikePhrase(text)
 }
 
 function isDisplayableFormKey(key: string): boolean {
   const text = key.normalize('NFKD').replace(UNSAFE_CHARS, '').trim()
-  const normalized = text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  const normalized = words.join('')
   if (!normalized || text.startsWith('_') || hasPrivateFormText(key)) return false
   if (FORM_ROLE_KEYS.has(normalized)) return true
-  return !PRIVATE_FORM_KEY_ALIASES.has(normalized) && !PRIVATE_FORM_KEY_PARTS.some(part => normalized.includes(part))
+  if (PRIVATE_FORM_KEY_ALIASES.has(normalized)) return false
+  // Cada palavra separada ("_", espaço) é checada sozinha: achado real, a
+  // pergunta "você_procura_..." virava "voce"+"procura" concatenados e a
+  // emenda "...ce"+"p..." formava "cep" por acaso, escondendo a pergunta
+  // inteira sem ter nada a ver com CEP.
+  return !words.some(word => PRIVATE_FORM_KEY_PARTS.some(part => word.includes(part)))
 }
 
 function formatFormAnswerValue(value: unknown): string | null {

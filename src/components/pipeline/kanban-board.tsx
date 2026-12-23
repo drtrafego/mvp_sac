@@ -918,7 +918,8 @@ export function KanbanBoard({
                           </p>
                         )}
                         <div className="flex items-center justify-between gap-2 text-micro text-fg-subtle mt-1">
-                          <span className="min-w-0 truncate">{lead.productName || 'Interesse Comercial'}</span>
+                          {/* Sem texto genérico quando não há produto/interesse real anotado (ordem do Gastão, 23/12/2026: "não é um campo genérico... se não tiver, não aparece"). */}
+                          {lead.productName && <span className="min-w-0 truncate">{lead.productName}</span>}
                           {/* Botões de 36 px (toque) na linha do produto, para o nome não ser cortado; "Copiar WhatsApp" só com telefone válido. */}
                           <span className="-my-1 flex shrink-0 items-center gap-0.5" data-testid="card-copy-actions">
                             <CopyButton compact value={lead.name} label="Copiar nome" />
