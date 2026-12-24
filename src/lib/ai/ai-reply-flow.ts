@@ -77,6 +77,33 @@ const BOT_POR_SLUG: Record<string, Bot> = {
 }
 export const AUTONOMIA_OPENING_ONLY_AGENT_KEY = 'autonomia-abertura-unica'
 export const AUTONOMIA_OPENING_MESSAGE = 'Olá, tudo bem? Meu nome é Gastão e sou CEO da AutonomIA. Vi que você quer entender melhor como a automação pode ajudar sua operação. O que você gostaria de automatizar primeiro?'
+
+// Pedido do Gastão por áudio (24/12/2026): a primeira resposta não pode ser
+// sempre o mesmo texto fixo pra qualquer pessoa — tem que "conversar" com a
+// frase pronta que a pessoa manda pelo botão do anúncio (CTWA), reconhecendo
+// o pedido dela (diagnóstico, como funciona, valor) e já perguntando o nicho
+// e o que ela quer automatizar. Mensagem que não bate com nenhum padrão
+// conhecido continua recebendo a abertura genérica de sempre (fallback).
+function normalizarAberturaAutonomia(texto: string): string {
+  return texto
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+}
+
+export function pickAutonomiaOpeningMessage(leadText: string): string {
+  const texto = normalizarAberturaAutonomia(leadText || '')
+  if (texto.includes('diagnostico')) {
+    return 'Olá, tudo bem? Meu nome é Gastão e sou CEO da AutonomIA. Para fazer o seu diagnóstico gratuito, preciso entender duas coisas: qual é o seu nicho e que tipo de solução você está buscando automatizar?'
+  }
+  if (texto.includes('como funciona')) {
+    return 'Olá, tudo bem? Meu nome é Gastão e sou CEO da AutonomIA. A gente coloca um assistente de IA pra conversar com quem chega no seu WhatsApp ou Instagram, qualificar o lead, tirar dúvida comum e marcar agendamento sozinho. Pra te explicar certinho como ficaria no seu caso, qual é o seu nicho e o que você mais quer automatizar primeiro?'
+  }
+  if (/\bvalor\b/.test(texto) || /\bpreco\b/.test(texto) || texto.includes('quanto custa')) {
+    return 'Olá, tudo bem? Meu nome é Gastão e sou CEO da AutonomIA. Para eu te passar o valor certo, preciso saber: qual é o seu nicho e que tipo de automação você precisa (atendimento, agendamento, cobrança)?'
+  }
+  return AUTONOMIA_OPENING_MESSAGE
+}
 // Teste do Gastão (21/12/2026, pedido via Luana): só este telefone sai do modo
 // "abertura única" e recebe resposta normal da IA (bot nina), pra fechar o
 // laço completo (sai, aparece no SAC, responde) sem mudar o comportamento de
@@ -301,7 +328,7 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
         const sent = await deps.send({
           companyId: lead.companyId,
           lead,
-          content: AUTONOMIA_OPENING_MESSAGE,
+          content: pickAutonomiaOpeningMessage(textOf(current)),
           messageType: 'text',
           clientRequestId: requestId,
           sentBy: 'bot',

@@ -14,7 +14,7 @@ mock.module('@/lib/agenda-autonomia', { namedExports: {
 } })
 async function main() {
 const { generateAndSendAiReply } = await import('../src/lib/ai-reply')
-const { AUTONOMIA_OPENING_MESSAGE, AUTONOMIA_OPENING_ONLY_AGENT_KEY } = await import('../src/lib/ai/ai-reply-flow')
+const { AUTONOMIA_OPENING_MESSAGE, AUTONOMIA_OPENING_ONLY_AGENT_KEY, pickAutonomiaOpeningMessage } = await import('../src/lib/ai/ai-reply-flow')
 const { executarAcaoDetectada } = await import('../src/lib/ai/agenda-actions')
 
 type Lead = NonNullable<Awaited<ReturnType<AiReplyDependencies['readLead']>>>
@@ -122,6 +122,37 @@ test('AutonomIA em abertura única envia a mensagem fixa uma vez, não chama IA 
 
   await generateAndSendAiReply(20, f.deps)
   assert.equal(f.counts().transportCount, 1, 'nova rodada não pode mandar uma segunda mensagem')
+})
+
+test('pickAutonomiaOpeningMessage escolhe a resposta certa por palavra-chave', () => {
+  assert.match(pickAutonomiaOpeningMessage('Quero o diagnóstico gratuito'), /diagnóstico gratuito/)
+  assert.match(pickAutonomiaOpeningMessage('Quero saber como funciona'), /qualificar o lead/)
+  assert.match(pickAutonomiaOpeningMessage('Quero saber o valor'), /valor certo/)
+  assert.match(pickAutonomiaOpeningMessage('Quanto custa?'), /valor certo/)
+
+  assert.equal(pickAutonomiaOpeningMessage('Quero marcar'), AUTONOMIA_OPENING_MESSAGE)
+  assert.equal(pickAutonomiaOpeningMessage(''), AUTONOMIA_OPENING_MESSAGE)
+
+  // Falso positivo que o qa apontou: "valorizar" não é pedido de preço.
+  assert.equal(pickAutonomiaOpeningMessage('Quero valorizar meu negócio'), AUTONOMIA_OPENING_MESSAGE)
+})
+
+test('AutonomIA em abertura única responde ao pedido de diagnóstico com a pergunta certa', async () => {
+  const f = fixture()
+  f.deps.readConfig = async () => ({
+    companyId: 7,
+    aiSystemPrompt: 'gate',
+    aiAgentKey: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+  }) as Awaited<ReturnType<AiReplyDependencies['readConfig']>>
+  f.deps.hasOtherConversationMessage = async () => false
+  f.deps.readHistory = async () => [{
+    id: 100, direction: 'inbound', content: 'Quero o diagnóstico gratuito', messageType: 'text',
+    mediaUrl: null, sendState: null, externalId: null, createdAt: new Date('2026-10-08T12:00:00Z'),
+  }]
+
+  await generateAndSendAiReply(20, f.deps)
+
+  assert.match(f.intent()?.content ?? '', /diagnóstico gratuito/)
 })
 
 test('AutonomIA em abertura única falha fechado quando já existe conversa', async () => {
