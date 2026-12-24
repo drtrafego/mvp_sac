@@ -285,7 +285,14 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
         || (lead.channel === 'email' && !!lead.email && AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_EMAILS.has(lead.email.toLowerCase()))
       const openingExemption = isOpeningOnlyTestExempt
         || (config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY && (await getRoundExemption()).exempt)
-      if (config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY && !openingExemption) {
+      // Pedido do Gastão (24/12/2026, áudio + Telegram): "a Nina está respondendo
+      // algumas pessoas do anúncio, eu pedi pra responder só da mineração a
+      // princípio" -> "anúncio vai receber a primeira msg e só" / "mineração vai
+      // ser atendido pela Nina". A abertura única (1 msg e pausa) vale só pra lead
+      // de anúncio (meta_ads); todo o resto (mineração, contato direto, instagram)
+      // segue para o fluxo normal da IA (bot nina) logo abaixo.
+      const isAdTrackedLead = lead.trackingSource === 'meta_ads'
+      if (config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY && isAdTrackedLead && !openingExemption) {
         if (lead.channel !== 'whatsapp') return
         const requestId = `autonomia-opening:v1:${lead.companyId}:${lead.id}`
         const existing = await deps.readIntent(lead.companyId, requestId)

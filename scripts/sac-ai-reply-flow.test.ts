@@ -75,6 +75,7 @@ function fixture() {
     resume: () => { lead = { ...lead, botPaused: false, botPausedBy: null, botPausedChannel: null, botControlVersion: (lead.botControlVersion ?? 0) + 1 } },
     fail: (value: boolean) => { failNotice = value },
     setIntentState: (value: string) => { if (intent) intent = { ...intent, sendState: value } },
+    setTrackingSource: (value: string | null) => { lead = { ...lead, trackingSource: value } },
     counts: () => ({ generateCount, actionCount, sendCount, transportCount, releaseCount }),
   }
 }
@@ -94,6 +95,7 @@ test('handler real envia resposta normal e libera lock', async () => {
 
 test('AutonomIA em abertura única envia a mensagem fixa uma vez, não chama IA e pausa o lead', async () => {
   const f = fixture()
+  f.setTrackingSource('meta_ads')
   f.deps.readConfig = async () => ({
     companyId: 7,
     aiSystemPrompt: 'gate',
@@ -139,6 +141,7 @@ test('pickAutonomiaOpeningMessage escolhe a resposta certa por palavra-chave', (
 
 test('AutonomIA em abertura única responde ao pedido de diagnóstico com a pergunta certa', async () => {
   const f = fixture()
+  f.setTrackingSource('meta_ads')
   f.deps.readConfig = async () => ({
     companyId: 7,
     aiSystemPrompt: 'gate',
@@ -157,6 +160,7 @@ test('AutonomIA em abertura única responde ao pedido de diagnóstico com a perg
 
 test('AutonomIA em abertura única falha fechado quando já existe conversa', async () => {
   const f = fixture()
+  f.setTrackingSource('meta_ads')
   f.deps.readConfig = async () => ({
     companyId: 7,
     aiSystemPrompt: 'gate',
@@ -172,6 +176,7 @@ test('AutonomIA em abertura única falha fechado quando já existe conversa', as
 
 test('AutonomIA em abertura única não envia sem prova de primeira mensagem', async () => {
   const f = fixture()
+  f.setTrackingSource('meta_ads')
   f.deps.readConfig = async () => ({
     companyId: 7,
     aiSystemPrompt: 'gate',
@@ -183,6 +188,26 @@ test('AutonomIA em abertura única não envia sem prova de primeira mensagem', a
 
   assert.equal(f.counts().transportCount, 0)
   assert.deepEqual(f.audit().map(event => event.type), ['autonomia_opening_skipped_unproven_first_message'])
+})
+
+test('AutonomIA em abertura única: lead que NÃO é de anúncio (mineração) cai no fluxo normal da Nina, não na abertura única', async () => {
+  const f = fixture()
+  // Sem trackingSource='meta_ads' (padrão da fixture): é o caso de mineração/
+  // contato direto. Pedido do Gastão (24/12/2026): "mineração vai ser
+  // atendido pela Nina" / "anúncio vai receber a primeira msg e só" — a
+  // abertura única vale só pra meta_ads.
+  f.deps.readConfig = async () => ({
+    companyId: 7,
+    aiSystemPrompt: 'gate',
+    aiAgentKey: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+  }) as Awaited<ReturnType<AiReplyDependencies['readConfig']>>
+  f.deps.hasOtherConversationMessage = async () => false
+
+  await generateAndSendAiReply(20, f.deps)
+
+  assert.equal(f.counts().generateCount, 1, 'mineração chama a IA de verdade, não a abertura fixa')
+  assert.notEqual(f.intent()?.content, AUTONOMIA_OPENING_MESSAGE)
+  assert.equal(f.lead().botPaused, false, 'mineração não pausa sozinha depois de 1 mensagem')
 })
 
 test('chave de pausa da empresa ligada: não gera, não executa ação e não envia, mesmo com o lead despausado', async () => {
