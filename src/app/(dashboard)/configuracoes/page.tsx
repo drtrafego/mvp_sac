@@ -481,6 +481,118 @@ function SwitchBadge({ active, loading, scopeLabel }: { active: boolean; loading
   )
 }
 
+function BotPauseExemptTagsEditor() {
+  const [tags, setTags] = useState<string[]>([])
+  const [loading, setLoading] = useState(true)
+  const [input, setInput] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    fetch('/api/settings')
+      .then(res => res.json())
+      .then(data => {
+        if (active && Array.isArray(data?.botPauseExemptTags)) setTags(data.botPauseExemptTags)
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [])
+
+  const salvar = useCallback(async (next: string[]): Promise<boolean> => {
+    setSaving(true)
+    setError('')
+    const previous = tags
+    setTags(next)
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ botPauseExemptTags: next }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) {
+        setTags(previous)
+        setError(data?.error || 'Não deu pra salvar.')
+        return false
+      }
+      if (Array.isArray(data?.botPauseExemptTags)) setTags(data.botPauseExemptTags)
+      return true
+    } catch {
+      setTags(previous)
+      setError('Não deu pra salvar.')
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }, [tags])
+
+  const adicionar = useCallback(async () => {
+    const valor = input.trim().toLowerCase()
+    if (!valor || tags.includes(valor)) { setInput(''); return }
+    const ok = await salvar([...tags, valor])
+    if (ok) setInput('')
+  }, [input, tags, salvar])
+
+  const remover = useCallback((tag: string) => {
+    salvar(tags.filter(t => t !== tag))
+  }, [tags, salvar])
+
+  return (
+    <div className="space-y-3">
+      <div>
+        <h3 className="text-body font-semibold text-fg">Tags de exceção da pausa</h3>
+        <p className="text-micro text-fg-subtle mt-0.5 max-w-[var(--w-form)]">
+          Lead com uma dessas tags continua recebendo o bot normalmente mesmo com a empresa (ou o canal) pausada. Não afeta pausa individual feita por atendente, opt-out nem leads já pausados antes de a tag existir.
+        </p>
+      </div>
+
+      {loading ? (
+        <p className="text-micro text-fg-subtle">Carregando…</p>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2">
+            {tags.length === 0 && <p className="text-micro text-fg-subtle">Nenhuma tag de exceção cadastrada.</p>}
+            {tags.map(tag => (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-1.5 rounded-full border border-line-default bg-surface-inset px-3 py-1 text-micro font-medium text-fg"
+              >
+                {tag}
+                <button
+                  type="button"
+                  onClick={() => remover(tag)}
+                  disabled={saving}
+                  className="focus-ring rounded-full text-fg-subtle hover:text-st-negativo"
+                  aria-label={`Remover tag ${tag}`}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 max-w-[var(--w-form)]">
+            <Input
+              value={input}
+              onChange={e => setInput(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); adicionar() } }}
+              placeholder="Ex.: vip, mineracao-autonomia"
+              className="bg-surface-inset border-line-subtle"
+              disabled={saving}
+            />
+            <Button onClick={adicionar} disabled={saving || !input.trim()} variant="outline" className="h-9 border-line-default shrink-0">
+              Adicionar
+            </Button>
+          </div>
+          {error && <p className="text-micro text-st-negativo">{error}</p>}
+        </>
+      )}
+    </div>
+  )
+}
+
 function PausarTudoSection({ slug }: { slug: string }) {
   const [counts, setCounts] = useState<PauseAllCounts | null>(null)
   const [channelCounts, setChannelCounts] = useState<Record<string, ChannelCounts> | null>(null)
@@ -836,6 +948,10 @@ function PausarTudoSection({ slug }: { slug: string }) {
           </Button>
         </div>
       </div>
+
+      <Separator className="bg-line-subtle my-2" />
+
+      <BotPauseExemptTagsEditor />
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent>

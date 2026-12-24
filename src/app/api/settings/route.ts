@@ -12,6 +12,8 @@ import { isInstagramInboxPlacement } from '@/lib/instagram-inbox-placement'
 import { homeLayoutFromRow, isHomeLayout } from '@/lib/dashboard/home-layout'
 import { experienceFromRow, isExperience } from '@/lib/dashboard/experience'
 import { parseNotificationEmail } from '@/lib/notification-email'
+import { normalizeTag, MAX_TAG_LENGTH } from '@/lib/lead-tags'
+import { isOptOutTag } from '@/lib/opt-out-tag'
 
 async function canManageCompanyIntegrations(): Promise<boolean> {
   const user = await getCurrentUser()
@@ -95,6 +97,8 @@ const WRITABLE_SETTING_FIELDS = [
   ['homeLayout', 'present'],
   // Modo CRM: 'crm' | null (SAC completo). Validada em PUT; só admin grava (campo administrativo).
   ['experience', 'present'],
+  // Tags de exceção da pausa do bot: lead com uma dessas tags continua recebendo o bot mesmo com a empresa pausada. Validada em PUT; só admin grava.
+  ['botPauseExemptTags', 'present'],
 ] as const
 
 function buildWritableSettingsFields(body: Record<string, unknown>): Record<string, unknown> {
@@ -137,6 +141,7 @@ export async function GET(): Promise<NextResponse> {
       sacFollowupStageIds: [],
       homeLayout: null,
       experience: null,
+      botPauseExemptTags: [],
       hotmartEnabled: true,
       hotmartWebhookToken: '',
       hotmartClientId: '',
@@ -228,6 +233,15 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
       const validStages = await getCompanyPipelineStageIds(company.id)
       if (ids.some((id) => !validStages.includes(id))) throw new SacInputError('Uma etapa não existe no CRM desta empresa.')
       body.sacFollowupStageIds = [...new Set(ids)]
+    }
+    if (body.botPauseExemptTags !== undefined) {
+      const tags = body.botPauseExemptTags
+      if (!Array.isArray(tags) || tags.some((t) => typeof t !== 'string')) throw new SacInputError('Tags de exceção inválidas.')
+      // Checa o tamanho do valor cru: normalizeTag já corta em MAX_TAG_LENGTH, então checar depois nunca dispara.
+      if (tags.some((t) => t.trim().length > MAX_TAG_LENGTH)) throw new SacInputError('Uma tag de exceção é longa demais.')
+      const normalized = tags.map((t) => normalizeTag(t)).filter((t) => t.length > 0)
+      if (normalized.some((t) => isOptOutTag(t))) throw new SacInputError('Tag de opt-out não pode virar tag de exceção da pausa.')
+      body.botPauseExemptTags = [...new Set(normalized)]
     }
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : 'Configuração inválida.' }, { status: 400 })
