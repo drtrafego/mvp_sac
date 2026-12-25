@@ -76,14 +76,21 @@ const BOT_POR_SLUG: Record<string, Bot> = {
   fanini: 'bela',
 }
 export const AUTONOMIA_OPENING_ONLY_AGENT_KEY = 'autonomia-abertura-unica'
-export const AUTONOMIA_OPENING_MESSAGE = 'Olá, tudo bem? Meu nome é Gastão e sou CEO da AutonomIA. Vi que você quer entender melhor como a automação pode ajudar sua operação. O que você gostaria de automatizar primeiro?'
+export const AUTONOMIA_OPENING_MESSAGE = 'Oi, tudo bem? Aqui é da AutonomIA. Recebi a sua mensagem. Qual é o seu negócio?'
 
 // Pedido do Gastão por áudio (24/12/2026): a primeira resposta não pode ser
 // sempre o mesmo texto fixo pra qualquer pessoa — tem que "conversar" com a
 // frase pronta que a pessoa manda pelo botão do anúncio (CTWA), reconhecendo
-// o pedido dela (diagnóstico, como funciona, valor) e já perguntando o nicho
-// e o que ela quer automatizar. Mensagem que não bate com nenhum padrão
-// conhecido continua recebendo a abertura genérica de sempre (fallback).
+// o pedido dela (diagnóstico, como funciona, valor) e já perguntando sobre o
+// negócio dela. Mensagem que não bate com nenhum padrão conhecido continua
+// recebendo a abertura genérica de sempre (fallback).
+//
+// Tom trocado por pedido urgente do Gastão (25/12/2026, via Luana, áudio
+// 35357): a primeira versão soava "muito vendedora". Novo tom: diz quem é,
+// reconhece o pedido, faz UMA pergunta simples sobre o negócio, sem empurrar
+// venda, sem pergunta de vendedor ("o que você quer automatizar primeiro?")
+// e sem prometer nada. "Diagnóstico gratuito" só continua no texto do
+// diagnóstico.
 function normalizarAberturaAutonomia(texto: string): string {
   return texto
     .normalize('NFD')
@@ -94,13 +101,13 @@ function normalizarAberturaAutonomia(texto: string): string {
 export function pickAutonomiaOpeningMessage(leadText: string): string {
   const texto = normalizarAberturaAutonomia(leadText || '')
   if (texto.includes('diagnostico')) {
-    return 'Olá, tudo bem? Meu nome é Gastão e sou CEO da AutonomIA. Para fazer o seu diagnóstico gratuito, preciso entender duas coisas: qual é o seu nicho e que tipo de solução você está buscando automatizar?'
+    return 'Oi, tudo bem? Aqui é da AutonomIA. Para fazer o seu diagnóstico gratuito, qual é o seu negócio?'
   }
   if (texto.includes('como funciona')) {
-    return 'Olá, tudo bem? Meu nome é Gastão e sou CEO da AutonomIA. A gente coloca um assistente de IA pra conversar com quem chega no seu WhatsApp ou Instagram, qualificar o lead, tirar dúvida comum e marcar agendamento sozinho. Pra te explicar certinho como ficaria no seu caso, qual é o seu nicho e o que você mais quer automatizar primeiro?'
+    return 'Oi, tudo bem? Aqui é da AutonomIA. A gente coloca um assistente de IA para atender no WhatsApp e no Instagram: responde dúvida comum, organiza o contato e agenda. Para te explicar no seu caso, qual é o seu negócio?'
   }
   if (/\bvalor\b/.test(texto) || /\bpreco\b/.test(texto) || texto.includes('quanto custa')) {
-    return 'Olá, tudo bem? Meu nome é Gastão e sou CEO da AutonomIA. Para eu te passar o valor certo, preciso saber: qual é o seu nicho e que tipo de automação você precisa (atendimento, agendamento, cobrança)?'
+    return 'Oi, tudo bem? Aqui é da AutonomIA. O valor depende do que você precisa, pra eu te passar certo. Qual é o seu negócio?'
   }
   return AUTONOMIA_OPENING_MESSAGE
 }
@@ -272,6 +279,14 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       const current = rows[currentIndex]
       const delivery = emailDelivery(lead, current)
       const previous = rows.slice(currentIndex + 1).reverse()
+      // Calculado uma vez só e reaproveitado pelos dois fluxos (abertura única
+      // e IA completa): pedido da Luana/Gastão (25/12/2026) — a Nina não pode
+      // "conversar" com o robô de recepção de outra empresa (menu numerado,
+      // "digite 1", resposta automática de ausência) tratando a réplica
+      // automática dele como interesse humano. Antes só rodava no fluxo normal,
+      // abaixo; a abertura única (lead de anúncio) não tinha nenhuma checagem.
+      const chronology = [...previous, current].map(row => ({ role: row.direction === 'inbound' ? 'lead' as const : 'bot' as const, text: textOf(row), createdAt: row.createdAt }))
+      const detection = deps.detectBot(chronology)
 
       // Modo comercial pedido pelo Gastão: a AutonomIA envia uma única
       // apresentação quando chega a PRIMEIRA mensagem de um lead novo e para.
@@ -294,6 +309,11 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       const isAdTrackedLead = lead.trackingSource === 'meta_ads'
       if (config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY && isAdTrackedLead && !openingExemption) {
         if (lead.channel !== 'whatsapp') return
+        if (detection.bot) {
+          await deps.pauseIfUnchanged(lead, version, 'Anti-loop (bot do outro lado detectado)')
+          await audit({ type: 'autonomia_opening_skipped_bot_detected', referenceId: String(current.id) })
+          return
+        }
         const requestId = `autonomia-opening:v1:${lead.companyId}:${lead.id}`
         const existing = await deps.readIntent(lead.companyId, requestId)
         const pauseAfterAccepted = async () => {
@@ -376,8 +396,6 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
         })
         return
       }
-      const chronology = [...previous, current].map(row => ({ role: row.direction === 'inbound' ? 'lead' as const : 'bot' as const, text: textOf(row), createdAt: row.createdAt }))
-      const detection = deps.detectBot(chronology)
       if (detection.bot) {
         await deps.pauseIfUnchanged(lead, version, 'Anti-loop (bot do outro lado detectado)')
         return

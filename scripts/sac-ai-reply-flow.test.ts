@@ -128,9 +128,9 @@ test('AutonomIA em abertura única envia a mensagem fixa uma vez, não chama IA 
 
 test('pickAutonomiaOpeningMessage escolhe a resposta certa por palavra-chave', () => {
   assert.match(pickAutonomiaOpeningMessage('Quero o diagnóstico gratuito'), /diagnóstico gratuito/)
-  assert.match(pickAutonomiaOpeningMessage('Quero saber como funciona'), /qualificar o lead/)
-  assert.match(pickAutonomiaOpeningMessage('Quero saber o valor'), /valor certo/)
-  assert.match(pickAutonomiaOpeningMessage('Quanto custa?'), /valor certo/)
+  assert.match(pickAutonomiaOpeningMessage('Quero saber como funciona'), /atender no WhatsApp e no Instagram/)
+  assert.match(pickAutonomiaOpeningMessage('Quero saber o valor'), /valor depende/)
+  assert.match(pickAutonomiaOpeningMessage('Quanto custa?'), /valor depende/)
 
   assert.equal(pickAutonomiaOpeningMessage('Quero marcar'), AUTONOMIA_OPENING_MESSAGE)
   assert.equal(pickAutonomiaOpeningMessage(''), AUTONOMIA_OPENING_MESSAGE)
@@ -208,6 +208,52 @@ test('AutonomIA em abertura única: lead que NÃO é de anúncio (mineração) c
   assert.equal(f.counts().generateCount, 1, 'mineração chama a IA de verdade, não a abertura fixa')
   assert.notEqual(f.intent()?.content, AUTONOMIA_OPENING_MESSAGE)
   assert.equal(f.lead().botPaused, false, 'mineração não pausa sozinha depois de 1 mensagem')
+})
+
+test('AutonomIA em abertura única não responde ao robô de recepção de outra empresa (pausa sem mandar a abertura)', async () => {
+  const f = fixture()
+  f.setTrackingSource('meta_ads')
+  f.deps.readConfig = async () => ({
+    companyId: 7,
+    aiSystemPrompt: 'gate',
+    aiAgentKey: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+  }) as Awaited<ReturnType<AiReplyDependencies['readConfig']>>
+  f.deps.hasOtherConversationMessage = async () => false
+  f.deps.detectBot = () => ({ bot: true, sinais: ['menu numerado'], pontos: 10, msgsLead: 1 })
+
+  await generateAndSendAiReply(20, f.deps)
+
+  assert.deepEqual(f.counts(), { generateCount: 0, actionCount: 0, sendCount: 0, transportCount: 0, releaseCount: 1 })
+  assert.equal(f.lead().botPaused, true)
+  assert.equal(f.lead().botPausedBy, 'Anti-loop (bot do outro lado detectado)')
+  assert.deepEqual(f.audit().map(event => event.type), ['autonomia_opening_skipped_bot_detected'])
+})
+
+test('AutonomIA em abertura única: detectBot roda antes do retry de um envio anterior que falhou (decisão intencional, QA 25/12)', async () => {
+  const f = fixture()
+  f.setTrackingSource('meta_ads')
+  f.deps.readConfig = async () => ({
+    companyId: 7,
+    aiSystemPrompt: 'gate',
+    aiAgentKey: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+  }) as Awaited<ReturnType<AiReplyDependencies['readConfig']>>
+  f.deps.hasOtherConversationMessage = async () => false
+  f.deps.readIntent = async () => ({
+    id: 300,
+    companyId: 7,
+    leadId: 20,
+    content: AUTONOMIA_OPENING_MESSAGE,
+    clientRequestId: 'autonomia-opening:v1:7:20',
+    sendState: 'failed',
+  }) as Awaited<ReturnType<AiReplyDependencies['readIntent']>>
+  f.deps.detectBot = () => ({ bot: true, sinais: ['repetiu_literal'], pontos: 10, msgsLead: 3 })
+
+  await generateAndSendAiReply(20, f.deps)
+
+  assert.deepEqual(f.counts(), { generateCount: 0, actionCount: 0, sendCount: 0, transportCount: 0, releaseCount: 1 }, 'bot detectado pausa sem tentar reenviar o intent que falhou')
+  assert.equal(f.lead().botPaused, true)
+  assert.equal(f.lead().botPausedBy, 'Anti-loop (bot do outro lado detectado)')
+  assert.deepEqual(f.audit().map(event => event.type), ['autonomia_opening_skipped_bot_detected'])
 })
 
 test('chave de pausa da empresa ligada: não gera, não executa ação e não envia, mesmo com o lead despausado', async () => {
