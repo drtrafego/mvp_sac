@@ -68,7 +68,11 @@ async function resolveImportedLeadUpsertPhone(companyId: number, inboundPhone: s
       .from(recoveryLeads)
       .where(and(
         eq(recoveryLeads.companyId, companyId),
-        sql`${recoveryLeads.platform} in ('instagram', 'sac', 'hermes', 'import_planilha')`,
+        // Achado real 26/12/2026 (Gastão, lead "Thauan Maia de Moraes"): disparo de
+        // mineração/outreach (api_outbound) grava platform NULL/'', fora da lista
+        // original — por isso a resposta automática do mesmo número sem o nono
+        // dígito nunca batia aqui e virava um lead/conversa nova, desvinculada.
+        sql`(${recoveryLeads.platform} in ('instagram', 'sac', 'hermes', 'import_planilha') or ${recoveryLeads.platform} is null or ${recoveryLeads.platform} = '')`,
         inArray(recoveryLeads.phone, [inboundPhone, ...alternatives]),
       ))
 
@@ -82,6 +86,7 @@ async function resolveImportedLeadUpsertPhone(companyId: number, inboundPhone: s
     if (candidate.channel && candidate.channel !== 'whatsapp') return inboundPhone
     if (candidate.platform === 'import_planilha' ||
         candidate.metaLeadgenId ||
+        (!candidate.platform && candidate.eventType === 'api_outbound') ||
         (candidate.platform === 'sac' && candidate.eventType === 'meta_lead_ads')) return candidate.phone
 
     return inboundPhone

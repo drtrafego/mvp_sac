@@ -1319,8 +1319,10 @@ export function ChatWindow({
           <summary className="focus-ring flex min-h-11 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 text-micro text-fg-muted">
             <ChevronDown size={15} className="studio-details-chevron shrink-0" />
             <span className="mr-auto font-semibold">Dados da conversa</span>
+            {/* 26/12/2026 (Gastão): visível também no mobile — ele precisa saber de
+                qual anúncio a pessoa veio pra conversar melhor com ela. */}
             {adSummary && (
-              <span data-testid="lead-ad-summary" title={adSummary} className="hidden max-w-[240px] items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-700 dark:text-amber-300 sm:inline-flex">
+              <span data-testid="lead-ad-summary" title={adSummary} className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
                 <Megaphone size={12} className="shrink-0" />
                 <span className="truncate">Anúncio: {adSummary}</span>
               </span>

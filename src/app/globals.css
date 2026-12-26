@@ -930,7 +930,12 @@ html:not(.dark) {
 .studio-chat-details { max-height: max(44px, 32dvh); }
 .studio-chat-details summary::-webkit-details-marker { display: none; }
 .studio-chat-details[open] .studio-details-chevron { transform: rotate(180deg); }
-.studio-chat-details .studio-meta-window { display: flex; flex-wrap: wrap; }
+/* 26/12/2026 (Gastão): removida a regra que forçava display:flex no banner
+   grande (MetaWindowBanner) dentro do painel "Dados da conversa" em telas
+   estreitas — ele duplicava a mesma informação do selo compacto
+   (MetaWindowBadge) que já fica no cabeçalho do painel. Sem este override,
+   o próprio "hidden md:flex" do componente volta a valer: banner grande só
+   aparece em telas md+ (desktop), onde não há duplicidade. */
 .studio-chat-thread { padding: 12px clamp(12px, 2vw, 32px); background-color:var(--surface-base); background-image:radial-gradient(var(--line-subtle) .8px,transparent .8px); background-size:20px 20px; }
 .studio-message { margin-block:12px; }
 .studio-message-bubble { padding:14px 18px; border-radius:18px; box-shadow:0 3px 10px #00000004; }

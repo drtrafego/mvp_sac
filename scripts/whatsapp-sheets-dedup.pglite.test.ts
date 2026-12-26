@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { after, before, beforeEach, describe, mock, test } from 'node:test'
 import { NextRequest, NextResponse } from 'next/server'
-import { eq, type SQLWrapper } from 'drizzle-orm'
+import { and, eq, type SQLWrapper } from 'drizzle-orm'
 import * as schema from '../src/lib/db/schema'
 import { brazilianMobilePhoneAlternatives } from '../src/lib/whatsapp/sheet-lead-phone'
 import { createSacTestDatabase } from './sac-test-pglite'
@@ -541,6 +541,55 @@ describe('Deduplicação planilha → WhatsApp (Opção B — recorte estreito 1
     const literalIg = await fixture.db.select().from(schema.recoveryLeads)
       .where(eq(schema.recoveryLeads.phone, '551198004444'))
     assert.equal(literalIg.length, 1, 'import_planilha com channel != whatsapp não reconcilia')
+  })
+
+  test('lead de mineração (platform NULL, api_outbound) reconcilia resposta automática sem o 9º dígito, mas fica conservador quando dois candidatos exatos empatam', async () => {
+    // Caso real 26/12/2026 (Thauan Maia de Moraes): resposta automática de um número
+    // sem o 9º dígito deve casar com o lead de disparo de mineração (platform NULL,
+    // event_type api_outbound), não virar um lead/conversa nova e desvinculada.
+    await fixture.db.insert(schema.recoveryLeads).values({
+      companyId: COMPANY_1,
+      phone: '5511998005555',
+      platform: null,
+      channel: 'whatsapp',
+      eventType: 'api_outbound',
+      status: 'pending',
+    })
+
+    const resReply = await POST(metaWebhookRequest({ from: '551198005555', body: 'Resposta automática: fora do escritório' }))
+    assert.equal(resReply.status, 200)
+
+    const literalLeads = await fixture.db.select().from(schema.recoveryLeads)
+      .where(eq(schema.recoveryLeads.phone, '551198005555'))
+    assert.equal(literalLeads.length, 0, 'não deve nascer lead novo com a grafia literal (sem o 9) quando reconcilia com o de mineração')
+
+    const sacLeadFromReply = await fixture.db.select().from(schema.recoveryLeads)
+      .where(and(eq(schema.recoveryLeads.phone, '5511998005555'), eq(schema.recoveryLeads.platform, 'sac')))
+    assert.equal(sacLeadFromReply.length, 1, 'a conversa nova deve nascer na grafia do lead de mineração (com o 9), não na grafia literal do inbound')
+
+    const msgs = await fixture.db.select().from(schema.whatsappMessages)
+      .where(eq(schema.whatsappMessages.leadId, sacLeadFromReply[0].id))
+    const matched = msgs.find(m => m.content === 'Resposta automática: fora do escritório')
+    assert.ok(matched, 'mensagem deve ficar vinculada à conversa reconciliada com o lead de mineração')
+
+    // Ambiguidade (risco apontado na revisão): dois leads já cadastrados com o MESMO
+    // telefone exato (duplicidade de dado pré-existente), um de mineração e outro
+    // elegível para merge. Reconciliar automaticamente aqui poderia juntar duas
+    // pessoas diferentes por engano — o comportamento certo é NÃO mesclar.
+    const DUP_PHONE = '5511998006666'
+    await fixture.db.insert(schema.recoveryLeads).values([
+      { companyId: COMPANY_1, phone: DUP_PHONE, platform: null, channel: 'whatsapp', eventType: 'api_outbound', status: 'pending' },
+      { companyId: COMPANY_1, phone: DUP_PHONE, platform: 'import_planilha', channel: 'whatsapp', eventType: 'lead_form_submitted', status: 'pending' },
+    ])
+
+    const resAmbiguous = await POST(metaWebhookRequest({ from: '551198006666', body: 'Mensagem com telefone ambíguo' }))
+    assert.equal(resAmbiguous.status, 200)
+    const sacLeadAmbiguous = await fixture.db.select().from(schema.recoveryLeads)
+      .where(and(eq(schema.recoveryLeads.companyId, COMPANY_1), eq(schema.recoveryLeads.platform, 'sac'), eq(schema.recoveryLeads.phone, '551198006666')))
+    assert.equal(sacLeadAmbiguous.length, 1, 'com dois candidatos exatos empatando, deve criar conversa separada na grafia literal do inbound (sem mesclar com nenhum dos dois)')
+    const mergedIntoDup = await fixture.db.select().from(schema.recoveryLeads)
+      .where(and(eq(schema.recoveryLeads.companyId, COMPANY_1), eq(schema.recoveryLeads.phone, DUP_PHONE), eq(schema.recoveryLeads.platform, 'sac')))
+    assert.equal(mergedIntoDup.length, 0, 'não deve ter mesclado a mensagem ambígua em nenhum dos dois leads candidatos')
   })
 
   test('empresa sem planilha cria lead com a grafia da mensagem (sem 9 extra) e não reconcilia SAC sem planilha', async () => {
