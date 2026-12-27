@@ -169,17 +169,17 @@ async function atualizarStatusChamada(id: number, status: string): Promise<void>
 }
 
 /**
- * Origem do anúncio (Meta Ads) do lead, para a "linha ORIGEM" que o receiver.py
- * monta pro prompt (contexto_origem_nina). Mesmos nomes de campo do
- * origem_lead.json antigo (anuncio_id, titulo, texto, ctwa_clid), pra ela
- * poder reaproveitar o parser de lá. titulo aqui é o NOME INTERNO do anúncio
- * (recovery_leads.ad_name, ex. "IMG financeiro quadro branco 22/12"), não o
- * headline/corpo real mostrado ao lead — o SAC não guarda isso hoje.
+ * Origem do anúncio (Meta Ads) do lead. Contrato real da ponte (confirmado
+ * pela Luana, 27/12/2026): a rota /interno/gerar-resposta já aceita um campo
+ * `referral` cru e o receiver.py monta a linha ORIGEM com ele (guarda_origem,
+ * nunca sobrescreve) — não precisa de campo novo nenhum do lado dela.
+ * source_id é obrigatório (sem ele não manda referral nenhum); cada string
+ * tem o limite dela (source_id até 100, as demais até 500) pro lado de lá.
  */
-export type OrigemAnuncio = {
-  anuncioId?: string
-  titulo?: string
-  texto?: string
+export type Referral = {
+  sourceId: string
+  headline?: string
+  body?: string
   ctwaClid?: string
 }
 
@@ -192,9 +192,13 @@ export type BridgeRequestOptions = {
   agendamentoAtual?: Record<string, unknown> | null
   audioMediaId?: string
   phoneNumberId?: string
-  origemAnuncio?: OrigemAnuncio
+  referral?: Referral
   /** Ask the bridge only for the audio transcript; never generate/send a reply. */
   transcribeOnly?: boolean
+}
+
+function truncar(valor: string | undefined, max: number): string | undefined {
+  return valor ? valor.slice(0, max) : undefined
 }
 
 /** Pure payload boundary for the Luana bridge contract. */
@@ -209,12 +213,13 @@ export function buildBridgeRequestBody(opts: BridgeRequestOptions) {
     ...(opts.audioMediaId ? { audio_media_id: opts.audioMediaId } : {}),
     ...(opts.phoneNumberId ? { phone_number_id: opts.phoneNumberId } : {}),
     ...(opts.transcribeOnly ? { transcribe_only: true } : {}),
-    ...(opts.origemAnuncio ? {
-      origem_anuncio: {
-        anuncio_id: opts.origemAnuncio.anuncioId || undefined,
-        titulo: opts.origemAnuncio.titulo || undefined,
-        texto: opts.origemAnuncio.texto || undefined,
-        ctwa_clid: opts.origemAnuncio.ctwaClid || undefined,
+    ...(opts.referral?.sourceId ? {
+      referral: {
+        source_type: 'ad',
+        source_id: truncar(opts.referral.sourceId, 100),
+        headline: truncar(opts.referral.headline, 500),
+        body: truncar(opts.referral.body, 500),
+        ctwa_clid: truncar(opts.referral.ctwaClid, 500),
       },
     } : {}),
   }

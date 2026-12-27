@@ -1,5 +1,5 @@
 import type { recoveryLeads, settings, companies, whatsappMessages } from '@/lib/db/schema'
-import type { gerarResposta, Bot, HistoricoTurno, OrigemAnuncio } from './ai-bridge'
+import type { gerarResposta, Bot, HistoricoTurno, Referral } from './ai-bridge'
 import type { executarAcaoDetectada, AiScheduleState } from './agenda-actions'
 import type { detectarBotDoOutroLado } from './bot-detector'
 import type { sendOutboundForLead } from '@/lib/outbound-send'
@@ -479,14 +479,16 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       // que pode ser genérico tipo "quero saber como funciona"). Só na
       // mensagem de abertura de verdade (nunca em turno seguinte, pra não
       // repetir contexto desnecessário) e só com adLeadGoesFullAi ligado.
+      // Contrato real confirmado pela Luana: a ponte já aceita `referral` cru
+      // (source_id obrigatório), sem precisar de campo novo do lado dela.
       const isAdLeadOpeningTurn = adLeadGoesFullAi && !!deps.hasOtherConversationMessage
         && !(await deps.hasOtherConversationMessage(lead.companyId, lead.id, current.id))
-      let origemAnuncio: OrigemAnuncio | undefined
-      if (isAdLeadOpeningTurn && (lead.adName || lead.metaAdId)) {
-        origemAnuncio = {
-          anuncioId: lead.metaAdId || undefined,
-          titulo: lead.adName || undefined,
-          texto: lead.adsetName || undefined,
+      let referral: Referral | undefined
+      if (isAdLeadOpeningTurn && lead.metaAdId) {
+        referral = {
+          sourceId: lead.metaAdId,
+          headline: lead.adName || undefined,
+          body: lead.adsetName || undefined,
           ctwaClid: lead.ctwaClid || undefined,
         }
       }
@@ -499,7 +501,7 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
         waId: lead.phone,
         agendamentoAtual: currentFunnelState ? (currentFunnelState as unknown as Record<string, unknown>) : Object.keys(state).length ? state : null,
         ...(audioMediaId ? { audioMediaId, phoneNumberId: config.metaPhoneNumberId || undefined } : {}),
-        ...(origemAnuncio ? { origemAnuncio } : {}),
+        ...(referral ? { referral } : {}),
       })
       await audit({
         type: 'ai_reply_interpreted',

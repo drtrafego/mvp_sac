@@ -103,11 +103,11 @@ test('chave ligada: lead de anúncio recebe a abertura gerada pela IA (não a fi
   assert.equal(f.lead().botPaused, false, 'não pode pausar depois da abertura gerada')
 
   const sent = f.lastGenerateOpts()
-  assert.ok(sent?.origemAnuncio, 'precisa mandar origemAnuncio pro bridge na abertura')
-  assert.equal(sent?.origemAnuncio?.anuncioId, '120212345678901234')
-  assert.equal(sent?.origemAnuncio?.titulo, 'IMG financeiro quadro branco 22/12')
-  assert.equal(sent?.origemAnuncio?.texto, '[WHATSAPP] [BR] [29-54] [PEQUENOS EMPRESARIOS] 22/12')
-  assert.equal(sent?.origemAnuncio?.ctwaClid, 'ARTesteClid123')
+  assert.ok(sent?.referral, 'precisa mandar referral pro bridge na abertura (contrato real confirmado pela Luana)')
+  assert.equal(sent?.referral?.sourceId, '120212345678901234')
+  assert.equal(sent?.referral?.headline, 'IMG financeiro quadro branco 22/12')
+  assert.equal(sent?.referral?.body, '[WHATSAPP] [BR] [29-54] [PEQUENOS EMPRESARIOS] 22/12')
+  assert.equal(sent?.referral?.ctwaClid, 'ARTesteClid123')
 })
 
 test('chave ligada: turno seguinte do mesmo lead de anúncio não repete o contexto do anúncio', async () => {
@@ -116,7 +116,24 @@ test('chave ligada: turno seguinte do mesmo lead de anúncio não repete o conte
   await generateAndSendAiReply(20, f.deps)
 
   assert.equal(f.counts().generateCount, 1)
-  assert.equal(f.lastGenerateOpts()?.origemAnuncio, undefined, 'turno seguinte não deve levar origemAnuncio')
+  assert.equal(f.lastGenerateOpts()?.referral, undefined, 'turno seguinte não deve levar referral')
+})
+
+test('chave ligada: lead de post impulsionado (ad_name sem meta_ad_id) abre normal, mas sem referral — contrato exige source_id', async () => {
+  // Achado do qa (27/12/2026): esse contrato (referral com source_id
+  // obrigatório) é mais estreito que o campo antigo que eu tinha inventado
+  // (que aceitava nome OU id). Lead de post impulsionado (click-to-whatsapp
+  // via publicação, não anúncio puro) chega com ad_name preenchido e
+  // meta_ad_id nulo (ver src/lib/whatsapp/ad-referral.ts). Decisão registrada
+  // aqui: sem meta_ad_id não dá pra satisfazer o contrato da Luana (source_id
+  // obrigatório), então esse lead abre pela IA normalmente, só sem o
+  // referral — não é regressão, é o contrato real.
+  const f = fixture()
+  f.deps.readLead = async () => ({ ...f.lead(), metaAdId: null })
+  await generateAndSendAiReply(20, f.deps)
+
+  assert.equal(f.counts().generateCount, 1, 'mesmo sem meta_ad_id, o lead de anúncio ainda abre pela IA')
+  assert.equal(f.lastGenerateOpts()?.referral, undefined, 'sem meta_ad_id não há como montar o referral (source_id obrigatório)')
 })
 
 test('chave ligada: Instagram de lead de anúncio não é bloqueado pelo portão de mineração', async () => {
