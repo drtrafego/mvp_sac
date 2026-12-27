@@ -232,6 +232,35 @@ test('executarAcaoDetectada: realiza agendamento com sucesso quando horário bat
   assert.equal(res.textoVisivel, 'Reunião marcada para amanhã às 10:30!')
 })
 
+test('executarAcaoDetectada (book): falha de infra na consulta de agenda não pode dizer "horário ocupado" (achado real, lead 96262, 27/12/2026)', async () => {
+  const fakeNow = new Date('2026-12-27T15:00:00-03:00')
+  const mockBuscarSlots = async (): Promise<SlotsResultado> => {
+    throw new Error('502 Bad Gateway: <html>...')
+  }
+
+  const acao: AcaoDetectada = {
+    tipo: 'book',
+    nome: 'Lead Teste',
+    email: 'lead@teste.com',
+    start: '2026-12-28T13:30:00-03:00',
+    end: '2026-12-28T14:00:00-03:00',
+  }
+
+  const res = await executarAcaoDetectada(
+    {
+      acao,
+      textoVisivel: 'Fechado às 13:30!',
+      telefone: '5511999998888',
+      nomeContato: 'Lead Teste',
+      state: {},
+    },
+    { buscarSlotsFn: mockBuscarSlots as any, now: () => fakeNow }
+  )
+
+  assert.ok(!/ocupad|acabou de sair/i.test(res.textoVisivel), `texto não pode afirmar horário ocupado: "${res.textoVisivel}"`)
+  assert.ok(!res.novoState.eventId, 'nenhum evento deve ter sido criado')
+})
+
 test('executarAcaoDetectada: impede remarcação (reschedule) para horário fora dos slots livres', async () => {
   const fakeNow = new Date('2026-09-25T09:00:00-03:00')
   let remarcou = false

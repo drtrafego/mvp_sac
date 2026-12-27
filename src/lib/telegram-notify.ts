@@ -47,6 +47,19 @@ export async function notifyGastaoNovoLeadAutonomia(lead: { name: string | null;
  * (CRITERIO), pra decidir ali e aqui exatamente o mesmo conjunto de leads.
  * Mudou num lugar, muda no outro.
  */
+/**
+ * Pedido do Gastão em 27/12/2026 (via Luana, depois do incidente do lead
+ * 96262: nginx do Hermes com IP de container desatualizado derrubou a
+ * checagem de agenda e a Nina disse "esse horário acabou de sair" pra um
+ * horário livre): quando a consulta real de horários falha de verdade (502,
+ * JSON inválido, API fora do ar), avisar na hora, não só logar.
+ */
+export async function notifyGastaoAgendaIndisponivel(opts: { telefone: string; motivo: string }): Promise<void> {
+  await sendTelegramToGastao(
+    `Agenda da Nina fora do ar: não deu pra confirmar horário pro lead ...${opts.telefone.slice(-4)} (motivo: ${opts.motivo}). Confira hermes.casaldotrafego.com/autonomia/agenda/slots.`,
+  )
+}
+
 export function isLeadFromMetaCampaign(lead: {
   trackingSource: string | null
   metaCampaignId: string | null

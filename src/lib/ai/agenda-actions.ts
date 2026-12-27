@@ -22,6 +22,7 @@ import {
   type SlotsResultado,
 } from '@/lib/agenda-autonomia'
 import { pareceFechamento, textoDeRecusa, textoPedeDados } from './security-filters'
+import { notifyGastaoAgendaIndisponivel } from '@/lib/telegram-notify'
 import type { AcaoDetectada } from './ai-bridge'
 
 export type AiScheduleState = {
@@ -142,14 +143,17 @@ export async function validarSlotRealLivre(
       `[Agenda Actions] Falha ao consultar slots livres reais na API de agenda (data=${targetDateStr}, tel=${telMask}):`,
       err
     )
+    void notifyGastaoAgendaIndisponivel({ telefone: opts.telefone, motivo: 'agenda_indisponivel' }).catch(() => {})
     return { valido: false, motivo: 'agenda_indisponivel' }
   }
 
   if (!slotsRes.ok || !Array.isArray(slotsRes.horarios)) {
+    const motivo = slotsRes.erro || 'agenda_indisponivel'
     console.error(
       `[Agenda Actions] Resposta de erro ao consultar slots livres (data=${targetDateStr}, tel=${telMask}): ${slotsRes.erro || slotsRes.detalhe}`
     )
-    return { valido: false, motivo: slotsRes.erro || 'agenda_indisponivel' }
+    void notifyGastaoAgendaIndisponivel({ telefone: opts.telefone, motivo }).catch(() => {})
+    return { valido: false, motivo }
   }
 
   const match = slotsRes.horarios.some((slot) => {
@@ -243,11 +247,14 @@ export async function executarAcaoDetectada(
     // realmente existe na lista de horários livres da agenda
     const validacao = await validarSlotRealLivre({ start, end, telefone }, deps)
     if (!validacao.valido) {
-      // Limpa horários pendentes inválidos para não poluir o state
+      // Limpa horários pendentes inválidos para não poluir o state. O motivo
+      // real da ponte (`validarSlotRealLivre`) segue direto pro texto: só
+      // 'horario_ocupado' de verdade pode dizer "esse horário acabou de sair
+      // da agenda" (achado real, 27/12/2026 — falha de infra na consulta
+      // virava esse mesmo texto, afirmando conflito que não existia).
       const { pendingStart: _ps, pendingEnd: _pe, ...stateLimpo } = state
-      const erroCode = validacao.motivo === 'horario_no_passado' ? 'horario_no_passado' : 'horario_ocupado'
       return {
-        textoVisivel: textoDeRecusa(erroCode),
+        textoVisivel: textoDeRecusa(validacao.motivo),
         novoState: stateLimpo,
       }
     }

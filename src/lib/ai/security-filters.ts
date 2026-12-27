@@ -44,6 +44,10 @@ export function textoDeRecusa(erro?: string | null): string {
     case 'email_obrigatorio':
       return 'Pra eu marcar e te enviar o convite do Google Meet, me passa por favor o seu e-mail.'
     default:
-      return 'Deu um problema aqui pra gravar na agenda agora. Me confirma esse horário mais uma vez que eu registro e te aviso.'
+      // Pedido do Gastão (27/12/2026, via Luana): falha de infra na consulta
+      // da agenda (ex. API fora do ar) não pode soar como horário ocupado.
+      // Cai aqui todo motivo que não é um dos códigos nomeados acima
+      // (inclui 'agenda_indisponivel' e qualquer erro bruto da API real).
+      return 'Deu uma instabilidade aqui agora pra confirmar isso na agenda. Deixa que eu confirmo esse horário em instantes e te aviso por aqui mesmo.'
   }
 }
