@@ -1,5 +1,5 @@
 import type { recoveryLeads, settings, companies, whatsappMessages } from '@/lib/db/schema'
-import type { gerarResposta, Bot, HistoricoTurno } from './ai-bridge'
+import type { gerarResposta, Bot, HistoricoTurno, OrigemAnuncio } from './ai-bridge'
 import type { executarAcaoDetectada, AiScheduleState } from './agenda-actions'
 import type { detectarBotDoOutroLado } from './bot-detector'
 import type { sendOutboundForLead } from '@/lib/outbound-send'
@@ -140,6 +140,15 @@ const AUTONOMIA_OPENING_ONLY_TEST_EXEMPT_EMAILS = new Set([
   ...parseEnvList(process.env.AUTONOMIA_OUTREACH_EXEMPT_EMAILS).map(v => v.toLowerCase()),
 ])
 export const AUTONOMIA_OPENING_PAUSE_REASON = 'AutonomIA (abertura única enviada)'
+// Pedido do Gastão (27/12/2026, via Luana, áudios 35564/35565/35567/35571):
+// "comece a fazer o atendimento dos anúncios também... eu quero que a Nina
+// atenda e mande a mensagem inicial". Atrás de uma chave: desligada (padrão),
+// lead de anúncio continua exatamente como hoje (abertura fixa + pausa). Ligada,
+// pula a abertura fixa, deixa a Nina gerar a PRIMEIRA mensagem de verdade (com
+// o anúncio no contexto, ver AUTONOMIA_AD_LEAD_CONTEXT_FIELDS abaixo) e segue
+// pra conversa normal sem pausar depois. Os 4 textos fixos (AUTONOMIA_OPENING_MESSAGE
+// e pickAutonomiaOpeningMessage) continuam vivos só como fallback se a geração falhar.
+export const AUTONOMIA_AD_LEAD_FULL_AI_ENABLED = process.env.AUTONOMIA_AD_LEAD_FULL_AI === 'true'
 const textOf = (row: AiReplyHistoryRow) => row.content?.trim() ? row.content : `[${row.messageType || 'mídia'}]`
 
 function emailMetadata(row: AiReplyHistoryRow): { subject?: string; references?: string; recipient?: string } {
@@ -308,7 +317,19 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       // de anúncio (meta_ads); todo o resto (mineração, contato direto, instagram)
       // segue para o fluxo normal da IA (bot nina) logo abaixo.
       const isAdTrackedLead = lead.trackingSource === 'meta_ads'
-      if (config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY && isAdTrackedLead && !openingExemption) {
+      // Achado do qa (27/12/2026): tinha ficado sem o aiAgentKey, igual a toda
+      // outra checagem de anúncio neste arquivo (linhas 321/397 abaixo) — sem
+      // isso, lead de OUTRO bot (ex. Bela/Isabela) com trackingSource='meta_ads'
+      // também entrava aqui. E só depende da chave nova, nunca de openingExemption
+      // (isenção de telefone/e-mail de teste/outreach): essa isenção sempre só
+      // tirou o lead da abertura fixa do WhatsApp (linha abaixo, pré-existente);
+      // deixá-la also acionar o atendimento completo de anúncio (inclusive o
+      // furo no portão de Instagram/mineração) mudaria o comportamento de
+      // produção mesmo com a chave desligada.
+      const adLeadGoesFullAi = config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY
+        && isAdTrackedLead
+        && AUTONOMIA_AD_LEAD_FULL_AI_ENABLED
+      if (config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY && isAdTrackedLead && !openingExemption && !AUTONOMIA_AD_LEAD_FULL_AI_ENABLED) {
         if (lead.channel !== 'whatsapp') return
         if (detection.bot) {
           await deps.pauseIfUnchanged(lead, version, 'Anti-loop (bot do outro lado detectado)')
@@ -386,6 +407,7 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       if (
         config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY
         && lead.channel === 'instagram'
+        && !adLeadGoesFullAi
         && !classifyChannelInMemory({
           channel: lead.channel,
           platform: lead.platform,
@@ -452,6 +474,22 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
         if (!audioMediaId) outgoingMessage = `${formatFunilCursosContext(currentFunnelState)}\n\n${textOf(current)}`
       }
 
+      // Pedido do Gastão (27/12/2026, via Luana): a Nina precisa saber qual
+      // anúncio trouxe o lead (não só o texto pré-preenchido que ele mandou,
+      // que pode ser genérico tipo "quero saber como funciona"). Só na
+      // mensagem de abertura de verdade (nunca em turno seguinte, pra não
+      // repetir contexto desnecessário) e só com adLeadGoesFullAi ligado.
+      const isAdLeadOpeningTurn = adLeadGoesFullAi && !!deps.hasOtherConversationMessage
+        && !(await deps.hasOtherConversationMessage(lead.companyId, lead.id, current.id))
+      let origemAnuncio: OrigemAnuncio | undefined
+      if (isAdLeadOpeningTurn && (lead.adName || lead.metaAdId)) {
+        origemAnuncio = {
+          anuncioId: lead.metaAdId || undefined,
+          titulo: lead.adName || undefined,
+          texto: lead.adsetName || undefined,
+          ctwaClid: lead.ctwaClid || undefined,
+        }
+      }
       const history: HistoricoTurno[] = previous.map(row => ({ role: row.direction === 'inbound' ? 'lead' : 'bot', text: textOf(row) }))
       const generated = await deps.generate({
         bot,
@@ -461,6 +499,7 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
         waId: lead.phone,
         agendamentoAtual: currentFunnelState ? (currentFunnelState as unknown as Record<string, unknown>) : Object.keys(state).length ? state : null,
         ...(audioMediaId ? { audioMediaId, phoneNumberId: config.metaPhoneNumberId || undefined } : {}),
+        ...(origemAnuncio ? { origemAnuncio } : {}),
       })
       await audit({
         type: 'ai_reply_interpreted',
@@ -475,7 +514,37 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
       if (generated.ok && audioMediaId && generated.resposta.transcricao) {
         await deps.persistInboundAudioTranscription?.(lead.companyId, current.id, generated.resposta.transcricao)
       }
-      if (!generated.ok || !await controlAllowsEffects()) return
+      if (!generated.ok) {
+        // Pedido explícito (Luana, 27/12/2026): "mantenha a abertura fixa
+        // como fallback se a geração falhar". Só na abertura do lead de
+        // anúncio — turno seguinte que falhar fica em silêncio, igual a
+        // qualquer outro lead. Achado do qa: usar o MESMO requestId do fluxo
+        // normal (não um novo), senão o `existing`/retry lá em cima (linha
+        // ~430) nunca vê esse envio e uma redelivery do webhook, se a 2ª
+        // tentativa de geração funcionar, manda a fixa E a de verdade (dobrado).
+        // Com a mesma chave, a 2ª execução acha o `existing` (accepted ou
+        // failed) e nunca chega a chamar `deps.generate` de novo.
+        if (isAdLeadOpeningTurn && await controlAllowsEffects()) {
+          const fallbackSent = await deps.send({
+            companyId: lead.companyId,
+            lead,
+            content: pickAutonomiaOpeningMessage(textOf(current)),
+            messageType: 'text',
+            clientRequestId: requestId,
+            sentBy: 'bot',
+            senderName: 'Gastão',
+            agentId: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+            beforeTransport: controlAllowsEffects,
+          })
+          await audit({
+            type: fallbackSent.ok ? 'autonomia_ad_lead_ai_failed_fallback_sent' : 'autonomia_ad_lead_ai_failed_fallback_send_failed',
+            referenceId: String(current.id),
+            payload: { status: fallbackSent.status, motivo: generated.motivo },
+          })
+        }
+        return
+      }
+      if (!await controlAllowsEffects()) return
       const envelope = generated.resposta
       if (envelope.status === 'sem_resposta') return
       let text = (envelope.resposta || '').trim()

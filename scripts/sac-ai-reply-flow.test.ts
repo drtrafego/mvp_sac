@@ -315,6 +315,31 @@ test('AutonomIA no Instagram: lead de mineração com trackingSource "Minerador"
   assert.equal(f.lead().botPaused, false)
 })
 
+test('AutonomIA no Instagram: lead de anúncio com telefone de teste/outreach isento continua pausado se a chave AUTONOMIA_AD_LEAD_FULL_AI estiver desligada', async () => {
+  // Regressão achada pelo qa (27/12/2026) numa versão anterior deste patch:
+  // o cálculo de "lead de anúncio vai pro atendimento completo" chegou a
+  // depender também da isenção de telefone/e-mail de teste/outreach
+  // (openingExemption), não só da chave nova. Isso furava este portão
+  // (Instagram só mineração, ficha 28/30) pra esse telefone mesmo com a
+  // chave AUTONOMIA_AD_LEAD_FULL_AI desligada — comportamento de produção
+  // mudando sem a chave ligada, exatamente o que não pode acontecer.
+  const f = fixture()
+  f.setChannel('instagram')
+  f.setTrackingSource('meta_ads')
+  f.deps.readLead = async () => ({ ...f.lead(), phone: '5491151133210' })
+  f.deps.readConfig = async () => ({
+    companyId: 7,
+    aiSystemPrompt: 'gate',
+    aiAgentKey: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+  }) as Awaited<ReturnType<AiReplyDependencies['readConfig']>>
+
+  await generateAndSendAiReply(20, f.deps)
+
+  assert.equal(f.counts().generateCount, 0, 'sem a chave ligada, continua pausado e não chama a IA')
+  assert.equal(f.lead().botPaused, true)
+  assert.equal(f.lead().botPausedBy, 'Instagram pausado (não é lead de mineração)')
+})
+
 test('chave de pausa da empresa ligada: não gera, não executa ação e não envia, mesmo com o lead despausado', async () => {
   const f = fixture()
   f.setCompanyPaused(true)

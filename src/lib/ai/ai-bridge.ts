@@ -168,6 +168,21 @@ async function atualizarStatusChamada(id: number, status: string): Promise<void>
   }
 }
 
+/**
+ * Origem do anúncio (Meta Ads) do lead, para a "linha ORIGEM" que o receiver.py
+ * monta pro prompt (contexto_origem_nina). Mesmos nomes de campo do
+ * origem_lead.json antigo (anuncio_id, titulo, texto, ctwa_clid), pra ela
+ * poder reaproveitar o parser de lá. titulo aqui é o NOME INTERNO do anúncio
+ * (recovery_leads.ad_name, ex. "IMG financeiro quadro branco 22/12"), não o
+ * headline/corpo real mostrado ao lead — o SAC não guarda isso hoje.
+ */
+export type OrigemAnuncio = {
+  anuncioId?: string
+  titulo?: string
+  texto?: string
+  ctwaClid?: string
+}
+
 export type BridgeRequestOptions = {
   bot: Bot
   mensagem: string
@@ -177,6 +192,7 @@ export type BridgeRequestOptions = {
   agendamentoAtual?: Record<string, unknown> | null
   audioMediaId?: string
   phoneNumberId?: string
+  origemAnuncio?: OrigemAnuncio
   /** Ask the bridge only for the audio transcript; never generate/send a reply. */
   transcribeOnly?: boolean
 }
@@ -193,6 +209,14 @@ export function buildBridgeRequestBody(opts: BridgeRequestOptions) {
     ...(opts.audioMediaId ? { audio_media_id: opts.audioMediaId } : {}),
     ...(opts.phoneNumberId ? { phone_number_id: opts.phoneNumberId } : {}),
     ...(opts.transcribeOnly ? { transcribe_only: true } : {}),
+    ...(opts.origemAnuncio ? {
+      origem_anuncio: {
+        anuncio_id: opts.origemAnuncio.anuncioId || undefined,
+        titulo: opts.origemAnuncio.titulo || undefined,
+        texto: opts.origemAnuncio.texto || undefined,
+        ctwa_clid: opts.origemAnuncio.ctwaClid || undefined,
+      },
+    } : {}),
   }
 }
 
