@@ -76,6 +76,7 @@ function fixture() {
     fail: (value: boolean) => { failNotice = value },
     setIntentState: (value: string) => { if (intent) intent = { ...intent, sendState: value } },
     setTrackingSource: (value: string | null) => { lead = { ...lead, trackingSource: value } },
+    setChannel: (value: string) => { lead = { ...lead, channel: value } },
     counts: () => ({ generateCount, actionCount, sendCount, transportCount, releaseCount }),
   }
 }
@@ -128,9 +129,9 @@ test('AutonomIA em abertura única envia a mensagem fixa uma vez, não chama IA 
 
 test('pickAutonomiaOpeningMessage escolhe a resposta certa por palavra-chave', () => {
   assert.match(pickAutonomiaOpeningMessage('Quero o diagnóstico gratuito'), /diagnóstico gratuito/)
-  assert.match(pickAutonomiaOpeningMessage('Quero saber como funciona'), /atender no WhatsApp e no Instagram/)
-  assert.match(pickAutonomiaOpeningMessage('Quero saber o valor'), /valor depende/)
-  assert.match(pickAutonomiaOpeningMessage('Quanto custa?'), /valor depende/)
+  assert.match(pickAutonomiaOpeningMessage('Quero saber como funciona'), /assume tarefas como contratos/)
+  assert.match(pickAutonomiaOpeningMessage('Quero saber o valor'), /pedido de valor/)
+  assert.match(pickAutonomiaOpeningMessage('Quanto custa?'), /pedido de valor/)
 
   assert.equal(pickAutonomiaOpeningMessage('Quero marcar'), AUTONOMIA_OPENING_MESSAGE)
   assert.equal(pickAutonomiaOpeningMessage(''), AUTONOMIA_OPENING_MESSAGE)
@@ -254,6 +255,64 @@ test('AutonomIA em abertura única: detectBot roda antes do retry de um envio an
   assert.equal(f.lead().botPaused, true)
   assert.equal(f.lead().botPausedBy, 'Anti-loop (bot do outro lado detectado)')
   assert.deepEqual(f.audit().map(event => event.type), ['autonomia_opening_skipped_bot_detected'])
+})
+
+test('AutonomIA no Instagram: lead que NÃO é mineração fica pausado, sem resposta de IA', async () => {
+  const f = fixture()
+  // Pedido do Gastão (26/12/2026, áudio): "o bot está atendendo todo mundo no
+  // Instagram... tinha que estar pausado pra todo mundo, só não pra
+  // mineração". Achado real: seguidor sem relação com o negócio recebeu
+  // resposta completa da Nina (trackingSource 'instagram_direct').
+  f.setChannel('instagram')
+  f.setTrackingSource('instagram_direct')
+  f.deps.readConfig = async () => ({
+    companyId: 7,
+    aiSystemPrompt: 'gate',
+    aiAgentKey: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+  }) as Awaited<ReturnType<AiReplyDependencies['readConfig']>>
+
+  await generateAndSendAiReply(20, f.deps)
+
+  assert.deepEqual(f.counts(), { generateCount: 0, actionCount: 0, sendCount: 0, transportCount: 0, releaseCount: 1 })
+  assert.equal(f.lead().botPaused, true)
+  assert.equal(f.lead().botPausedBy, 'Instagram pausado (não é lead de mineração)')
+  assert.deepEqual(f.audit().map(event => event.type), ['ai_reply_skipped_instagram_not_mineracao'])
+})
+
+test('AutonomIA no Instagram: lead de mineração continua respondido pela Nina normalmente', async () => {
+  const f = fixture()
+  f.setChannel('instagram')
+  f.setTrackingSource('mineracao_prospeccao')
+  f.deps.readConfig = async () => ({
+    companyId: 7,
+    aiSystemPrompt: 'gate',
+    aiAgentKey: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+  }) as Awaited<ReturnType<AiReplyDependencies['readConfig']>>
+
+  await generateAndSendAiReply(20, f.deps)
+
+  assert.equal(f.counts().generateCount, 1, 'mineração no Instagram continua caindo no fluxo normal da Nina')
+  assert.equal(f.lead().botPaused, false)
+})
+
+test('AutonomIA no Instagram: lead de mineração com trackingSource "Minerador" (valor real do CRM) também continua respondido', async () => {
+  // Achado do qa: um prefixo literal "mineracao" perderia esse valor real
+  // (maiúsculo, gravado por sync-agents.ts bloco 5), que já causou o mesmo
+  // bug duas vezes em produção na aba Mineração do Inbox. classifyChannelInMemory
+  // é a fonte única que já trata isso (ver inbox-channel-filter.ts).
+  const f = fixture()
+  f.setChannel('instagram')
+  f.setTrackingSource('Minerador')
+  f.deps.readConfig = async () => ({
+    companyId: 7,
+    aiSystemPrompt: 'gate',
+    aiAgentKey: AUTONOMIA_OPENING_ONLY_AGENT_KEY,
+  }) as Awaited<ReturnType<AiReplyDependencies['readConfig']>>
+
+  await generateAndSendAiReply(20, f.deps)
+
+  assert.equal(f.counts().generateCount, 1, 'trackingSource "Minerador" tem que contar como mineração')
+  assert.equal(f.lead().botPaused, false)
 })
 
 test('chave de pausa da empresa ligada: não gera, não executa ação e não envia, mesmo com o lead despausado', async () => {

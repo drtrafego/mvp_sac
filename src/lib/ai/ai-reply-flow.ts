@@ -7,6 +7,7 @@ import { extractAudioMediaId } from '@/lib/whatsapp/audio-media'
 import { isOutboundEvidence } from '@/lib/email/brevo-history'
 import { isLeadPauseBlockingChannel, isPauseOverridableByExemption } from '@/lib/bot-pause'
 import { PASSIVE_INSTAGRAM_MESSAGE_TYPES, isInstagramAttachmentLabel } from '@/lib/instagram-attachments'
+import { classifyChannelInMemory } from '@/lib/inbox-channel-filter'
 
 type Lead = typeof recoveryLeads.$inferSelect
 type Config = typeof settings.$inferSelect
@@ -76,7 +77,7 @@ const BOT_POR_SLUG: Record<string, Bot> = {
   fanini: 'bela',
 }
 export const AUTONOMIA_OPENING_ONLY_AGENT_KEY = 'autonomia-abertura-unica'
-export const AUTONOMIA_OPENING_MESSAGE = 'Oi, tudo bem? Aqui é da AutonomIA. Recebi a sua mensagem. Qual é o seu negócio?'
+export const AUTONOMIA_OPENING_MESSAGE = 'Oi! Aqui é da AutonomIA. Recebi a sua mensagem. A gente coloca na sua empresa um assistente de IA que assume tarefas da sua rotina e que você comanda pelo Telegram, por mensagem ou áudio. Qual é o seu negócio?'
 
 // Pedido do Gastão por áudio (24/12/2026): a primeira resposta não pode ser
 // sempre o mesmo texto fixo pra qualquer pessoa — tem que "conversar" com a
@@ -101,13 +102,13 @@ function normalizarAberturaAutonomia(texto: string): string {
 export function pickAutonomiaOpeningMessage(leadText: string): string {
   const texto = normalizarAberturaAutonomia(leadText || '')
   if (texto.includes('diagnostico')) {
-    return 'Oi, tudo bem? Aqui é da AutonomIA. Para fazer o seu diagnóstico gratuito, qual é o seu negócio?'
+    return 'Oi! Aqui é da AutonomIA. No diagnóstico gratuito a gente vê onde um assistente de IA pode assumir tarefas da sua rotina. Para começar, qual é o seu negócio?'
   }
   if (texto.includes('como funciona')) {
-    return 'Oi, tudo bem? Aqui é da AutonomIA. A gente coloca um assistente de IA para atender no WhatsApp e no Instagram: responde dúvida comum, organiza o contato e agenda. Para te explicar no seu caso, qual é o seu negócio?'
+    return 'Oi! Aqui é da AutonomIA. A gente coloca na sua empresa um assistente de IA que assume tarefas como contratos, financeiro, cobranças, e-mails, campanhas e relatórios, e você comanda tudo pelo Telegram, por mensagem ou áudio. Para te mostrar como ficaria no seu caso, qual é o seu negócio?'
   }
   if (/\bvalor\b/.test(texto) || /\bpreco\b/.test(texto) || texto.includes('quanto custa')) {
-    return 'Oi, tudo bem? Aqui é da AutonomIA. O valor depende do que você precisa, pra eu te passar certo. Qual é o seu negócio?'
+    return 'Oi! Aqui é da AutonomIA. Recebi o seu pedido de valor. Para te explicar direito, qual é o seu negócio?'
   }
   return AUTONOMIA_OPENING_MESSAGE
 }
@@ -369,6 +370,31 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
           referenceId: String(current.id),
           payload: { status: sent.status, sendState: sent.message?.sendState ?? null, retry: false },
         })
+        return
+      }
+
+      // Pedido do Gastão (26/12/2026, áudio): no Instagram da AutonomIA, a Nina
+      // só atende lead de mineração. Qualquer outro contato no Instagram
+      // (comentário de campanha, DM orgânica, engajamento de seguidor) fica
+      // pausado, sem resposta de IA — achado real: um seguidor sem relação
+      // nenhuma com o negócio (pergunta sobre "Bernardo"/"cinema") recebeu
+      // resposta completa da Nina. Usa classifyChannelInMemory (mesma fonte
+      // da verdade do Inbox/Origens) em vez de checar trackingSource na mão:
+      // o qa achou que um prefixo literal "mineracao" perderia o valor real
+      // "Minerador" (maiúsculo, gravado por sync-agents.ts bloco 5), que já
+      // causou esse mesmo bug duas vezes em produção (ver inbox-channel-filter.ts).
+      if (
+        config.aiAgentKey === AUTONOMIA_OPENING_ONLY_AGENT_KEY
+        && lead.channel === 'instagram'
+        && !classifyChannelInMemory({
+          channel: lead.channel,
+          platform: lead.platform,
+          trackingSource: lead.trackingSource,
+          phone: lead.phone,
+        }).isMineracao
+      ) {
+        await deps.pauseIfUnchanged(lead, version, 'Instagram pausado (não é lead de mineração)')
+        await audit({ type: 'ai_reply_skipped_instagram_not_mineracao', referenceId: String(current.id) })
         return
       }
 
