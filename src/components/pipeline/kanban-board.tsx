@@ -300,6 +300,12 @@ export function KanbanBoard({
   const [filterChannel, setFilterChannel] = useState<string>('all')
   const [filterOrigin, setFilterOrigin] = useState<string>('all')
   const [filterAgent, setFilterAgent] = useState<string>('all')
+  // Pedido do Gastão (28/12/2026, print real do Gramado Plaza com ~16 mil
+  // leads: "abriu depois de muito tempo", "dá pra limitar os leads em 100
+  // por página"): renderizar milhares de cards de uma vez deixava a aba
+  // lenta para abrir. Limita por coluna, com "carregar mais" sob demanda.
+  const LEADS_PAGE_SIZE = 100
+  const [visibleCounts, setVisibleCounts] = useState<Record<string, number>>({})
   const [draggedId, setDraggedId] = useState<number | null>(null)
   const [selectedLead, setSelectedLead] = useState<KanbanLead | null>(null)
 
@@ -747,6 +753,9 @@ export function KanbanBoard({
           const stageLeads = filteredLeads.filter((l) => l.stage === stage.id)
           const stageTotalValue = stageLeads.reduce((acc, curr) => acc + (curr.productValue || 0), 0)
           const isInlineEditing = inlineEditingStageId === stage.id
+          const visibleCount = visibleCounts[stage.id] ?? LEADS_PAGE_SIZE
+          const visibleLeads = stageLeads.slice(0, visibleCount)
+          const remainingCount = stageLeads.length - visibleLeads.length
 
           return (
             <div
@@ -862,7 +871,7 @@ export function KanbanBoard({
                     Arraste leads para cá
                   </div>
                 ) : (
-                  stageLeads.map((lead) => (
+                  visibleLeads.map((lead) => (
                     <div
                       key={lead.id}
                       draggable
@@ -1000,6 +1009,15 @@ export function KanbanBoard({
                   ))
                 )}
 
+                {remainingCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCounts(prev => ({ ...prev, [stage.id]: visibleCount + LEADS_PAGE_SIZE }))}
+                    className="w-full py-2 text-micro font-semibold text-fg-subtle hover:text-brand-ink border border-dashed border-line-subtle hover:border-brand-ink/60 rounded-[var(--r-sm)] transition-colors cursor-pointer"
+                  >
+                    Carregar mais {Math.min(remainingCount, LEADS_PAGE_SIZE)} de {remainingCount} restantes
+                  </button>
+                )}
               </div>
             </div>
           )
