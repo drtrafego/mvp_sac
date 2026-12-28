@@ -8,6 +8,7 @@ import { isOutboundEvidence } from '@/lib/email/brevo-history'
 import { isLeadPauseBlockingChannel, isPauseOverridableByExemption } from '@/lib/bot-pause'
 import { PASSIVE_INSTAGRAM_MESSAGE_TYPES, isInstagramAttachmentLabel } from '@/lib/instagram-attachments'
 import { classifyChannelInMemory } from '@/lib/inbox-channel-filter'
+import { notifyGastaoRespostaIndisponivel } from '@/lib/telegram-notify'
 
 type Lead = typeof recoveryLeads.$inferSelect
 type Config = typeof settings.$inferSelect
@@ -543,6 +544,22 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
             referenceId: String(current.id),
             payload: { status: fallbackSent.status, motivo: generated.motivo },
           })
+        } else if (adLeadGoesFullAi && !isAdLeadOpeningTurn) {
+          // Pedido da Luana (28/12/2026, lead 96997/Eliana): turno que não é
+          // a abertura do lead de anúncio em full-AI não tem fallback de
+          // texto (exigiria inventar copy da Nina fora da abertura, fora do
+          // escopo daqui), mas também não pode mais ficar em silêncio total
+          // nesse caso específico. Só avisa; não reenvia nem insiste na ponte
+          // nesta mesma execução (ver nota em ai-bridge.ts: o outro lado é
+          // single-thread e compartilha fila com o atendimento real).
+          // Restrito a `adLeadGoesFullAi` de propósito (achado do qa:
+          // `!isAdLeadOpeningTurn` sozinho é verdadeiro pra QUALQUER bot/lead
+          // comum, o que spamaria o Gastão a cada falha de geração de
+          // qualquer empresa) — fora desse caso, falha de geração continua
+          // em silêncio, igual a sempre. Não dispara quando É a abertura mas
+          // controlAllowsEffects() está falso (pausado/humano assumiu): aí o
+          // silêncio já é intencional, avisar seria ruído.
+          void notifyGastaoRespostaIndisponivel({ telefone: lead.phone, motivo: generated.motivo, bot }).catch(() => {})
         }
         return
       }

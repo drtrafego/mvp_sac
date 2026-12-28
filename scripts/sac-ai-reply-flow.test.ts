@@ -2,8 +2,13 @@ import assert from 'node:assert/strict'
 import { test, mock } from 'node:test'
 import type { AiReplyDependencies } from '../src/lib/ai/ai-reply-flow'
 
+const telegramRespostaIndisponivelCalls: Array<{ telefone: string; motivo: string; bot: string }> = []
 mock.module('@/lib/db', { namedExports: { db: {} } })
 mock.module('@/lib/ai/ai-bridge', { namedExports: { gerarResposta: async () => ({ ok: false, motivo: 'sem_config' }) } })
+mock.module('@/lib/telegram-notify', { namedExports: {
+  notifyGastaoAgendaIndisponivel: async () => {},
+  notifyGastaoRespostaIndisponivel: async (opts: { telefone: string; motivo: string; bot: string }) => { telegramRespostaIndisponivelCalls.push(opts) },
+} })
 mock.module('@/lib/ai/bot-detector', { namedExports: { detectarBotDoOutroLado: () => ({ bot: false, sinais: [], pontos: 0, msgsLead: 1 }) } })
 mock.module('@/lib/outbound-send', { namedExports: { sendOutboundForLead: async () => ({ ok: false, status: 502, message: null }) } })
 mock.module('@/lib/agenda-autonomia', { namedExports: {
@@ -91,6 +96,25 @@ test('handler real envia resposta normal e libera lock', async () => {
     'ai_reply_started',
     'ai_reply_interpreted',
     'ai_reply_sent',
+  ])
+})
+
+test('geração falha num lead comum (bot normal, sem ser lead de anúncio em full-AI): fica em silêncio, SEM avisar o Gastão', async () => {
+  // Achado do qa (28/12/2026): `!isAdLeadOpeningTurn` sozinho era verdadeiro
+  // pra qualquer bot/lead comum (esta fixture: companyId 7, aiAgentKey
+  // 'autonomia', sem trackingSource meta_ads), o que disparava o aviso novo
+  // em TODA falha de geração de qualquer empresa. A condição certa amarra ao
+  // flag `adLeadGoesFullAi`, que aqui é falso.
+  telegramRespostaIndisponivelCalls.length = 0
+  const f = fixture()
+  f.deps.generate = async () => ({ ok: false, motivo: 'indisponivel' })
+  await generateAndSendAiReply(20, f.deps)
+
+  assert.equal(f.counts().sendCount, 0, 'sem IA, não manda nada')
+  assert.equal(telegramRespostaIndisponivelCalls.length, 0, 'lead comum não pode disparar o aviso novo')
+  assert.deepEqual(f.audit().map(event => event.type), [
+    'ai_reply_started',
+    'ai_reply_interpreted',
   ])
 })
 

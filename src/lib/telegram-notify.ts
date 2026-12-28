@@ -60,6 +60,19 @@ export async function notifyGastaoAgendaIndisponivel(opts: { telefone: string; m
   )
 }
 
+/**
+ * Pedido da Luana (28/12/2026, incidente do lead 96997/Eliana): quando a
+ * ponte de geração (gerarResposta) falha num turno que NÃO é a abertura do
+ * lead de anúncio, o fluxo hoje só loga e sai em silêncio — ninguém sabe que
+ * aquele lead ficou sem resposta. Mesmo padrão de notifyGastaoAgendaIndisponivel:
+ * avisa na hora, não espera alguém notar no banco.
+ */
+export async function notifyGastaoRespostaIndisponivel(opts: { telefone: string; motivo: string; bot: string }): Promise<void> {
+  await sendTelegramToGastao(
+    `Nina (${opts.bot}) não respondeu: a ponte de geração falhou (motivo: ${opts.motivo}) pro lead ...${opts.telefone.slice(-4)}. Confira sac_audit_events (ai_reply_interpreted) e responda se precisar.`,
+  )
+}
+
 export function isLeadFromMetaCampaign(lead: {
   trackingSource: string | null
   metaCampaignId: string | null

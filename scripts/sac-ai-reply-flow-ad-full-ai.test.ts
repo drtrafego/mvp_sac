@@ -13,8 +13,13 @@ import { test, mock } from 'node:test'
 import type { AiReplyDependencies } from '../src/lib/ai/ai-reply-flow'
 import type { BridgeRequestOptions } from '../src/lib/ai/ai-bridge'
 
+const telegramRespostaIndisponivelCalls: Array<{ telefone: string; motivo: string; bot: string }> = []
 mock.module('@/lib/db', { namedExports: { db: {} } })
 mock.module('@/lib/ai/ai-bridge', { namedExports: { gerarResposta: async () => ({ ok: false, motivo: 'sem_config' }) } })
+mock.module('@/lib/telegram-notify', { namedExports: {
+  notifyGastaoAgendaIndisponivel: async () => {},
+  notifyGastaoRespostaIndisponivel: async (opts: { telefone: string; motivo: string; bot: string }) => { telegramRespostaIndisponivelCalls.push(opts) },
+} })
 mock.module('@/lib/ai/bot-detector', { namedExports: { detectarBotDoOutroLado: () => ({ bot: false, sinais: [], pontos: 0, msgsLead: 1 }) } })
 mock.module('@/lib/outbound-send', { namedExports: { sendOutboundForLead: async () => ({ ok: false, status: 502, message: null }) } })
 
@@ -161,13 +166,17 @@ test('chave ligada: geração falha na abertura do lead de anúncio cai na abert
   )
 })
 
-test('chave ligada: geração falha em turno SEGUINTE (não abertura) não manda a abertura fixa de novo', async () => {
+test('chave ligada: geração falha em turno SEGUINTE (não abertura) não manda a abertura fixa de novo, mas avisa o Gastão', async () => {
+  telegramRespostaIndisponivelCalls.length = 0
   const f = fixture()
   f.setHasOtherConversationMessage(true)
   f.setGenerateOk(false)
   await generateAndSendAiReply(20, f.deps)
 
   assert.equal(f.counts().transportCount, 0, 'turno seguinte que falha fica em silêncio, não manda abertura fixa')
+  assert.equal(telegramRespostaIndisponivelCalls.length, 1, 'incidente 96997/Eliana: esse caso específico precisa avisar o Gastão')
+  assert.equal(telegramRespostaIndisponivelCalls[0].telefone, '5511999000011')
+  assert.equal(telegramRespostaIndisponivelCalls[0].motivo, 'erro')
 })
 
 test('chave ligada: lead de OUTRO bot (Bela/Isabela) com trackingSource meta_ads não entra no atendimento de anúncio da AutonomIA nem recebe a fixa dela', async () => {
