@@ -32,7 +32,7 @@ export function effectivePipelineStageSql() {
   return sql`CASE
     WHEN pipeline_stage IS NOT NULL AND pipeline_stage <> '' THEN pipeline_stage
     WHEN status = 'converted' OR event_type = 'compra_aprovada' THEN 'fechado'
-    WHEN status = 'in_progress' THEN 'em_atendimento'
+    WHEN status = 'in_progress' OR status = 'in_conversation' THEN 'em_atendimento'
     WHEN event_type IN ('pix', 'boleto') THEN 'qualificado'
     WHEN priority > 1 THEN 'agendado'
     ELSE 'novo_contato' END`

@@ -28,6 +28,10 @@ function main() {
     assert.equal(inferPipelineStage({ pipelineStage: null, status: 'in_progress', eventType: 'atendimento_ia' }), 'em_atendimento')
   })
 
+  test('em_atendimento tambem vem do status in_conversation (achado real 28/12/2026: lead em conversa de verdade, via webhook/sync-agents, ficava preso em novo_contato)', () => {
+    assert.equal(inferPipelineStage({ pipelineStage: null, status: 'in_conversation', eventType: 'atendimento_ia' }), 'em_atendimento')
+  })
+
   test('pix e boleto sem pipeline_stage viram qualificado', () => {
     assert.equal(inferPipelineStage({ pipelineStage: null, eventType: 'pix' }), 'qualificado')
     assert.equal(inferPipelineStage({ pipelineStage: null, eventType: 'boleto' }), 'qualificado')

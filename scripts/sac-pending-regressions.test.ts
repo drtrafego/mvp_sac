@@ -144,7 +144,7 @@ await test('column migration and configuration roll back together on a real SQL 
     assert.deepEqual((await f.pg.query('SELECT pipeline_columns FROM settings WHERE company_id=1')).rows[0].pipeline_columns, columns)
     assert.equal((await f.pg.query('SELECT pipeline_stage FROM recovery_leads WHERE id=1')).rows[0].pipeline_stage, 'a')
     await f.pg.exec('DROP TRIGGER stop_migration ON recovery_leads;')
-    const cases = [{pipelineStage:'custom',status:'converted'},{status:'converted'},{eventType:'compra_aprovada'},{status:'in_progress'},{eventType:'pix'},{eventType:'boleto'},{priority:2},{}]
+    const cases = [{pipelineStage:'custom',status:'converted'},{status:'converted'},{eventType:'compra_aprovada'},{status:'in_progress'},{status:'in_conversation'},{eventType:'pix'},{eventType:'boleto'},{priority:2},{}]
     for (const input of cases) {
       const rows = sacSqlRows(await f.database.execute(sql`SELECT ${effectivePipelineStageSql()} AS stage FROM (
         SELECT ${'pipelineStage' in input ? input.pipelineStage : null}::text AS pipeline_stage,
