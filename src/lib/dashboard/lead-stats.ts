@@ -76,10 +76,15 @@ export function dashboardFunnelStageSql(model: DashboardBusinessModel): SQL<stri
   }
 
   if (model === 'lucas') {
+    // 'consulta-agendada' e o id real da coluna customizada do Dr. Lucas
+    // (settings.pipelineColumns); 'agendado'/'consulta_agendada' sao os ids
+    // legados gravados antes da correcao do sync (ver sync-agents.ts,
+    // remapNativeStageToRealColumn). Mantidos os dois para nao perder a
+    // metrica de agendamentos/vendas do painel com leads antigos.
     return sql<string>`case
       when ${stageLower} in ('procedimento_realizado', 'compareceu', 'fechado') or ${statusLower} in ('procedimento realizado', 'procedimento_realizado', 'compareceu') or ${eventLower} in ('procedimento_realizado', 'compareceu') then 'fechado'
       when ${stageLower} in ('perdido', 'cancelado') or ${statusLower} in ('perdido', 'cancelado') then 'perdido'
-      when ${stageLower} in ('agendado', 'consulta_agendada', 'reuniao_agendada') or ${statusLower} in ('consulta agendada', 'consulta_agendada', 'agendado') or ${eventLower} in ('agendado', 'agendamento', 'consulta_agendada') then 'agendado'
+      when ${stageLower} in ('agendado', 'consulta_agendada', 'consulta-agendada', 'reuniao_agendada') or ${statusLower} in ('consulta agendada', 'consulta_agendada', 'agendado') or ${eventLower} in ('agendado', 'agendamento', 'consulta_agendada') then 'agendado'
       when ${stageLower} in ('horario_oferecido', 'horarios_oferecidos', 'proposta') or ${statusLower} in ('horarios oferecidos', 'horários oferecidos', 'horario_oferecido') then 'proposta'
       when ${stageLower} in ('qualificado', 'duvida', 'avaliacao', 'data_consultada') or ${statusLower} in ('duvida de procedimento', 'dúvida de procedimento', 'qualificado') then 'qualificado'
       else 'novo_contato'

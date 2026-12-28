@@ -18,6 +18,7 @@ import {
 } from '@/lib/contact-resolution'
 import { senderForAgentMessage } from '@/lib/agent-message-sender'
 import { NewLeadNotificationRound } from '@/lib/notify-lead'
+import { parsePipelineColumns } from '@/lib/pipeline-columns-update'
 import { normalizeOrigin } from '@/lib/origins'
 
 export function safeSyncFailureKind(error: unknown): 'timeout' | 'network' | 'database' | 'invalid-input' | 'unknown' {
@@ -1022,6 +1023,89 @@ function appointmentCursorPosition(row: AppointmentDbRow): CursorPosition | null
   return buildCursorPosition(row.__sync_sort_at ?? row.synced_at, row.__sync_cursor_id ?? row.id)
 }
 
+// Achado real (28/12/2026, queixa do Gastão "o CRM não está movimentando
+// automaticamente"/"a aba CRM não abre" no Gramado): nativePipelineStage e
+// gramadoPipelineStage sempre devolviam os ids antigos (underscore,
+// DEFAULT_PIPELINE_COLUMNS). Gramado e Dr. Lucas têm pipeline_columns
+// CUSTOMIZADO (hífen, ver tarefas/18.md, decisão do Gastão em 23/12/2026),
+// e o sync reescrevia pipeline_stage com o id errado a cada ciclo (a cada
+// poucos minutos), nunca batendo com nenhuma coluna real: o lead ficava
+// preso/invisível no Kanban. Script de correção pontual de 23/12 tinha
+// consertado os dados existentes até aquela data, mas o código nunca foi
+// corrigido — o sync desfazia o conserto a cada nova sincronização.
+// Mesmo remapeamento da decisão de 23/12 (tarefas/18.md): "agendado" do
+// Gramado → "Fechado" (reserva marcada é o estado de sucesso do negócio);
+// "agendado" do Dr. Lucas → "Consulta Agendada" (mapeamento direto).
+// "compareceu"/"reserva confirmada" seguem o mesmo destino de "agendado"
+// por serem o mesmo conceito ou um passo mais avançado dele.
+const CUSTOM_PIPELINE_STAGE_MAP: Record<string, Record<string, string>> = {
+  'gramado-plaza': {
+    novo_contato: 'novos-leads',
+    em_atendimento: 'em-contato',
+    agendado: 'fechado',
+    reserva_confirmada: 'fechado',
+    compareceu: 'fechado',
+    perdido: 'perdido',
+  },
+  // "compareceu" do Dr. Lucas fica FORA deste mapa de propósito: o painel
+  // (src/lib/dashboard/lead-stats.ts, dashboardFunnelStageSql('lucas'))
+  // já reconhece o id legado 'compareceu' direto na métrica de "fechado"
+  // (vendas/procedimentos realizados), e o Dr. Lucas não tem uma coluna
+  // "Compareceu"/"Fechado" própria em settings.pipelineColumns — mapear
+  // isso para 'consulta-agendada' (achado do qa, 28/12/2026) faria o lead
+  // sumir da métrica de vendas no painel. Falta uma coluna real pro Kanban
+  // dele; sem ela, "compareceu" continua sem bater em nenhuma coluna
+  // visual (mesmo comportamento de antes), mas o painel continua certo.
+  drlucas: {
+    novo_contato: 'novos-leads',
+    em_atendimento: 'em-contato',
+    agendado: 'consulta-agendada',
+    perdido: 'perdido',
+  },
+}
+
+const companyRealStageIdsCache = new Map<number, Set<string> | null>()
+
+// Só para teste: settings.pipelineColumns muda raramente em produção (o
+// cache dura o processo, aceitável), mas um teste que muda a configuração
+// entre casos precisa limpar o cache pra não ler o valor do caso anterior.
+export function __resetSyncAgentsStageCacheForTests(): void {
+  companyRealStageIdsCache.clear()
+}
+
+// Devolve os ids reais de pipeline_columns da empresa, ou null quando ela usa
+// o padrão (DEFAULT_PIPELINE_COLUMNS, ids underscore — nesse caso o valor
+// legado já bate certo, sem remapeamento). Resultado cacheado em memória por
+// companyId durante esta execução do sync: o cron roda a cada poucos
+// minutos, uma leitura de settings por empresa por ciclo basta.
+async function loadRealStageIds(companyId: number): Promise<Set<string> | null> {
+  if (companyRealStageIdsCache.has(companyId)) return companyRealStageIdsCache.get(companyId) ?? null
+  let result: Set<string> | null = null
+  try {
+    const [row] = await db.select({ pipelineColumns: settings.pipelineColumns })
+      .from(settings).where(eq(settings.companyId, companyId)).limit(1)
+    if (row?.pipelineColumns) {
+      const columns = parsePipelineColumns(row.pipelineColumns)
+      result = new Set(columns.map(column => column.id))
+    }
+  } catch {
+    result = null
+  }
+  companyRealStageIdsCache.set(companyId, result)
+  return result
+}
+
+// Remapeia o estágio legado (underscore) pro id real configurado na empresa,
+// quando ela tem pipeline_columns customizado. Sem customização, ou sem
+// correspondência conhecida, devolve o valor legado sem mudança (nunca piora
+// o comportamento de quem já funciona).
+async function remapNativeStageToRealColumn(companySlug: string, companyId: number, legacyStage: string): Promise<string> {
+  const realIds = await loadRealStageIds(companyId)
+  if (!realIds) return legacyStage
+  const mapped = CUSTOM_PIPELINE_STAGE_MAP[companySlug]?.[legacyStage]
+  return mapped && realIds.has(mapped) ? mapped : legacyStage
+}
+
 function nativePipelineStage(title: string): string {
   const normalized = title
     .normalize('NFD')
@@ -1932,7 +2016,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
               const leadId = resolvePhoneLeadLookup(leadMap, ambiguousLeadKeys, company.id, cleanPhone)
               if (!leadId || leadId < 1) continue
 
-              const nextStage = nativePipelineStage(nativeLead.column_title)
+              const nextStage = await remapNativeStageToRealColumn(company.slug, company.id, nativePipelineStage(nativeLead.column_title))
               const outcome = await applyMirrorLeadUpdateWithVersionRetry({
                 initial: leadOperationalMap.get(leadId),
                 reload: () => reloadLeadOperationalSnapshot(leadId, company.id),
@@ -2103,7 +2187,7 @@ export async function syncAgentsAndCompanies(): Promise<SyncReport> {
               attemptUpdate: async (current, initial) => {
                 const mirror = resolveMirrorFollowUpUpdate(nativeLead, current, initial)
                 const next = {
-                  pipelineStage: gramadoPipelineStage(sourceStage),
+                  pipelineStage: await remapNativeStageToRealColumn(company.slug, company.id, gramadoPipelineStage(sourceStage)),
                   status: gramadoLeadStatus(nativeLead.status || nativeLead.column_title),
                   followUpDate: mirror.followUpDate,
                   followUpHasTime: mirror.followUpHasTime,

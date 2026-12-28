@@ -549,3 +549,46 @@ test('importação do CRM aplica a regra para leads novos e mantém a data pura 
     importRows = []
   }
 })
+
+// Achado real 28/12/2026 (queixa do Gastão: "o CRM não está movimentando
+// automaticamente"/"a aba CRM não abre" no Gramado): sync-agents.ts sempre
+// gravava pipeline_stage com os ids antigos (underscore), mesmo quando a
+// empresa tem pipeline_columns customizado (hífen, ver tarefas/18.md).
+test('crm nativo remapeia o estágio legado pro id real quando a empresa tem pipeline_columns customizado', async () => {
+  const { __resetSyncAgentsStageCacheForTests } = await import('../src/lib/sync-agents')
+  const customColumns = [
+    { id: 'novos-leads', label: 'Novos Leads', color: '#111111' },
+    { id: 'em-contato', label: 'Em Contato', color: '#222222' },
+    { id: 'perdido', label: 'Perdido', color: '#333333' },
+  ]
+  try {
+    for (const crm of providers) {
+      __resetSyncAgentsStageCacheForTests()
+      await harness.db.delete(schema.settings).where(eq(schema.settings.companyId, crm.id))
+      await harness.db.insert(schema.settings).values({ companyId: crm.id, pipelineColumns: customColumns })
+      const id = await seed(crm)
+      await runSync()
+      const [lead] = await harness.db.select().from(schema.recoveryLeads).where(eq(schema.recoveryLeads.id, id))
+      assert.equal(lead?.pipelineStage, 'novos-leads', `${crm.name}: deveria remapear "novo_contato" pra "novos-leads"`)
+    }
+  } finally {
+    __resetSyncAgentsStageCacheForTests()
+    await harness.db.delete(schema.settings)
+  }
+})
+
+test('sem pipeline_columns customizado, o crm nativo mantém o id legado (comportamento de sempre, ex. AutonomIA)', async () => {
+  const { __resetSyncAgentsStageCacheForTests } = await import('../src/lib/sync-agents')
+  try {
+    for (const crm of providers) {
+      __resetSyncAgentsStageCacheForTests()
+      await harness.db.delete(schema.settings).where(eq(schema.settings.companyId, crm.id))
+      const id = await seed(crm)
+      await runSync()
+      const [lead] = await harness.db.select().from(schema.recoveryLeads).where(eq(schema.recoveryLeads.id, id))
+      assert.equal(lead?.pipelineStage, 'novo_contato')
+    }
+  } finally {
+    __resetSyncAgentsStageCacheForTests()
+  }
+})
