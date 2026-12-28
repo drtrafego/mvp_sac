@@ -94,6 +94,12 @@ const baseSettingsFields = () => ({
   uazapiInstanceToken: text('uazapi_instance_token'),
   notificationPhone: text('notification_phone'),
   notificationEmail: text('notification_email'),
+  // Pedido do Gastão (28/12/2026, "esse aviso de leads novo no autonomia que
+  // eu não preciso mais é a nina que está atendendo pode retirar"): some
+  // empresas têm bot respondendo automaticamente, e o e-mail de "novo lead"
+  // (notify-lead.ts) perde sentido ali. Desliga por empresa, sem mexer no
+  // comportamento das demais.
+  newLeadNotificationsDisabled: boolean('new_lead_notifications_disabled').notNull().default(false),
   // Brevo (E-mail transacional e notificações)
   brevoApiKey: text('brevo_api_key'),
   brevoSenderEmail: text('brevo_sender_email'),

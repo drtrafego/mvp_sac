@@ -26,10 +26,14 @@ export async function resolveNotifyTarget(companyId: number, dbClient = db): Pro
       name: companies.name,
       ownerId: companies.stackAuthUserId,
       configured: settings.notificationEmail,
+      disabled: settings.newLeadNotificationsDisabled,
     }).from(companies)
       .leftJoin(settings, and(eq(settings.companyId, companies.id), eq(settings.companyId, companyId)))
       .where(eq(companies.id, companyId))
     if (!company) return null
+    // Pedido do Gastão (28/12/2026): empresa com bot respondendo sozinho não
+    // precisa do aviso de "novo lead" (ex.: AutonomIA/Nina).
+    if (company.disabled) return null
 
     const configured = parseNotificationEmail(company.configured)
     if (configured) {

@@ -72,6 +72,14 @@ test('configuração explícita tem precedência e os endereços são enviados j
   assert.deepEqual(ownerLookups, [])
 })
 
+test('empresa com newLeadNotificationsDisabled não recebe aviso, mesmo com e-mail configurado (pedido do Gastão 28/12/2026: bot já atende, ex. AutonomIA)', async () => {
+  await harness.db.insert(settings).values({ companyId: 1, notificationEmail: 'avisos@exemplo.invalid', newLeadNotificationsDisabled: true })
+  const [lead] = await makeLeads(1, 1)
+  await notifications.notifyNewLead(1, lead)
+  assert.equal(sent.length, 0)
+  assert.equal((await notifications.resolveNotifyTarget(1)), null)
+})
+
 test('prefere cliente e admin ativo; cai no proprietário interno quando só há agência', async () => {
   await harness.db.insert(companyMembers).values([
     { companyId: 1, email: agencyEmail, stackAuthUserId: 'owner-1', status: 'ativo', role: 'admin' },
@@ -192,17 +200,19 @@ test('DDL do boot é reaplicável e preserva dados legados', async () => {
   const [lead] = await makeLeads(1, 1)
   await harness.pg.exec(`
     ALTER TABLE settings DROP COLUMN notification_email;
+    ALTER TABLE settings DROP COLUMN new_lead_notifications_disabled;
     ALTER TABLE recovery_leads DROP COLUMN new_lead_notified_at;
     DROP TABLE new_lead_email_limits;
   `)
   const client = (strings: TemplateStringsArray) => harness.pg.exec(strings[0])
   await ensureLeadNotificationSchema(client)
-  await harness.db.update(settings).set({ notificationEmail: 'teste@exemplo.invalid' }).where(eq(settings.companyId, 1))
+  await harness.db.update(settings).set({ notificationEmail: 'teste@exemplo.invalid', newLeadNotificationsDisabled: true }).where(eq(settings.companyId, 1))
   await ensureLeadNotificationSchema(client)
   const [storedLead] = await harness.db.select().from(recoveryLeads).where(eq(recoveryLeads.id, lead.id))
   const [storedSettings] = await harness.db.select().from(settings).where(eq(settings.companyId, 1))
   assert.equal(storedLead.name, 'Lead 1')
   assert.equal(storedLead.newLeadNotifiedAt, null)
   assert.equal(storedSettings.notificationEmail, 'teste@exemplo.invalid')
+  assert.equal(storedSettings.newLeadNotificationsDisabled, true)
   assert.deepEqual(await harness.db.select().from(newLeadEmailLimits), [])
 })

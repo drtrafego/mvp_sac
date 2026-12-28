@@ -782,6 +782,12 @@ export async function ensureLeadNotificationSchema(client: SchemaSqlClient): Pro
           reservations timestamptz[] NOT NULL
         );
       END IF;
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'settings' AND column_name = 'new_lead_notifications_disabled'
+      ) THEN
+        ALTER TABLE public.settings ADD COLUMN IF NOT EXISTS new_lead_notifications_disabled boolean NOT NULL DEFAULT false;
+      END IF;
     END
     $$
   `
