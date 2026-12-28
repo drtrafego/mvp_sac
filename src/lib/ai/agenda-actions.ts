@@ -21,7 +21,7 @@ import {
   buscarSlots,
   type SlotsResultado,
 } from '@/lib/agenda-autonomia'
-import { pareceFechamento, textoDeRecusa, textoPedeDados } from './security-filters'
+import { pareceFechamento, textoConfirmacaoAgenda, textoDeRecusa, textoPedeDados } from './security-filters'
 import { notifyGastaoAgendaIndisponivel } from '@/lib/telegram-notify'
 import type { AcaoDetectada } from './ai-bridge'
 
@@ -236,7 +236,16 @@ export async function executarAcaoDetectada(
           return { textoVisivel: MOVER_RECUSADO, novoState: state }
         }
         state = { ...state, start, end }
-        return { textoVisivel, novoState: state }
+        if (!state.email) {
+          // Não devia acontecer: todo state com eventId nasceu de um book
+          // com email obrigatório. Log pra virar sinal se um dia acontecer
+          // (sem isso, a falta de confirmação real volta em silêncio).
+          console.error(`[Agenda Actions] remarcar (via BOOK) com sucesso mas sem email no state (tel=...${telefone.slice(-4)})`)
+        }
+        return {
+          textoVisivel: state.email ? textoConfirmacaoAgenda({ start, end, email: state.email, remarcado: true }) : textoVisivel,
+          novoState: state,
+        }
       } catch (err) {
         console.error('[Agenda Actions] remarcarReuniao (via BOOK) falhou:', err)
         return { textoVisivel: textoDeRecusa(undefined), novoState: state }
@@ -281,7 +290,7 @@ export async function executarAcaoDetectada(
         return { textoVisivel: textoDeRecusa(r.erro), novoState: state }
       }
       state = { eventId: r.event_id, start, end, nome, email }
-      return { textoVisivel, novoState: state }
+      return { textoVisivel: textoConfirmacaoAgenda({ start, end, email }), novoState: state }
     } catch (err) {
       console.error('[Agenda Actions] marcarReuniao falhou:', err)
       return { textoVisivel: textoDeRecusa(undefined), novoState: state }
@@ -318,7 +327,13 @@ export async function executarAcaoDetectada(
         return { textoVisivel: MOVER_RECUSADO, novoState: state }
       }
       state = { ...state, start, end }
-      return { textoVisivel, novoState: state }
+      if (!state.email) {
+        console.error(`[Agenda Actions] RESCHEDULE com sucesso mas sem email no state (tel=...${telefone.slice(-4)})`)
+      }
+      return {
+        textoVisivel: state.email ? textoConfirmacaoAgenda({ start, end, email: state.email, remarcado: true }) : textoVisivel,
+        novoState: state,
+      }
     } catch (err) {
       console.error('[Agenda Actions] remarcarReuniao falhou:', err)
       return { textoVisivel: MOVER_RECUSADO, novoState: state }

@@ -229,7 +229,14 @@ test('executarAcaoDetectada: realiza agendamento com sucesso quando horário bat
   assert.equal(dadosChamada.end, '2026-09-25T11:00:00-03:00')
   assert.equal(dadosChamada.email, 'cliente@teste.com')
   assert.equal(res.novoState.eventId, 'evento_real_999')
-  assert.equal(res.textoVisivel, 'Reunião marcada para amanhã às 10:30!')
+  // Achado real do Gastão/Luana (28/12/2026, caso Eliana Gratão, lead 96997):
+  // depois do marcarReuniao voltar OK de verdade, a fala tem que ser uma
+  // confirmação de fato (dia/hora/duração/e-mail), não o texto da ponte
+  // gerado antes de saber o resultado.
+  assert.equal(
+    res.textoVisivel,
+    'Prontinho, marquei pra sexta-feira, 25/09 às 10:30 (horário de Brasília), uma call de 30 minutos. Já mandei o convite com o link do Google Meet pro seu e-mail (cliente@teste.com).',
+  )
 })
 
 test('executarAcaoDetectada (book): falha de infra na consulta de agenda não pode dizer "horário ocupado" (achado real, lead 96262, 27/12/2026)', async () => {
@@ -315,4 +322,93 @@ test('executarAcaoDetectada: impede remarcação (reschedule) para horário fora
   assert.equal(res.novoState.start, '2026-09-25T10:30:00-03:00')
   // Retorna texto de recusa de mover
   assert.ok(res.textoVisivel.includes('não consegui mexer nesse horário agora'))
+})
+
+test('executarAcaoDetectada (reschedule): sucesso real vira confirmação de fato, não o texto antigo da ponte', async () => {
+  const fakeNow = new Date('2026-09-25T09:00:00-03:00')
+
+  const mockBuscarSlots = async (): Promise<SlotsResultado> => {
+    return {
+      ok: true,
+      horarios: [{ start: '2026-09-25T14:00:00-03:00', end: '2026-09-25T14:30:00-03:00' }],
+    }
+  }
+  const mockRemarcarReuniao = async (): Promise<any> => ({ ok: true, event_id: 'evento_existente' })
+
+  const estadoExistente: AiScheduleState = {
+    eventId: 'evento_existente',
+    start: '2026-09-25T10:30:00-03:00',
+    end: '2026-09-25T11:00:00-03:00',
+    nome: 'Cliente',
+    email: 'c@teste.com',
+  }
+
+  const acaoReschedule: AcaoDetectada = {
+    tipo: 'reschedule',
+    start: '2026-09-25T14:00:00-03:00',
+    end: '2026-09-25T14:30:00-03:00',
+  }
+
+  const res = await executarAcaoDetectada(
+    {
+      acao: acaoReschedule,
+      textoVisivel: 'Remarcado para às 14:00!',
+      telefone: '5511999998888',
+      nomeContato: 'Cliente',
+      state: estadoExistente,
+    },
+    { buscarSlotsFn: mockBuscarSlots as any, remarcarReuniaoFn: mockRemarcarReuniao as any, now: () => fakeNow },
+  )
+
+  assert.equal(res.novoState.start, '2026-09-25T14:00:00-03:00')
+  assert.equal(
+    res.textoVisivel,
+    'Remarquei pra sexta-feira, 25/09 às 14:00 (horário de Brasília), uma call de 30 minutos. Já mandei o convite com o link do Google Meet pro seu e-mail (c@teste.com).',
+  )
+})
+
+test('executarAcaoDetectada (book com eventId já existente): mudar o horário por "book" também confirma de fato (caso real Eliana Gratão, lead 96997, 28/12/2026)', async () => {
+  const fakeNow = new Date('2026-09-25T09:00:00-03:00')
+
+  const mockBuscarSlots = async (): Promise<SlotsResultado> => {
+    return {
+      ok: true,
+      horarios: [{ start: '2026-09-25T19:30:00-03:00', end: '2026-09-25T20:00:00-03:00' }],
+    }
+  }
+  const mockRemarcarReuniao = async (): Promise<any> => ({ ok: true, event_id: 'evento_existente' })
+
+  const estadoExistente: AiScheduleState = {
+    eventId: 'evento_existente',
+    start: '2026-09-25T10:30:00-03:00',
+    end: '2026-09-25T11:00:00-03:00',
+    nome: 'Eliana',
+    email: 'elianagratao26@gmail.com',
+  }
+
+  // A ponte reconhece como "book" (não "reschedule") quando o lead escolhe
+  // outro horário na mesma conversa — o caso real caiu exatamente aqui.
+  const acaoBookComEventoExistente: AcaoDetectada = {
+    tipo: 'book',
+    start: '2026-09-25T19:30:00-03:00',
+    end: '2026-09-25T20:00:00-03:00',
+  }
+
+  const res = await executarAcaoDetectada(
+    {
+      acao: acaoBookComEventoExistente,
+      textoVisivel: 'Anotei o horário de hoje às 19:30, Eliana. Falta só confirmar o sistema registrar com seu e-mail.',
+      telefone: '5566996396949',
+      nomeContato: 'Eliana',
+      state: estadoExistente,
+    },
+    { buscarSlotsFn: mockBuscarSlots as any, remarcarReuniaoFn: mockRemarcarReuniao as any, now: () => fakeNow },
+  )
+
+  assert.equal(res.novoState.start, '2026-09-25T19:30:00-03:00')
+  assert.equal(
+    res.textoVisivel,
+    'Remarquei pra sexta-feira, 25/09 às 19:30 (horário de Brasília), uma call de 30 minutos. Já mandei o convite com o link do Google Meet pro seu e-mail (elianagratao26@gmail.com).',
+  )
+  assert.ok(!res.textoVisivel.includes('Falta só confirmar'), 'nunca pode deixar ir a fala antiga de "falta confirmar" quando o agendamento já foi real')
 })

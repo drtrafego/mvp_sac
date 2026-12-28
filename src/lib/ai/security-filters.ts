@@ -27,6 +27,30 @@ export function textoPedeDados(nome?: string | null): string {
   return 'Por favor, preciso do seu nome e do seu e-mail pra eu marcar e te enviar o convite do Google Meet.'
 }
 
+// Achado real do Gastão/Luana (28/12/2026, caso Eliana Gratão, lead 96997):
+// depois do marcarReuniao/remarcarReuniao voltar OK de verdade, a fala
+// visível que ia pro lead continuava sendo o texto da ponte GERADO ANTES de
+// saber o resultado real (ex. "falta só confirmar o sistema registrar com
+// seu e-mail") — nunca uma confirmação de fato. Substitui a fala inteira
+// quando a agenda confirma de verdade, com dia/hora em Brasília e a duração
+// real do slot (não fixa; cada empresa pode configurar outra duração em
+// `AGENDA_SLOT_MINUTES`). O link do Google Meet não é citado literalmente
+// aqui porque a API de agenda não devolve esse link pro SAC hoje — o convite
+// por e-mail do Google Calendar já carrega o link sozinho.
+export function textoConfirmacaoAgenda(opts: { start: string; end: string; email: string; remarcado?: boolean }): string {
+  const inicio = new Date(opts.start)
+  const fim = new Date(opts.end)
+  const diaSemana = inicio.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long' })
+  const diaMes = inicio.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' })
+  const hora = inicio.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' })
+  const duracaoMin = Math.round((fim.getTime() - inicio.getTime()) / 60_000)
+  const duracao = duracaoMin >= 60 && duracaoMin % 60 === 0
+    ? `${duracaoMin / 60} hora${duracaoMin === 60 ? '' : 's'}`
+    : `${duracaoMin} minutos`
+  const verbo = opts.remarcado ? 'Remarquei' : 'Prontinho, marquei'
+  return `${verbo} pra ${diaSemana}, ${diaMes} às ${hora} (horário de Brasília), uma call de ${duracao}. Já mandei o convite com o link do Google Meet pro seu e-mail (${opts.email}).`
+}
+
 // Substitui a fala inteira quando a agenda recusa ou falha: nunca deixa ir
 // junto o "fechado!" de uma reserva que não nasceu.
 export function textoDeRecusa(erro?: string | null): string {
