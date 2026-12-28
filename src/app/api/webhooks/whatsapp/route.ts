@@ -86,7 +86,13 @@ async function resolveImportedLeadUpsertPhone(companyId: number, inboundPhone: s
     if (candidate.channel && candidate.channel !== 'whatsapp') return inboundPhone
     if (candidate.platform === 'import_planilha' ||
         candidate.metaLeadgenId ||
-        (!candidate.platform && candidate.eventType === 'api_outbound') ||
+        // Achado do qa (28/12/2026): desde que messages/route.ts passou a
+        // gravar `platform: 'sac'` em todo lead de abordagem (fix do
+        // incidente "respostas em chats diferentes"), a condição exigindo
+        // platform FALSY nunca mais bate pra lead novo — reabriria a MESMA
+        // classe de duplicata pelo caminho do nono dígito. Aceita platform
+        // null (leads antigos, antes do fix) OU 'sac' (leads novos).
+        ((!candidate.platform || candidate.platform === 'sac') && candidate.eventType === 'api_outbound') ||
         (candidate.platform === 'sac' && candidate.eventType === 'meta_lead_ads')) return candidate.phone
 
     return inboundPhone

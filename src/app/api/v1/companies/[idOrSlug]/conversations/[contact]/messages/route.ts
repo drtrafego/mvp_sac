@@ -366,6 +366,18 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
         : resolved.identifier.kind === 'phone'
           ? (resolved.identifier.digits || resolved.identifier.raw)
           : contact
+      // BUG real achado em 28/12/2026 (abordagem diária da AutonomIA,
+      // incidente do Gastão "respostas ficando em chats diferentes"): este
+      // insert nunca setava `platform`, então o lead nascia com platform NULL
+      // — fora da lista que o índice único recovery_leads_chat_company_phone_unique
+      // cobre (`platform in ('instagram','sac','hermes','import_planilha')`,
+      // ver webhooks/whatsapp/route.ts). Quando o contato respondia rápido no
+      // WhatsApp, o upsert do webhook não enxergava esse lead como conflito
+      // (o arbiter do ON CONFLICT só considera linhas que satisfazem o WHERE
+      // do índice) e criava um SEGUNDO lead pro mesmo telefone — a resposta
+      // real do cliente caía num chat diferente do que recebeu a abordagem.
+      // `platform: 'sac'` aqui iguala o valor que o webhook já usa pro mesmo
+      // tipo de conversa, fechando essa lacuna pra leads criados a partir de agora.
       const [newLead] = await db
         .insert(recoveryLeads)
         .values({
@@ -375,6 +387,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
           ...(contactEmail ? { email: contactEmail } : {}),
           name: leadNameInput || (contactEmail ? `Contato ${contactEmail.split('@')[0].slice(-4)}` : `Contato ${contact.slice(-4)}`),
           channel: requestedChannel,
+          platform: 'sac',
           status: 'in_conversation',
           eventType: 'api_outbound',
         })

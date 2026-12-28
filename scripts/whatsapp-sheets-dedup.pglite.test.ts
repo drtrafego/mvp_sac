@@ -592,6 +592,34 @@ describe('Deduplicação planilha → WhatsApp (Opção B — recorte estreito 1
     assert.equal(mergedIntoDup.length, 0, 'não deve ter mesclado a mensagem ambígua em nenhum dos dois leads candidatos')
   })
 
+  test('lead de mineração (platform sac, api_outbound) reconcilia resposta automática sem o 9º dígito', async () => {
+    // Achado do qa (28/12/2026): desde que messages/route.ts passou a gravar
+    // platform 'sac' (fix do incidente "respostas em chats diferentes"), todo
+    // lead de abordagem NOVO nasce com platform 'sac', não mais NULL — a
+    // reconciliação de variante de dígito (webhooks/whatsapp/route.ts) tem que
+    // continuar funcionando pra esse caso, senão a mesma classe de duplicata
+    // volta pelo caminho do nono dígito.
+    await fixture.db.insert(schema.recoveryLeads).values({
+      companyId: COMPANY_1,
+      phone: '5511998007777',
+      platform: 'sac',
+      channel: 'whatsapp',
+      eventType: 'api_outbound',
+      status: 'pending',
+    })
+
+    const resReply = await POST(metaWebhookRequest({ from: '551198007777', body: 'Resposta automática: fora do escritório' }))
+    assert.equal(resReply.status, 200)
+
+    const literalLeads = await fixture.db.select().from(schema.recoveryLeads)
+      .where(eq(schema.recoveryLeads.phone, '551198007777'))
+    assert.equal(literalLeads.length, 0, 'não deve nascer lead novo com a grafia literal (sem o 9) quando reconcilia com o de abordagem (platform sac)')
+
+    const sacLeadFromReply = await fixture.db.select().from(schema.recoveryLeads)
+      .where(and(eq(schema.recoveryLeads.phone, '5511998007777'), eq(schema.recoveryLeads.platform, 'sac')))
+    assert.equal(sacLeadFromReply.length, 1, 'a conversa nova deve nascer na grafia do lead de abordagem (com o 9), não na grafia literal do inbound')
+  })
+
   test('empresa sem planilha cria lead com a grafia da mensagem (sem 9 extra) e não reconcilia SAC sem planilha', async () => {
     const res12 = await POST(metaWebhookRequest({ company: 2, from: '551198765432', body: 'Oi sem planilha 12' }))
     assert.equal(res12.status, 200)
