@@ -109,13 +109,14 @@
 import { getInheritedPauseFields } from '@/lib/bot-pause'
 import { contextVersionBumpOnStageChange } from '@/lib/pipeline-stage-audit'
 import { NextRequest, NextResponse, after } from 'next/server'
-import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, notInArray, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { companies, metaConversionEvents, recoveryLeads, webhookReceived } from '@/lib/db/schema'
 import { formatBrazilianPhone } from '@/lib/whatsapp'
 import { checkHermesWebhookToken } from '@/lib/webhook-auth'
 import { maskedHeaders } from '@/lib/webhook-headers'
 import { META_EVENT_NAMES, scheduleEventId, sendConversionEvent } from '@/lib/meta-conversions-api'
+import { remapNativeStageToRealColumn } from '@/lib/sync-agents'
 
 // Janela de reaproveitamento de evento pendente/enviado quando o event_id
 // cai no fallback não determinístico (ver resolveEventTime() e FIX 2 dentro
@@ -211,6 +212,21 @@ function resolveEventTime(dataReserva?: string, horario?: string): { time: Date;
     if (!isNaN(d.getTime())) return { time: d, deterministic: true }
   }
   return { time: new Date(), deterministic: false }
+}
+
+// Estágios que o UPDATE de confirmação de reserva nunca pode regredir: sempre
+// o literal 'fechado' (id padrão de sucesso em DEFAULT_PIPELINE_COLUMNS,
+// válido pra toda empresa sem customização — é a proteção original) MAIS
+// successStage, só quando ele for um id REMAPEADO de verdade (diferente de
+// 'agendado', ex.: 'consulta-agendada' do Dr. Lucas). Achado real do qa
+// (29/12/2026): proteger só contra "successStage" quebra a proteção pra
+// qualquer empresa sem remapeamento (successStage vira o próprio 'agendado'
+// que o UPDATE está gravando, então 'fechado' <> 'agendado' é sempre
+// verdadeiro e um card fechado manualmente no Kanban seria reaberto pro
+// primeiro retry do bot). Exportada e testada isoladamente em
+// scripts/sync-agents-remap-stage.pglite.test.ts.
+export function pipelineStagesProtectedFromRegression(successStage: string): string[] {
+  return successStage === 'agendado' ? ['fechado'] : ['fechado', successStage]
 }
 
 export async function POST(
@@ -378,23 +394,33 @@ export async function POST(
     return NextResponse.json({ error: 'Falha ao gravar lead' }, { status: 500 })
   }
 
-  // Criação/atualização mantém a reserva em Agendado. Cancelamento
-  // chega no mesmo endpoint, mas marca o lead como cancelado/perdido e nunca
-  // dispara uma nova conversão para a Meta.
+  // Criação/atualização mantém a reserva em Agendado (ou no id real da coluna
+  // de sucesso da empresa, achado real 29/12/2026, confirmado por áudio dele
+  // — "no gramado isso tem que ter porque isso tem que ir lá pra meta": o
+  // sync-agents.ts já remapeia 'agendado' pro id customizado 'fechado' do
+  // Gramado/Dr. Lucas, mas este webhook gravava o legado cru sem passar pelo
+  // mesmo remapeamento, deixando 124 reservas confirmadas presas em
+  // "Agendado" em vez de "Fechado" no Kanban. Cancelamento chega no mesmo
+  // endpoint, mas marca o lead como cancelado/perdido e nunca dispara uma
+  // nova conversão para a Meta.
   // (roda em toda reserva confirmada, inclusive retries) e nunca regride um
   // card que já está em 'fechado' — esse estágio final só é decisão manual
   // de quem usa o Kanban, o bot nunca sabe de fechamento de venda de verdade.
+  const successStage = action === 'cancelled'
+    ? 'perdido'
+    : await remapNativeStageToRealColumn(company.slug, company.id, 'agendado')
+  const protectedStages = pipelineStagesProtectedFromRegression(successStage)
   try {
     await db
       .update(recoveryLeads)
       .set({
-        pipelineStage: action === 'cancelled' ? 'perdido' : 'agendado',
+        pipelineStage: successStage,
         status: action === 'cancelled' ? 'cancelled' : 'completed',
         updatedAt: new Date(),
         // Fatia 3.2: card do Kanban aberto antes da reserva recebe 409 em vez de
         // sobrescrever "Agendado". Só sobe quando etapa ou status mudam de fato.
         contextVersion: contextVersionBumpOnStageChange({
-          pipelineStage: action === 'cancelled' ? 'perdido' : 'agendado',
+          pipelineStage: successStage,
           status: action === 'cancelled' ? 'cancelled' : 'completed',
         }),
       })
@@ -403,7 +429,7 @@ export async function POST(
           eq(recoveryLeads.id, leadId),
           action === 'cancelled'
             ? sql`true`
-            : sql`(${recoveryLeads.pipelineStage} is null or ${recoveryLeads.pipelineStage} <> 'fechado')`,
+            : sql`(${recoveryLeads.pipelineStage} is null or ${notInArray(recoveryLeads.pipelineStage, protectedStages)})`,
         ),
       )
   } catch (e) {

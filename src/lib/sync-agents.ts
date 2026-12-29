@@ -1099,7 +1099,7 @@ async function loadRealStageIds(companyId: number): Promise<Set<string> | null> 
 // quando ela tem pipeline_columns customizado. Sem customização, ou sem
 // correspondência conhecida, devolve o valor legado sem mudança (nunca piora
 // o comportamento de quem já funciona).
-async function remapNativeStageToRealColumn(companySlug: string, companyId: number, legacyStage: string): Promise<string> {
+export async function remapNativeStageToRealColumn(companySlug: string, companyId: number, legacyStage: string): Promise<string> {
   const realIds = await loadRealStageIds(companyId)
   if (!realIds) return legacyStage
   const mapped = CUSTOM_PIPELINE_STAGE_MAP[companySlug]?.[legacyStage]
