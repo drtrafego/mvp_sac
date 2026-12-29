@@ -21,7 +21,6 @@ import postgres from 'postgres'
 import { sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { generateAndSendAiReply } from '@/lib/ai-reply'
-import { notifyGastaoAudioTravadoSemRecuperacao } from '@/lib/telegram-notify'
 
 export const CRON_STUCK_AUDIO_RECOVERY_ADVISORY_LOCK_KEY = 77422005
 // Folga real sobre a janela de expiração do lock (3 min, ai-reply.ts) —
@@ -87,7 +86,9 @@ export async function releaseStuckAudioRecoveryLock(client: ReturnType<typeof po
 }
 
 interface StuckAudioCandidate {
+  messageId: number
   leadId: number
+  companyId: number
   phone: string
   // true = o áudio travado ainda é o último inbound do lead (seguro reprocessar).
   // false = o lead já tem inbound mais novo por cima (órfão: avisar, não reprocessar).
@@ -97,32 +98,82 @@ interface StuckAudioCandidate {
 async function findStuckAudioCandidates(): Promise<StuckAudioCandidate[]> {
   const result = await db.execute(sql`
     with candidatos as (
-      select lead_id, max(phone) as phone, min(created_at) as oldest_stuck_at
-      from whatsapp_messages
-      where direction = 'inbound'
-        and message_type = 'audio'
-        and coalesce(btrim(content), '') = ''
-        and lead_id is not null
-        and created_at < now() - make_interval(mins => ${STUCK_AUDIO_MIN_AGE_MINUTES})
-        and created_at > now() - make_interval(hours => ${STUCK_AUDIO_MAX_AGE_HOURS})
-      group by lead_id
-      order by oldest_stuck_at asc
+      select wm.id as message_id, wm.lead_id, wm.company_id, wm.phone,
+        wm.created_at as stuck_at, ultimo.id as ultimo_inbound_id
+      from whatsapp_messages wm
+      join lateral (
+        select latest.id
+        from whatsapp_messages latest
+        where latest.lead_id = wm.lead_id and latest.direction = 'inbound'
+        order by latest.created_at desc, latest.id desc
+        limit 1
+      ) ultimo on true
+      where wm.direction = 'inbound'
+        and wm.message_type = 'audio'
+        and coalesce(btrim(wm.content), '') = ''
+        and wm.lead_id is not null
+        and wm.created_at < now() - make_interval(mins => ${STUCK_AUDIO_MIN_AGE_MINUTES})
+        and wm.created_at > now() - make_interval(hours => ${STUCK_AUDIO_MAX_AGE_HOURS})
+        and not exists (
+          select 1 from sac_audit_events e
+          where e.type = ${STUCK_AUDIO_ORPHAN_NOTIFIED_EVENT_TYPE}
+            and e.reference_type = 'whatsapp_message'
+            and e.reference_id = wm.id::text
+        )
+      order by (wm.id = ultimo.id) desc, wm.created_at asc, wm.id asc
       limit ${STUCK_AUDIO_BATCH_LIMIT}
-    ),
-    ultimo_inbound as (
-      select distinct on (c.lead_id) c.lead_id, wm.message_type, wm.content
-      from candidatos c
-      join whatsapp_messages wm on wm.lead_id = c.lead_id and wm.direction = 'inbound'
-      order by c.lead_id, wm.created_at desc, wm.id desc
     )
-    select c.lead_id, c.phone,
-      (ui.message_type = 'audio' and coalesce(btrim(ui.content), '') = '') as recoverable
-    from candidatos c
-    join ultimo_inbound ui on ui.lead_id = c.lead_id
-    order by c.oldest_stuck_at asc
+    select message_id, lead_id, company_id, phone,
+      (message_id = ultimo_inbound_id) as recoverable
+    from candidatos
+    order by stuck_at asc, message_id asc
   `)
-  return unwrapExecRows<{ lead_id: number; phone: string; recoverable: boolean }>(result)
-    .map(r => ({ leadId: r.lead_id, phone: r.phone, recoverable: r.recoverable }))
+  return unwrapExecRows<{
+    message_id: number
+    lead_id: number
+    company_id: number
+    phone: string
+    recoverable: boolean
+  }>(result).map(r => ({
+    messageId: r.message_id,
+    leadId: r.lead_id,
+    companyId: r.company_id,
+    phone: r.phone,
+    recoverable: r.recoverable,
+  }))
+}
+
+async function findStillStuckMessageIds(messageIds: number[]): Promise<Set<number>> {
+  if (messageIds.length === 0) return new Set()
+  const result = await db.execute(sql`
+    select id
+    from whatsapp_messages
+    where id in (${sql.join(messageIds.map(id => sql`${id}`), sql`, `)})
+      and direction = 'inbound'
+      and message_type = 'audio'
+      and coalesce(btrim(content), '') = ''
+  `)
+  return new Set(unwrapExecRows<{ id: number }>(result).map(row => row.id))
+}
+
+async function claimOrphanNotification(candidate: StuckAudioCandidate): Promise<boolean> {
+  const result = await db.execute(sql`
+    insert into sac_audit_events (
+      company_id, lead_id, type, actor_type, reference_type, reference_id, payload
+    )
+    select ${candidate.companyId}, ${candidate.leadId}, ${STUCK_AUDIO_ORPHAN_NOTIFIED_EVENT_TYPE},
+      'system', 'whatsapp_message', ${String(candidate.messageId)},
+      jsonb_build_object('state', 'claimed_before_send', 'messageId', cast(${candidate.messageId} as integer))
+    where not exists (
+      select 1 from sac_audit_events
+      where type = ${STUCK_AUDIO_ORPHAN_NOTIFIED_EVENT_TYPE}
+        and reference_type = 'whatsapp_message'
+        and reference_id = ${String(candidate.messageId)}
+    )
+    on conflict do nothing
+    returning id
+  `)
+  return unwrapExecRows<{ id: number }>(result).length > 0
 }
 
 export async function runStuckAudioRecoveryJob(
@@ -130,17 +181,14 @@ export async function runStuckAudioRecoveryJob(
 ): Promise<StuckAudioRecoveryJobResult> {
   const startedAt = Date.now()
   const candidates = await findStuckAudioCandidates()
-  const recoverableIds = candidates.filter(c => c.recoverable).map(c => c.leadId)
+  const recoverableCandidates = candidates.filter(c => c.recoverable)
+  const recoverableIds = [...new Set(recoverableCandidates.map(c => c.leadId))]
   const orphanedCandidates = candidates.filter(c => !c.recoverable)
-  const orphaned = orphanedCandidates.map(c => c.leadId)
-
-  for (const candidate of orphanedCandidates) {
-    await notifyGastaoAudioTravadoSemRecuperacao({ leadId: candidate.leadId, telefone: candidate.phone }).catch(() => {})
-  }
+  const orphaned = [...new Set(orphanedCandidates.map(c => c.leadId))]
 
   const stillStuck: number[] = []
   let budgetExceeded = false
-  const processed: number[] = []
+  const processed: { leadId: number; messageId: number }[] = []
   for (const leadId of recoverableIds) {
     if (Date.now() - startedAt > budgetMs) {
       budgetExceeded = true
@@ -148,16 +196,16 @@ export async function runStuckAudioRecoveryJob(
     }
     try {
       await generateAndSendAiReply(leadId)
-      processed.push(leadId)
+      const candidate = recoverableCandidates.find(c => c.leadId === leadId)
+      if (candidate) processed.push({ leadId, messageId: candidate.messageId })
     } catch (err) {
       console.error('[cron/stuck-audio-recovery] falha ao reprocessar lead', { leadId, err })
       stillStuck.push(leadId)
     }
   }
 
-  const recheck = processed.length > 0 ? await findStuckAudioCandidates() : []
-  const recheckIds = new Set(recheck.map(c => c.leadId))
-  const recovered = processed.filter(id => !recheckIds.has(id)).length
+  const recheckIds = await findStillStuckMessageIds(processed.map(item => item.messageId))
+  const recovered = processed.filter(item => !recheckIds.has(item.messageId)).length
 
   return {
     found: candidates.length,
