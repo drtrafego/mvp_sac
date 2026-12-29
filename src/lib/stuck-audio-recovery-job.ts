@@ -22,6 +22,8 @@ import { sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { generateAndSendAiReply } from '@/lib/ai-reply'
 
+const STUCK_AUDIO_ORPHAN_NOTIFIED_EVENT_TYPE = 'stuck_audio_orphan_notified'
+
 export const CRON_STUCK_AUDIO_RECOVERY_ADVISORY_LOCK_KEY = 77422005
 // Folga real sobre a janela de expiração do lock (3 min, ai-reply.ts) —
 // achado do qa: usar o mesmo número faria o job disputar o lock contra a
