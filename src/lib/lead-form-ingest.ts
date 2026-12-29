@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { and, desc, eq, sql, type SQL } from 'drizzle-orm'
+import { after } from 'next/server'
 import { db } from '@/lib/db'
 import { recoveryLeads, sacAuditEvents, whatsappMessages } from '@/lib/db/schema'
 import { getInheritedPauseFields } from '@/lib/bot-pause'
@@ -9,6 +10,7 @@ import { normalizeWhatsAppPhone } from '@/lib/whatsapp/jid'
 import { canonicalUazapiPhone } from '@/lib/whatsapp/uazapi-phone'
 import { brazilianMobilePhoneAlternatives } from '@/lib/whatsapp/sheet-lead-phone'
 import { notifyNewLead, type NewLeadNotificationRound } from '@/lib/notify-lead'
+import { META_EVENT_NAMES, leadEventId, sendConversionEvent } from '@/lib/meta-conversions-api'
 
 export type LeadFormSource = 'meta_leadgen' | 'google_sheets'
 export type LeadFormPlatform = 'sac' | 'import_planilha'
@@ -790,6 +792,37 @@ export async function ingestLeadFormSubmission(
       const candidate = { id: leadId, createdAt: parsedSubmittedAt, insertedAt: now }
       if (notifications) notifications.add(input.companyId, candidate)
       else await notifyNewLead(input.companyId, candidate)
+    }
+
+    // Evento "Lead" pra Meta Conversions API: até 29/12/2026 só disparava
+    // pra lead novo chegado via WhatsApp API oficial (webhooks/whatsapp/
+    // route.ts) — formulário nativo da Meta (Lead Ads/Instant Forms) nunca
+    // alimentava o pixel, achado real do Gastão por áudio ("nem os leads
+    // das campanhas de formulário geram leads no pixel"). Só pra
+    // 'meta_leadgen' (não 'google_sheets', que não vem de anúncio da Meta);
+    // sem metaPixelId/metaAdsAccessToken em settings, sendConversionEvent só
+    // devolve ok:false, sem lançar.
+    //
+    // after(), não `void` solto (achado bloqueante do qa, 29/12/2026): o
+    // único chamador de produção é o cron serverless
+    // (api/cron/sync-meta-leadforms/route.ts), que já usa after() pro mesmo
+    // motivo (notificationRound.flush(), linha ~67 daquele arquivo) — a
+    // função pode ser congelada assim que a resposta HTTP é enviada, matando
+    // o fetch à Graph API ainda em voo e perdendo o evento (status fica
+    // 'pending' pra sempre, sem cron de reconciliação pra essa tabela).
+    if (input.source === 'meta_leadgen') {
+      after(() =>
+        sendConversionEvent({
+          companyId: input.companyId,
+          leadId,
+          eventName: META_EVENT_NAMES.lead,
+          eventId: leadEventId(input.companyId, leadId),
+          phone,
+          email,
+          name: cleanName,
+          productName: 'Lead Ads (formulário)',
+        }).catch(() => {}),
+      )
     }
 
     return {

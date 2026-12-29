@@ -744,7 +744,13 @@ test('o handler WhatsApp mantém a ficha Meta e o opt-out na variante sem o nono
   assert.deepEqual(messages.map(message => [message.leadId, message.phone]), [
     [canonical.id, '5511988884001'], [canonical.id, '551188884001'],
   ])
-  assert.equal(scheduledReplies, 0)
+  // 1, não 0 (mudou em 29/12/2026): a criação do lead inicial via
+  // meta_leadgen (doRun() acima) agora agenda via after() o evento "Lead"
+  // pra Meta Conversions API (ingestLeadFormSubmission), mockado junto com
+  // o after() de resposta de IA nesta mesma contagem — a correção real é só
+  // essa agenda, as mensagens de WhatsApp (opt-out/sem nono dígito) abaixo
+  // continuam sem agendar nada.
+  assert.equal(scheduledReplies, 1)
 })
 
 test('DDL Meta com 55P03 preserva os dois GETs e o WhatsApp e retenta em ensureSchema', async (t) => {
@@ -835,8 +841,15 @@ test('cron Meta agrupa formulários, ignora a carga histórica e não avisa dupl
   assert.equal(response.status, 200)
   assert.equal((await response.json()).created, 8)
   assert.equal(sentLeadEmails.length, 0)
-  assert.equal(afterTasks.length, 1)
-  await afterTasks[0]()
+  // 11, não 1 (mudou em 29/12/2026): 10 leads novos via meta_leadgen (2 do
+  // bootstrap + 8 deste cron) agora agendam, cada um, o after() do evento
+  // "Lead" pra Meta Conversions API — mais o after() de flush das
+  // notificações por e-mail, que é o único que de fato altera
+  // sentLeadEmails. Roda TODAS as tasks pendentes (reflete o runtime real:
+  // a Vercel executa todo after() registrado, não só o primeiro) em vez de
+  // depender do índice/ordem de qual delas é o flush.
+  assert.equal(afterTasks.length, 11)
+  for (const task of afterTasks.splice(0, afterTasks.length)) await task()
   assert.deepEqual(sentLeadEmails.map(email => [email.companyId, email.to, email.subject]), [
     [1, [{ email: 'meta-avisos@exemplo.invalid' }], '6 novos leads: Ativa'],
   ])
