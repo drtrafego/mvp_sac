@@ -74,6 +74,8 @@ interface SettingsData {
   ga4Enabled: boolean
   ga4MeasurementId: string
   ga4ApiSecret: string
+  googleAdsCustomerId: string
+  googleAdsConversionActionId: string
   uazapiBaseUrl: string
   uazapiInstanceToken: string
   notificationPhone: string
@@ -160,6 +162,8 @@ const defaults: SettingsData = {
   ga4Enabled: false,
   ga4MeasurementId: '',
   ga4ApiSecret: '',
+  googleAdsCustomerId: '',
+  googleAdsConversionActionId: '',
   uazapiBaseUrl: '',
   uazapiInstanceToken: '',
   notificationPhone: '',
@@ -1234,6 +1238,8 @@ export default function ConfiguracoesPage() {
         ga4Enabled: data.ga4Enabled ?? false,
         ga4MeasurementId: data.ga4MeasurementId ?? '',
         ga4ApiSecret: data.ga4ApiSecret ?? '',
+        googleAdsCustomerId: data.googleAdsCustomerId ?? '',
+        googleAdsConversionActionId: data.googleAdsConversionActionId ?? '',
         uazapiBaseUrl: data.uazapiBaseUrl ?? '',
         uazapiInstanceToken: data.uazapiInstanceToken ?? '',
         notificationPhone: data.notificationPhone ?? '',
@@ -1947,6 +1953,30 @@ export default function ConfiguracoesPage() {
           <Label>API Secret</Label>
           <SecretInput value={form.ga4ApiSecret} onChange={v => set('ga4ApiSecret', v)} placeholder="Secret do fluxo Web no GA4" />
           <p className="text-micro text-fg-subtle max-w-[var(--w-form)]">No GA4: Administrador &gt; Fluxos de dados &gt; fluxo Web &gt; Measurement Protocol API secrets. O valor fica mascarado depois de salvo.</p>
+        </div>
+      </section>
+
+      {/* Google Ads (identificadores preservados do CRM antigo) */}
+      <section className="panel space-y-4 p-[var(--space-card)]">
+        <div className="flex items-center gap-2">
+          <h2 className="text-h2 text-fg">Google Ads</h2>
+          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-500/10 text-green-400 border border-green-500/20">
+            Identificação
+          </span>
+        </div>
+        <Separator className="bg-line-subtle" />
+        <p className="text-micro text-fg-subtle max-w-[var(--w-form)]">
+          Guarda a conta e a ação de conversão do Google Ads copiadas do CRM antigo. O SAC ainda não envia conversões por estes campos; nenhum anúncio é ativado.
+        </p>
+        <div className="space-y-1.5">
+          <Label>Customer ID da conta</Label>
+          <Input value={form.googleAdsCustomerId} onChange={e => set('googleAdsCustomerId', e.target.value)} placeholder="1234567890" className="bg-surface-inset border-line-subtle h-11 lg:h-9 max-w-[var(--w-form)]" />
+          <p className="text-micro text-fg-subtle max-w-[var(--w-form)]">ID numérico da conta do Google Ads, com ou sem hífens.</p>
+        </div>
+        <div className="space-y-1.5">
+          <Label>ID da ação de conversão</Label>
+          <Input value={form.googleAdsConversionActionId} onChange={e => set('googleAdsConversionActionId', e.target.value)} placeholder="123456789" className="bg-surface-inset border-line-subtle h-11 lg:h-9 max-w-[var(--w-form)]" />
+          <p className="text-micro text-fg-subtle max-w-[var(--w-form)]">ID da ação que recebe a conversão de contrato fechado.</p>
         </div>
       </section>
 

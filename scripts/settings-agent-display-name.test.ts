@@ -121,7 +121,12 @@ async function main() {
       const putResponse = await PUT(new NextRequest('http://localhost/api/settings', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ agentDisplayName: '  Clara Editada  ', brevoSenderName: 'SAC Teste' }),
+        body: JSON.stringify({
+          agentDisplayName: '  Clara Editada  ',
+          brevoSenderName: 'SAC Teste',
+          googleAdsCustomerId: '6907685124',
+          googleAdsConversionActionId: '7747749986',
+        }),
       }))
       assert.equal(putResponse.status, 200)
       assert.equal((await putResponse.json()).agentDisplayName, 'Clara Editada')
@@ -131,6 +136,8 @@ async function main() {
       const reread = await getResponse.json()
       assert.equal(reread.agentDisplayName, 'Clara Editada')
       assert.equal(reread.brevoSenderName, 'SAC Teste')
+      assert.equal(reread.googleAdsCustomerId, '6907685124')
+      assert.equal(reread.googleAdsConversionActionId, '7747749986')
 
       const [stored] = await sql`
         select agent_display_name, agent_display_name_manual
@@ -138,6 +145,13 @@ async function main() {
       `
       assert.equal(stored.agent_display_name, 'Clara Editada')
       assert.equal(stored.agent_display_name_manual, true)
+
+      const [storedSettings] = await sql`
+        select google_ads_customer_id, google_ads_conversion_action_id
+        from settings where company_id = ${seededCompany.id}
+      `
+      assert.equal(storedSettings.google_ads_customer_id, '6907685124')
+      assert.equal(storedSettings.google_ads_conversion_action_id, '7747749986')
     })
 
     await test('rejeita nome vazio ou longo sem apagar o valor persistido', async () => {
@@ -159,7 +173,11 @@ async function main() {
       const patchResponse = await agentPatch(new NextRequest('http://localhost/api/v1/companies/empresa-teste/settings', {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ agentDisplayName: '  Nome via API  ' }),
+        body: JSON.stringify({
+          agentDisplayName: '  Nome via API  ',
+          googleAdsCustomerId: '3095686796',
+          googleAdsConversionActionId: '7747908436',
+        }),
       }), routeContext)
       assert.equal(patchResponse.status, 200)
       assert.equal((await patchResponse.json()).company.agentDisplayName, 'Nome via API')
@@ -169,7 +187,10 @@ async function main() {
         routeContext,
       )
       assert.equal(getResponse.status, 200)
-      assert.equal((await getResponse.json()).company.agentDisplayName, 'Nome via API')
+      const v1Readback = await getResponse.json()
+      assert.equal(v1Readback.company.agentDisplayName, 'Nome via API')
+      assert.equal(v1Readback.settings.googleAdsCustomerId, '3095686796')
+      assert.equal(v1Readback.settings.googleAdsConversionActionId, '7747908436')
     })
   } finally {
     await sql.end({ timeout: 2 })

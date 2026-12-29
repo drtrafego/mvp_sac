@@ -95,6 +95,8 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
       'metaPixelId',
       'ga4MeasurementId',
       'ga4ApiSecret',
+      'googleAdsCustomerId',
+      'googleAdsConversionActionId',
       'uazapiBaseUrl',
       'uazapiInstanceToken',
       'notificationPhone',

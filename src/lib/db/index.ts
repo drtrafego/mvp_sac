@@ -1257,6 +1257,8 @@ function ensureCoreSchema(client: SchemaSqlClient): Promise<void> {
           client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS ga4_enabled boolean NOT NULL DEFAULT false`,
           client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS ga4_measurement_id text`,
           client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS ga4_api_secret text`,
+          client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS google_ads_customer_id text`,
+          client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS google_ads_conversion_action_id text`,
           client`ALTER TABLE recovery_leads ADD COLUMN IF NOT EXISTS google_click_id text`,
           client`ALTER TABLE recovery_leads ADD COLUMN IF NOT EXISTS google_gbraid text`,
           client`ALTER TABLE recovery_leads ADD COLUMN IF NOT EXISTS google_wbraid text`,
