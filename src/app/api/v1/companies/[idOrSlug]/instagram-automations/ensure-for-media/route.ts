@@ -122,6 +122,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
           matchType: suppliedMatchType || 'contains',
           dmMessage,
           isActive: true,
+          activatedAt: new Date(),
         })
         .onConflictDoNothing({
           target: [instagramCommentAutomations.companyId, instagramCommentAutomations.mediaId],
@@ -166,6 +167,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
       const globalUpdate = {
         ...updateData,
         isActive: true,
+        activatedAt: existingAutomation?.isActive ? existingAutomation.activatedAt : new Date(),
         mediaId: null,
         mediaUrl: null,
         publicReply: null,
@@ -188,8 +190,8 @@ export async function POST(req: NextRequest, { params }: Params): Promise<NextRe
         // processador envia somente a primeira regra que casa.
         const insertedResult = await db.execute(sql`
           insert into instagram_comment_automations
-            (company_id, name, media_id, media_url, keywords, match_type, dm_message, is_active, trigger_type)
-          select ${companyId}, ${suppliedName?.trim() || `Instagram ${keyword}`}, null, null, ${keyword}, ${suppliedMatchType || 'contains'}, ${dmMessage}, true, 'comment'
+            (company_id, name, media_id, media_url, keywords, match_type, dm_message, is_active, activated_at, trigger_type)
+          select ${companyId}, ${suppliedName?.trim() || `Instagram ${keyword}`}, null, null, ${keyword}, ${suppliedMatchType || 'contains'}, ${dmMessage}, true, now(), 'comment'
           where not exists (
             select 1 from instagram_comment_automations
             where company_id = ${companyId}

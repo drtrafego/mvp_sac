@@ -134,6 +134,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     const updateData: Record<string, unknown> = {
       updatedAt: new Date(),
     }
+    const nextIsActive = typeof body.isActive === 'boolean' ? body.isActive : Boolean(current.isActive)
 
     if (typeof body.name === 'string') updateData.name = body.name.trim()
     if (body.triggerType !== undefined) updateData.triggerType = nextTriggerType
@@ -150,6 +151,9 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     if (body.activeHoursStart !== undefined) updateData.activeHoursStart = typeof body.activeHoursStart === 'string' ? body.activeHoursStart.trim() || null : null
     if (body.activeHoursEnd !== undefined) updateData.activeHoursEnd = typeof body.activeHoursEnd === 'string' ? body.activeHoursEnd.trim() || null : null
     if (typeof body.isActive === 'boolean') updateData.isActive = body.isActive
+    if (nextIsActive !== Boolean(current.isActive)) {
+      updateData.activatedAt = nextIsActive ? new Date() : null
+    }
     if (typeof body.requireFollowCheck === 'boolean') updateData.requireFollowCheck = body.requireFollowCheck
     if (body.autoTag !== undefined) updateData.autoTag = typeof body.autoTag === 'string' ? normalizeTag(body.autoTag) || null : null
 

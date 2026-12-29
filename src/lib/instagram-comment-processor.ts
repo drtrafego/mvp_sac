@@ -25,6 +25,10 @@ import { normalizeTag, PESSOA_TAG } from '@/lib/lead-tags'
 import { isPersonOptedOut } from '@/lib/person-send-guard'
 import { isUniqueViolation } from '@/lib/webhook-dedup'
 import {
+  instagramAutomationActivationBoundary,
+  isInstagramAutomationEventAfterActivation,
+} from '@/lib/instagram-automation-activation'
+import {
   INSTAGRAM_COMMENT_DM_TEMPLATE_ID,
   INSTAGRAM_COMMENT_DM_TEMPLATE_KEYWORD,
   INSTAGRAM_COMMENT_DM_TEMPLATE_URL,
@@ -399,6 +403,36 @@ export async function processInstagramComment(event: CommentEventData) {
   }
   const dedupeScope = matchedRule.triggerType === 'both' ? 'both' as const : undefined
 
+  // Meta can redeliver a webhook long after it was received. The event must
+  // be newer than this rule's activation, and an unknown timestamp is not
+  // safe to treat as current. Resolve the timestamp once and reuse it below
+  // for the template's separate Meta messaging-window check.
+  let commentCreatedAt = parseCommentCreatedAt(event.commentCreatedAt)
+  if (!commentCreatedAt) {
+    try {
+      const timestamp = await getInstagramCommentCreatedAt({ commentId, companyId })
+      if (timestamp.ok) commentCreatedAt = timestamp.createdAt ?? null
+    } catch (error) {
+      console.error(`[Comment-to-DM Timestamp Error] Empresa ${companyId}, comment ${commentId}:`, error)
+    }
+  }
+  const activationBoundary = instagramAutomationActivationBoundary(matchedRule)
+  if (!isInstagramAutomationEventAfterActivation(commentCreatedAt, activationBoundary)) {
+    await db.insert(instagramCommentLogs).values({
+      companyId,
+      commentId,
+      commenterId,
+      commenterUsername,
+      mediaId,
+      commentText,
+      matchedKeyword: matchedKeywordFound,
+      dedupeScope,
+      status: 'skipped',
+      errorMessage: 'timestamp_ausente_ou_anterior_a_ativacao',
+    }).onConflictDoNothing()
+    return { status: 'skipped', reason: 'event_before_automation_activation' }
+  }
+
   // Opt-out e anti-loop continuam bloqueando, independentemente da pausa.
   try {
     const block = await commentSafetyBlock(companyId, commenterId)
@@ -456,12 +490,7 @@ export async function processInstagramComment(event: CommentEventData) {
       return { status: 'blocked', reason: 'template_registration_or_consent_invalid' }
     }
 
-    let createdAt = parseCommentCreatedAt(event.commentCreatedAt)
-    if (!createdAt) {
-      const timestamp = await getInstagramCommentCreatedAt({ commentId, companyId })
-      if (timestamp.ok) createdAt = timestamp.createdAt ?? null
-    }
-    if (!createdAt || !isWithinMetaPrivateReplyWindow(createdAt, matchedRule.metaWindowHours || 168)) {
+    if (!commentCreatedAt || !isWithinMetaPrivateReplyWindow(commentCreatedAt, matchedRule.metaWindowHours || 168)) {
       await auditPreparedTemplate(companyId, 'instagram_comment_dm_blocked', commentId, {
         templateId: INSTAGRAM_COMMENT_DM_TEMPLATE_ID,
         reason: 'fora_da_janela_meta_ou_timestamp_indisponivel',
@@ -804,6 +833,25 @@ export async function processInstagramDirectKeyword(event: DirectKeywordEventDat
   }
   if (!matchedRule) return { status: 'skipped', reason: 'no_direct_keyword_matched', matched: false }
   const dedupeScope = matchedRule.triggerType === 'both' ? 'both' as const : undefined
+
+  const activationBoundary = instagramAutomationActivationBoundary(matchedRule)
+  if (!isInstagramAutomationEventAfterActivation(createdAt, activationBoundary)) {
+    await db.insert(instagramCommentLogs).values({
+      companyId,
+      // Do not occupy the (automation, person, media) delivery slot: a later
+      // valid event from the same person must still be eligible to send once.
+      automationId: null,
+      commentId: messageId,
+      commenterId: senderId,
+      mediaId: null,
+      commentText: text,
+      matchedKeyword,
+      dedupeScope,
+      status: 'skipped',
+      errorMessage: 'timestamp_ausente_ou_anterior_a_ativacao',
+    }).onConflictDoNothing()
+    return { status: 'skipped', reason: 'event_before_automation_activation', matched: false }
+  }
 
   // O "Pausar tudo" (chave da empresa/canal) NÃO participa: só opt-out, anti-loop, tag pessoa e pausa individual de atendente.
   let directBlock: Awaited<ReturnType<typeof resolveDirectBlock>>

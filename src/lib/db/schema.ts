@@ -90,11 +90,6 @@ const baseSettingsFields = () => ({
   ga4Enabled: boolean('ga4_enabled').notNull().default(false),
   ga4MeasurementId: text('ga4_measurement_id'),
   ga4ApiSecret: text('ga4_api_secret'),
-  // Google Ads: identificadores públicos da conta e da ação de conversão
-  // importados do CRM antigo. O SAC ainda não envia conversões por esta
-  // integração; estes campos apenas preservam a configuração por empresa.
-  googleAdsCustomerId: text('google_ads_customer_id'),
-  googleAdsConversionActionId: text('google_ads_conversion_action_id'),
   uazapiBaseUrl: text('uazapi_base_url'),
   uazapiInstanceToken: text('uazapi_instance_token'),
   notificationPhone: text('notification_phone'),
@@ -960,6 +955,9 @@ export const instagramCommentAutomations = pgTable('instagram_comment_automation
   // A tag nunca é enviada à Meta e mantém o escopo do canal Instagram.
   autoTag: text('auto_tag'),
   totalTriggered: integer('total_triggered').default(0),
+  // Eventos recebidos antes desta transição nunca podem disparar a regra.
+  // Regras antigas recebem backfill = created_at na migração idempotente.
+  activatedAt: timestamp('activated_at'),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
 }, (table) => [

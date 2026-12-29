@@ -1257,8 +1257,6 @@ function ensureCoreSchema(client: SchemaSqlClient): Promise<void> {
           client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS ga4_enabled boolean NOT NULL DEFAULT false`,
           client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS ga4_measurement_id text`,
           client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS ga4_api_secret text`,
-          client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS google_ads_customer_id text`,
-          client`ALTER TABLE settings ADD COLUMN IF NOT EXISTS google_ads_conversion_action_id text`,
           client`ALTER TABLE recovery_leads ADD COLUMN IF NOT EXISTS google_click_id text`,
           client`ALTER TABLE recovery_leads ADD COLUMN IF NOT EXISTS google_gbraid text`,
           client`ALTER TABLE recovery_leads ADD COLUMN IF NOT EXISTS google_wbraid text`,
@@ -1414,6 +1412,7 @@ function ensureCoreSchema(client: SchemaSqlClient): Promise<void> {
               meta_window_hours INTEGER NOT NULL DEFAULT 168,
               api_origin TEXT NOT NULL DEFAULT 'instagram_graph',
               total_triggered INTEGER DEFAULT 0,
+              activated_at TIMESTAMP,
               created_at TIMESTAMP DEFAULT NOW(),
               updated_at TIMESTAMP DEFAULT NOW()
             )
@@ -1713,6 +1712,11 @@ function ensureCoreSchema(client: SchemaSqlClient): Promise<void> {
 
         // Esta chave depende das colunas adicionadas acima; mantenha a criação
         // fora do Promise.allSettled para não haver corrida em banco existente.
+        // O instante de ativação também fica fora do lote paralelo: em banco
+        // novo a tabela acabou de ser criada acima; em banco existente, o
+        // backfill só pode acontecer depois do ADD COLUMN.
+        await client`ALTER TABLE instagram_comment_automations ADD COLUMN IF NOT EXISTS activated_at TIMESTAMP`
+        await client`UPDATE instagram_comment_automations SET activated_at = created_at WHERE is_active = true AND activated_at IS NULL`
         await client`
           CREATE UNIQUE INDEX IF NOT EXISTS instagram_comment_automations_company_template_unique
           ON instagram_comment_automations (company_id, template_id)

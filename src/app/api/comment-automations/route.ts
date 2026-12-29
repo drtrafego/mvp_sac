@@ -160,6 +160,7 @@ export async function POST(req: NextRequest) {
         apiOrigin: templateRegistration?.apiOrigin ?? 'instagram_graph',
         requireFollowCheck: Boolean(requireFollowCheck),
         autoTag: normalizedAutoTag || null,
+        activatedAt: requestedIsActive ? new Date() : null,
       })
       .returning()
 
