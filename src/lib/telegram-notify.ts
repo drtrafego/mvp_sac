@@ -73,6 +73,20 @@ export async function notifyGastaoRespostaIndisponivel(opts: { telefone: string;
   )
 }
 
+/**
+ * Achado do qa (29/12/2026, revisão do job stuck-audio-recovery-job.ts):
+ * em rajada de 3+ áudios no mesmo payload da Meta, só o mais recente volta a
+ * ser "o último inbound" do lead — os áudios anteriores ficam travados
+ * (content nulo) e nunca mais são escolhidos pra reprocesso automático,
+ * porque reabri-los pisaria numa conversa que já seguiu adiante. Em vez de
+ * ficarem invisíveis, avisa aqui pra conferência manual.
+ */
+export async function notifyGastaoAudioTravadoSemRecuperacao(opts: { leadId: number; telefone: string }): Promise<void> {
+  await sendTelegramToGastao(
+    `Áudio travado sem reprocesso automático: lead ${opts.leadId} (...${opts.telefone.slice(-4)}) tem um áudio antigo sem transcrição que não é mais a mensagem mais recente da conversa (rajada de vários áudios seguidos). Confira o Inbox desse lead.`,
+  )
+}
+
 export function isLeadFromMetaCampaign(lead: {
   trackingSource: string | null
   metaCampaignId: string | null
