@@ -28,6 +28,7 @@ const REQUEST_TIMEOUT_MS = 15000
 export const META_EVENT_NAMES = {
   purchase: 'Purchase',
   schedule: 'Schedule',
+  lead: 'Lead',
 } as const
 
 export type MetaConversionEventName = (typeof META_EVENT_NAMES)[keyof typeof META_EVENT_NAMES]
@@ -78,6 +79,17 @@ export function purchaseEventId(transactionId: string): string {
 export function scheduleEventId(companyId: number, leadId: number, reservationTime: Date | number): string {
   const t = reservationTime instanceof Date ? reservationTime.getTime() : reservationTime
   return `schedule_${companyId}_${leadId}_${t}`
+}
+
+/**
+ * event_id para o primeiro contato de um lead via WhatsApp API oficial da
+ * Meta (Gastão, 29/12/2026: "todo o contato que chegar... de API oficial...
+ * tem que criar essa pessoa no pixel"). Sem timestamp: o lead só nasce uma
+ * vez por empresa+telefone (índice único em recovery_leads), então isto é
+ * reproduzível por natureza — nunca duplica mesmo que o webhook reentregue.
+ */
+export function leadEventId(companyId: number, leadId: number): string {
+  return `lead_${companyId}_${leadId}`
 }
 
 function sha256Hex(v: string): string {
@@ -388,23 +400,29 @@ export async function sendConversionEvent(params: SendConversionEventParams): Pr
   if (params.eventName === META_EVENT_NAMES.purchase) {
     return { ok: false, error: 'Purchase não é enviado pelo SAC; a compra já é registrada pelo gateway' }
   }
+  // GA4 só cobre 'Purchase'/'Schedule' (Ga4SourceEventName): o evento 'Lead'
+  // (primeiro contato via WhatsApp API oficial) é só Meta, por pedido do
+  // Gastão — não existe hoje um "generate_lead" de GA4 pedido pra isso, e
+  // reaproveitar o mesmo nome GA4 do Schedule misturaria os dois conceitos.
   const [metaResult] = await Promise.all([
     sendMetaConversionEvent(params),
-    sendGa4Conversion({
-      companyId: params.companyId,
-      leadId: params.leadId,
-      eventId: params.eventId,
-      eventName: params.eventName,
-      eventTime: params.eventTime,
-      value: params.value,
-      currency: params.currency,
-      transactionId: params.transactionId,
-      productId: params.productId,
-      productName: params.productName,
-      email: params.email,
-      phone: params.phone,
-      rawPayload: params.rawPayload,
-    }),
+    params.eventName === META_EVENT_NAMES.lead
+      ? Promise.resolve({ ok: false as const, error: 'GA4 não cobre o evento Lead' })
+      : sendGa4Conversion({
+          companyId: params.companyId,
+          leadId: params.leadId,
+          eventId: params.eventId,
+          eventName: params.eventName,
+          eventTime: params.eventTime,
+          value: params.value,
+          currency: params.currency,
+          transactionId: params.transactionId,
+          productId: params.productId,
+          productName: params.productName,
+          email: params.email,
+          phone: params.phone,
+          rawPayload: params.rawPayload,
+        }),
   ])
   return metaResult
 }

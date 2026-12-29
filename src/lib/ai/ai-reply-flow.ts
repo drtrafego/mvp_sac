@@ -9,6 +9,7 @@ import { isLeadPauseBlockingChannel, isPauseOverridableByExemption } from '@/lib
 import { PASSIVE_INSTAGRAM_MESSAGE_TYPES, isInstagramAttachmentLabel } from '@/lib/instagram-attachments'
 import { classifyChannelInMemory } from '@/lib/inbox-channel-filter'
 import { notifyGastaoRespostaIndisponivel } from '@/lib/telegram-notify'
+import { META_EVENT_NAMES, scheduleEventId, sendConversionEvent } from '@/lib/meta-conversions-api'
 
 type Lead = typeof recoveryLeads.$inferSelect
 type Config = typeof settings.$inferSelect
@@ -578,6 +579,31 @@ export function createAiReplyHandler(deps: AiReplyDependencies) {
         const action = await deps.executeAction({ acao: envelope.acao_detectada, textoVisivel: text, telefone: lead.phone, nomeContato: lead.name || '', state: nextState }, { beforeExternalEffect: controlAllowsEffects })
         text = action.textoVisivel
         nextState = action.novoState
+        if (action.agendamentoConfirmado) {
+          // Gastão (28 e 29/12/2026): "eu quero que essa pessoa seja
+          // enviada pra meta" quando a Nina marca reunião — liga sozinho
+          // por empresa (sendConversionEvent só age com settings.metaPixelId
+          // + metaAdsAccessToken preenchidos), mesmo evento 'Schedule' já
+          // usado pela reserva do Hermes/Gramado.
+          // `void`, não `await`: a mensagem de confirmação pro lead (mais
+          // abaixo, deps.send) não pode esperar a chamada de rede à Graph
+          // API da Meta (achado do qa, 29/12/2026) — mesmo padrão já usado
+          // logo acima no arquivo (notifyGastaoRespostaIndisponivel).
+          void sendConversionEvent({
+            companyId: lead.companyId,
+            leadId: lead.id,
+            eventName: META_EVENT_NAMES.schedule,
+            eventId: scheduleEventId(lead.companyId, lead.id, new Date(action.agendamentoConfirmado.start).getTime()),
+            phone: lead.phone,
+            email: lead.email,
+            name: lead.name,
+            city: lead.city,
+            state: lead.state,
+            country: lead.country,
+            zipcode: lead.zipcode,
+            externalId: lead.cpfCnpj,
+          }).catch(() => {})
+        }
         await audit({
           type: 'ai_action_result',
           referenceId: String(current.id),

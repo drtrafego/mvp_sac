@@ -189,7 +189,18 @@ export async function executarAcaoDetectada(
     state: AiScheduleState
   },
   deps: AgendaActionsDeps = {},
-): Promise<{ textoVisivel: string; novoState: AiScheduleState }> {
+): Promise<{
+  textoVisivel: string
+  novoState: AiScheduleState
+  /**
+   * Preenchido só nos 3 pontos reais de sucesso (book novo, book que vira
+   * remarcar, reschedule puro) — nunca em falha, recusa ou ação sem efeito.
+   * Quem chama (ai-reply-flow.ts) usa isto, não o texto, pra decidir se
+   * dispara o evento Schedule pra Meta Conversions API (Gastão, 29/12/2026:
+   * "eu quero que essa pessoa seja enviada pra meta" quando marca reunião).
+   */
+  agendamentoConfirmado?: { eventId: string; start: string; end: string }
+}> {
   const { acao, telefone, nomeContato } = opts
   let state: AiScheduleState = { ...opts.state }
   const textoVisivel = opts.textoVisivel
@@ -245,6 +256,7 @@ export async function executarAcaoDetectada(
         return {
           textoVisivel: state.email ? textoConfirmacaoAgenda({ start, end, email: state.email, remarcado: true }) : textoVisivel,
           novoState: state,
+          agendamentoConfirmado: { eventId: state.eventId!, start, end },
         }
       } catch (err) {
         console.error('[Agenda Actions] remarcarReuniao (via BOOK) falhou:', err)
@@ -290,7 +302,11 @@ export async function executarAcaoDetectada(
         return { textoVisivel: textoDeRecusa(r.erro), novoState: state }
       }
       state = { eventId: r.event_id, start, end, nome, email }
-      return { textoVisivel: textoConfirmacaoAgenda({ start, end, email }), novoState: state }
+      return {
+        textoVisivel: textoConfirmacaoAgenda({ start, end, email }),
+        novoState: state,
+        agendamentoConfirmado: { eventId: r.event_id, start, end },
+      }
     } catch (err) {
       console.error('[Agenda Actions] marcarReuniao falhou:', err)
       return { textoVisivel: textoDeRecusa(undefined), novoState: state }
@@ -333,6 +349,7 @@ export async function executarAcaoDetectada(
       return {
         textoVisivel: state.email ? textoConfirmacaoAgenda({ start, end, email: state.email, remarcado: true }) : textoVisivel,
         novoState: state,
+        agendamentoConfirmado: { eventId: state.eventId!, start, end },
       }
     } catch (err) {
       console.error('[Agenda Actions] remarcarReuniao falhou:', err)

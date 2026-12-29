@@ -27,6 +27,7 @@ import { isWhatsAppOptOutButtonLabel, isWhatsAppOptOutExactText, isWhatsAppOptOu
 import { normalizeWhatsAppPhone } from '@/lib/whatsapp/jid'
 import { extractUazapi, readUazapiInstanceToken } from '@/lib/whatsapp/uazapi-webhook'
 import { phoneLookupVariants } from '@/lib/whatsapp/uazapi-phone'
+import { META_EVENT_NAMES, leadEventId, sendConversionEvent } from '@/lib/meta-conversions-api'
 import { brazilianMobilePhoneAlternatives } from '@/lib/whatsapp/sheet-lead-phone'
 import { stopAutomationEnrollmentsForPhone } from '@/lib/automations/enroll'
 import { applyOptOutForLead, OPT_OUT_TAG } from '@/lib/opt-out-tag'
@@ -515,6 +516,29 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const { inserted, ...upsertedLead } = leadResult
     const lead = await ensureLeadPausedBySwitch(upsertedLead)
     const leadId = lead.id
+
+    // Evento "Lead" pra Meta Conversions API: todo primeiro contato chegado
+    // pela API oficial da Meta (Gastão, 29/12/2026, áudio: "todo o contato
+    // que chegar... de API oficial... tem que criar essa pessoa no pixel...
+    // marcação pra gente entender que é diferente do leads vindo do site").
+    // Só dispara no INSERT novo (nunca em mensagem seguinte do mesmo lead) e
+    // só pro provider 'meta' (uazapi não é API oficial da Meta). Liga sozinho
+    // por empresa, igual o evento de reserva: sem metaPixelId/metaAdsAccessToken
+    // em settings, sendConversionEvent só devolve ok:false, sem lançar.
+    if (inserted && parsed.provider === 'meta') {
+      after(() =>
+        sendConversionEvent({
+          companyId,
+          leadId,
+          eventName: META_EVENT_NAMES.lead,
+          eventId: leadEventId(companyId, leadId),
+          phone,
+          name: lead.name,
+          productName: 'Lead WhatsApp API',
+          rawPayload: body,
+        }).catch(() => {})
+      )
+    }
 
     // Rastro da marcação de anúncio: lead novo (primeiro contato) ou mensagem
     // que trouxe `referral`. Sem isso não dá para saber, depois, se a Meta
