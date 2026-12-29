@@ -1047,19 +1047,19 @@ const CUSTOM_PIPELINE_STAGE_MAP: Record<string, Record<string, string>> = {
     compareceu: 'fechado',
     perdido: 'perdido',
   },
-  // "compareceu" do Dr. Lucas fica FORA deste mapa de propósito: o painel
-  // (src/lib/dashboard/lead-stats.ts, dashboardFunnelStageSql('lucas'))
-  // já reconhece o id legado 'compareceu' direto na métrica de "fechado"
-  // (vendas/procedimentos realizados), e o Dr. Lucas não tem uma coluna
-  // "Compareceu"/"Fechado" própria em settings.pipelineColumns — mapear
-  // isso para 'consulta-agendada' (achado do qa, 28/12/2026) faria o lead
-  // sumir da métrica de vendas no painel. Falta uma coluna real pro Kanban
-  // dele; sem ela, "compareceu" continua sem bater em nenhuma coluna
-  // visual (mesmo comportamento de antes), mas o painel continua certo.
+  // Gastão (29/12/2026): "consulta agendada é o final do dr. lucas" — não
+  // existe etapa de sucesso além dela no Kanban dele, então "compareceu" e
+  // "reserva_confirmada" (vindos do CRM nativo) caem no mesmo destino que
+  // "agendado". O painel (lead-stats.ts, dashboardFunnelStageSql('lucas'))
+  // já reconhece 'consulta-agendada' na métrica de agendamento/venda desde
+  // a correção anterior (achado do qa, 28/12/2026), então isso não some da
+  // métrica.
   drlucas: {
     novo_contato: 'novos-leads',
     em_atendimento: 'em-contato',
     agendado: 'consulta-agendada',
+    reserva_confirmada: 'consulta-agendada',
+    compareceu: 'consulta-agendada',
     perdido: 'perdido',
   },
 }
