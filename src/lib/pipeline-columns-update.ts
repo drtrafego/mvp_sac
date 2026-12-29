@@ -7,7 +7,10 @@ export const DEFAULT_PIPELINE_COLUMNS: PipelineColumn[] = [
   {id:'qualificado',label:'Qualificado',color:'#199e70'},
   {id:'agendado',label:'Agendado / Reserva',color:'#9085e9'},
   {id:'compareceu',label:'Compareceu',color:'#14b8a6'},
-  {id:'fechado',label:'Fechado / Ganho',color:'#008300'},
+  // Gastão (29/12/2026, áudio): "essa coluna já tem que ser padrão, todas
+  // as pessoas do CRM tem que ter um fechamento" — label só, id 'fechado'
+  // não muda (é a chave usada por sync-agents, dashboard e auditoria).
+  {id:'fechado',label:'Fechamento',color:'#008300'},
   {id:'perdido',label:'Perdido',color:'#ef4444'},
 ]
 export const DEFAULT_PIPELINE_STAGE_IDS = DEFAULT_PIPELINE_COLUMNS.map(c=>c.id)

@@ -54,7 +54,7 @@ const ACTIVE_CHAT_POLL_MS = 5_000
 const DEFAULT_PIPELINE_COLUMNS = [
   { id: 'novo_contato', label: 'Novo Contato' }, { id: 'em_atendimento', label: 'Em Atendimento' },
   { id: 'qualificado', label: 'Qualificado' }, { id: 'agendado', label: 'Agendado / Reserva' },
-  { id: 'compareceu', label: 'Compareceu' }, { id: 'fechado', label: 'Fechado / Ganho' },
+  { id: 'compareceu', label: 'Compareceu' }, { id: 'fechado', label: 'Fechamento' },
   { id: 'perdido', label: 'Perdido' },
 ]
 type ApprovedReply = { id: number; title: string; shortcut: string | null; body: string; variables: string[] | null; approvalState?: string }

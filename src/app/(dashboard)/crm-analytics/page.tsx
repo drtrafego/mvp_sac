@@ -22,7 +22,7 @@ const STAGE_CARDS: { key: 'novoContato' | 'qualificado' | 'agendado' | 'proposta
   { key: 'qualificado', label: 'Qualificado' },
   { key: 'agendado', label: 'Agendado' },
   { key: 'proposta', label: 'Proposta' },
-  { key: 'fechado', label: 'Fechado' },
+  { key: 'fechado', label: 'Fechamento' },
   { key: 'compareceu', label: 'Compareceu' },
   { key: 'perdido', label: 'Perdido' },
 ]

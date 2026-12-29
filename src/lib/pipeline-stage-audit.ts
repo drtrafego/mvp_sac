@@ -20,7 +20,7 @@ export type PipelineStageVia = 'kanban' | 'inbox'
 
 const DEFAULT_LABELS: Record<string, string> = {
   novo_contato: 'Novo Contato', em_atendimento: 'Em Atendimento', qualificado: 'Qualificado', agendado: 'Agendado / Reserva',
-  compareceu: 'Compareceu', fechado: 'Fechado / Ganho', perdido: 'Perdido',
+  compareceu: 'Compareceu', fechado: 'Fechamento', perdido: 'Perdido',
 }
 
 /** De/para quando a gravação mudou a etapa EFETIVA (a mesma que o Kanban mostra); senão null. */

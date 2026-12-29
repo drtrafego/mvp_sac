@@ -908,7 +908,7 @@ export interface LeadTimelineSources {
 
 const STAGE_LABELS: Record<string, string> = {
   novo_contato: 'Novo Contato', em_atendimento: 'Em Atendimento', qualificado: 'Qualificado', agendado: 'Agendado / Reserva',
-  compareceu: 'Compareceu', fechado: 'Fechado / Ganho', perdido: 'Perdido',
+  compareceu: 'Compareceu', fechado: 'Fechamento', perdido: 'Perdido',
 }
 
 const MESSAGE_TYPE_LABELS: Record<string, string> = {

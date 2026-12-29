@@ -133,7 +133,7 @@ const DEFAULT_STAGES: KanbanStage[] = [
   { id: 'qualificado', label: 'Qualificado', color: '#199e70' },
   { id: 'agendado', label: 'Agendado / Reserva', color: '#9085e9' },
   { id: 'compareceu', label: 'Compareceu', color: '#14b8a6' },
-  { id: 'fechado', label: 'Fechado / Ganho', color: '#008300' },
+  { id: 'fechado', label: 'Fechamento', color: '#008300' },
   { id: 'perdido', label: 'Perdido', color: '#ef4444' },
 ]
 

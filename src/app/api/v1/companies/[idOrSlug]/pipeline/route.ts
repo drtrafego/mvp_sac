@@ -15,7 +15,7 @@ const DEFAULT_STAGES = [
   { id: 'em_atendimento', label: 'Em Atendimento' },
   { id: 'qualificado', label: 'Qualificado' },
   { id: 'agendado', label: 'Agendado / Reserva' },
-  { id: 'fechado', label: 'Fechado / Ganho' },
+  { id: 'fechado', label: 'Fechamento' },
 ]
 
 export async function GET(req: NextRequest, { params }: Params): Promise<NextResponse> {
