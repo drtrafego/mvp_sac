@@ -15,8 +15,8 @@
 // payload da Meta, só o mais recente volta a ser "o último inbound" —
 // os áudios anteriores ficam travados e nunca mais são "o último", então
 // nunca são escolhidos pra reprocesso (reabri-los pisaria numa conversa que
-// já seguiu adiante). Esses casos avisam o Gastão em vez de ficarem
-// invisíveis (notifyGastaoAudioTravadoSemRecuperacao).
+// já seguiu adiante). Esses casos permanecem no resumo como órfãos, mas não
+// geram alerta Telegram: a notificação foi desativada para cessar o spam.
 import postgres from 'postgres'
 import { sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
@@ -103,6 +103,7 @@ async function findStuckAudioCandidates(): Promise<StuckAudioCandidate[]> {
       select wm.id as message_id, wm.lead_id, wm.company_id, wm.phone,
         wm.created_at as stuck_at, ultimo.id as ultimo_inbound_id
       from whatsapp_messages wm
+      join settings s on s.company_id = wm.company_id
       join lateral (
         select latest.id
         from whatsapp_messages latest
@@ -114,6 +115,8 @@ async function findStuckAudioCandidates(): Promise<StuckAudioCandidate[]> {
         and wm.message_type = 'audio'
         and coalesce(btrim(wm.content), '') = ''
         and wm.lead_id is not null
+        and nullif(btrim(s.ai_system_prompt), '') is not null
+        and nullif(btrim(s.ai_agent_key), '') is not null
         and wm.created_at < now() - make_interval(mins => ${STUCK_AUDIO_MIN_AGE_MINUTES})
         and wm.created_at > now() - make_interval(hours => ${STUCK_AUDIO_MAX_AGE_HOURS})
         and not exists (

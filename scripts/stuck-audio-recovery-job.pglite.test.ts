@@ -52,7 +52,11 @@ before(async () => {
   ;({ runStuckAudioRecoveryJob } = await import('../src/lib/stuck-audio-recovery-job'))
 
   await harness.db.insert(schema.companies).values({ id: 801, name: 'Empresa Teste', slug: 'empresa-teste-801' })
-  await harness.db.insert(schema.settings).values({ companyId: 801 })
+  await harness.db.insert(schema.settings).values({
+    companyId: 801,
+    aiSystemPrompt: 'persona de teste',
+    aiAgentKey: 'agente-de-teste',
+  })
 })
 
 let nextLeadId = 1
@@ -139,6 +143,44 @@ test('lead sem nenhum áudio travado não aparece', async () => {
   assert.ok(!reprocessedLeadIds.includes(otherLeadId))
   assert.ok(!result.orphaned.includes(otherLeadId))
   assert.ok(!result.stillStuck.includes(otherLeadId))
+})
+
+test('áudio de tenant sem persona/configuração de agente é legado e fica fora da seleção', async () => {
+  reprocessedLeadIds.length = 0
+  const cases: Array<{ companyId: number; prompt?: string; agentKey?: string }> = [
+    { companyId: 802, agentKey: 'agente-de-teste' },
+    { companyId: 803, prompt: 'persona de teste' },
+    { companyId: 804, prompt: '', agentKey: 'agente-de-teste' },
+    { companyId: 805, prompt: 'persona de teste', agentKey: '' },
+    { companyId: 806, prompt: '   ', agentKey: 'agente-de-teste' },
+    { companyId: 807, prompt: 'persona de teste', agentKey: '  ' },
+  ]
+
+  for (const [index, item] of cases.entries()) {
+    const leadId = 9801 + index
+    const phone = `551190000000${8 + index}`
+    await harness.db.insert(schema.companies).values({ id: item.companyId, name: `Tenant sem agente ${item.companyId}`, slug: `tenant-sem-agente-${item.companyId}` })
+    await harness.db.insert(schema.settings).values({
+      companyId: item.companyId,
+      ...(item.prompt !== undefined ? { aiSystemPrompt: item.prompt } : {}),
+      ...(item.agentKey !== undefined ? { aiAgentKey: item.agentKey } : {}),
+    })
+    await harness.db.insert(schema.recoveryLeads).values({
+      id: leadId, companyId: item.companyId, phone, eventType: 'teste_tenant_incompativel', contextVersion: 1,
+    })
+    await harness.db.insert(schema.whatsappMessages).values({
+      companyId: item.companyId, leadId, phone, direction: 'inbound', messageType: 'audio', content: '', createdAt: minutesAgo(10),
+    })
+  }
+
+  const result = await runStuckAudioRecoveryJob()
+
+  for (const index of cases.keys()) {
+    const leadId = 9801 + index
+    assert.ok(!reprocessedLeadIds.includes(leadId))
+    assert.ok(!result.orphaned.includes(leadId))
+    assert.ok(!result.stillStuck.includes(leadId))
+  }
 })
 
 test('generateAndSendAiReply falha para um lead: ele vai pra stillStuck, sem derrubar o lote', async () => {
