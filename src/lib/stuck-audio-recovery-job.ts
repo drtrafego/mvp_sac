@@ -207,6 +207,7 @@ export async function runStuckAudioRecoveryJob(
   }
 
   const recheckIds = await findStillStuckMessageIds(processed.map(item => item.messageId))
+  stillStuck.push(...processed.filter(item => recheckIds.has(item.messageId)).map(item => item.leadId))
   const recovered = processed.filter(item => !recheckIds.has(item.messageId)).length
 
   return {

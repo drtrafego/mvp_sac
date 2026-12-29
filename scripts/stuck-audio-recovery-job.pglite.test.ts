@@ -19,15 +19,18 @@ const reprocessedLeadIds: number[] = []
 const notifiedOrphans: { leadId: number; telefone: string }[] = []
 let failReprocessFor: Set<number> = new Set()
 let delayReprocessMs = 0
+let auditSeenBeforeNotify = false
 
 before(async () => {
   harness = await createSacTestDatabase([
-    schema.companies, schema.settings, schema.recoveryLeads, schema.whatsappMessages,
+    schema.companies, schema.settings, schema.recoveryLeads, schema.whatsappMessages, schema.sacAuditEvents,
   ])
   mock.module('@/lib/db', { namedExports: { db: harness.db } })
   mock.module('@/lib/telegram-notify', {
     namedExports: {
       notifyGastaoAudioTravadoSemRecuperacao: async (opts: { leadId: number; telefone: string }) => {
+        const audit = await harness.db.select().from(schema.sacAuditEvents)
+        auditSeenBeforeNotify = audit.some(row => row.type === 'stuck_audio_orphan_notified' && row.leadId === opts.leadId)
         notifiedOrphans.push(opts)
       },
     },
@@ -68,6 +71,7 @@ function minutesAgo(n: number) {
 test('áudio travado há mais de 5 min, ainda o último inbound: é reprocessado', async () => {
   reprocessedLeadIds.length = 0
   notifiedOrphans.length = 0
+  auditSeenBeforeNotify = false
   const leadId = await makeLead()
   await harness.db.insert(schema.whatsappMessages).values([
     { companyId: 801, leadId, phone: '5511900000000', direction: 'inbound', messageType: 'audio', content: 'primeiro áudio, ok', createdAt: minutesAgo(15) },
@@ -112,8 +116,13 @@ test('áudio travado órfão (rajada): lead já tem inbound mais novo por cima �
   assert.deepEqual(reprocessedLeadIds, [])
   assert.equal(result.found, 1)
   assert.deepEqual(result.orphaned, [leadId])
-  assert.equal(notifiedOrphans.length, 1)
-  assert.equal(notifiedOrphans[0]?.leadId, leadId)
+  assert.equal(notifiedOrphans.length, 0, 'o alerta de órfão fica desabilitado para cessar o spam')
+  assert.equal(auditSeenBeforeNotify, false)
+
+  const secondRun = await runStuckAudioRecoveryJob()
+  assert.equal(secondRun.orphaned.includes(leadId), true)
+  assert.equal(secondRun.found, 1)
+  assert.equal(notifiedOrphans.length, 0, 'rodadas seguintes também não podem avisar')
 })
 
 test('lead sem nenhum áudio travado não aparece', async () => {
