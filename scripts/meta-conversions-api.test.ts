@@ -12,6 +12,7 @@ import {
   buildCapiPayload,
   hashEmail,
   hashPhone,
+  inferGeoFromPhone,
   purchaseEventId,
   scheduleEventId,
 } from '../src/lib/meta-conversions-api'
@@ -98,6 +99,9 @@ assert.ok(!serializado.includes('jose'))
 assert.ok(!serializado.includes('Cliente@Exemplo.com'))
 
 // Sem valor (reserva/agendamento sem transação financeira, ex.: Gramado): sem custom_data.
+// Sem city/state/country explícitos: entram inferidos do DDD/DDI do telefone
+// (fallback de EMQ, ver inferGeoFromPhone), nunca ct (cidade não dá pra
+// inferir só do telefone).
 const payloadSemValor = buildCapiPayload({
   eventName: 'Schedule',
   eventId: 'schedule_7_42_1758473000000',
@@ -106,8 +110,54 @@ const payloadSemValor = buildCapiPayload({
   email: null,
 })
 assert.equal(payloadSemValor.data[0].custom_data, undefined)
-assert.deepEqual(payloadSemValor.data[0].user_data, { ph: [refSha256('5511999998888')] })
+assert.deepEqual(payloadSemValor.data[0].user_data, {
+  ph: [refSha256('5511999998888')],
+  st: [refSha256('sp')],
+  country: [refSha256('br')],
+})
 assert.equal('em' in payloadSemValor.data[0].user_data, false)
+assert.equal('ct' in payloadSemValor.data[0].user_data, false)
+
+// ─── inferGeoFromPhone: fallback real do achado de 29/12/2026 (Gramado) ────
+assert.deepEqual(inferGeoFromPhone('5511999998888'), { country: 'br', state: 'sp' }) // DDD 11 -> SP
+assert.deepEqual(inferGeoFromPhone('5551981641922'), { country: 'br', state: 'rs' }) // DDD 51 -> RS
+assert.deepEqual(inferGeoFromPhone('5492216118907'), { country: 'ar', state: null }) // Argentina
+assert.deepEqual(inferGeoFromPhone('595985689101'), { country: 'py', state: null }) // Paraguai
+assert.deepEqual(inferGeoFromPhone('598099296914'), { country: 'uy', state: null }) // Uruguai
+assert.deepEqual(inferGeoFromPhone(''), { country: null, state: null })
+assert.deepEqual(inferGeoFromPhone(null), { country: null, state: null })
+assert.deepEqual(inferGeoFromPhone('123'), { country: null, state: null }) // curto demais, sem DDI reconhecível
+// Lead de Instagram guarda phone como "ig_<id>" (achado do qa, 29/12/2026):
+// sem essa guarda, o replace(/\D/g) tirava só o "ig_" e tratava o ID do
+// Instagram como DDI/DDD real.
+assert.deepEqual(inferGeoFromPhone('ig_2335261340651707'), { country: null, state: null })
+assert.deepEqual(inferGeoFromPhone('ig_5511999998888'), { country: null, state: null })
+
+// String vazia (não null/undefined) também precisa cair no fallback: "??"
+// só pega null/undefined, e um bot que manda "estado": "" em vez de omitir o
+// campo não pode bloquear a inferência (achado do qa, 29/12/2026).
+const payloadComStringVazia = buildCapiPayload({
+  eventName: 'Schedule',
+  eventId: 'schedule_7_44_1758473000000',
+  eventTime,
+  phone: '5511999998888', // DDD 11 -> SP
+  state: '',
+  country: '',
+})
+assert.deepEqual(payloadComStringVazia.data[0].user_data.st, [refSha256('sp')])
+assert.deepEqual(payloadComStringVazia.data[0].user_data.country, [refSha256('br')])
+
+// Valor explícito sempre vence a inferência (o dado real nunca é descartado).
+const payloadComGeoExplicita = buildCapiPayload({
+  eventName: 'Schedule',
+  eventId: 'schedule_7_43_1758473000000',
+  eventTime,
+  phone: '5511999998888', // DDD 11 -> inferiria SP
+  state: 'RJ', // mas o lead já tinha RJ cadastrado: vence a inferência
+  country: 'PT', // idem: hóspede estrangeiro com telefone BR secundário
+})
+assert.deepEqual(payloadComGeoExplicita.data[0].user_data.st, [refSha256('rj')])
+assert.deepEqual(payloadComGeoExplicita.data[0].user_data.country, [refSha256('pt')])
 
 // Sem telefone nem e-mail: user_data vazio (sendConversionEvent rejeita esse
 // caso antes de chamar a Graph API, mas buildCapiPayload em si é uma função

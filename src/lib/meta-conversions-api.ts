@@ -115,6 +115,72 @@ function hashDigits(v: string | null | undefined): string | null {
   return digits ? sha256Hex(digits) : null
 }
 
+// DDD brasileiro -> UF, pra inferir o parâmetro `st` do EMQ quando o lead não
+// tem estado gravado (achado real, 29/12/2026: os 2546 leads 'hermes' do
+// Gramado Plaza têm email/city/state/zipcode/cpf 100% nulos — o bot de
+// reserva só manda phone+nome. O telefone é o único dado sempre presente, e
+// já carrega o DDD, então dá pra preencher `st`/`country` sem pedir nada novo
+// ao hóspede. Tabela oficial Anatel, sem UF duplicada entre DDDs.
+const DDD_TO_UF: Record<string, string> = {
+  '11': 'sp', '12': 'sp', '13': 'sp', '14': 'sp', '15': 'sp', '16': 'sp', '17': 'sp', '18': 'sp', '19': 'sp',
+  '21': 'rj', '22': 'rj', '24': 'rj',
+  '27': 'es', '28': 'es',
+  '31': 'mg', '32': 'mg', '33': 'mg', '34': 'mg', '35': 'mg', '37': 'mg', '38': 'mg',
+  '41': 'pr', '42': 'pr', '43': 'pr', '44': 'pr', '45': 'pr', '46': 'pr',
+  '47': 'sc', '48': 'sc', '49': 'sc',
+  '51': 'rs', '53': 'rs', '54': 'rs', '55': 'rs',
+  '61': 'df', '62': 'go', '64': 'go', '63': 'to',
+  '65': 'mt', '66': 'mt', '67': 'ms',
+  '68': 'ac', '69': 'ro',
+  '71': 'ba', '73': 'ba', '74': 'ba', '75': 'ba', '77': 'ba',
+  '79': 'se', '81': 'pe', '87': 'pe', '82': 'al', '83': 'pb', '84': 'rn', '85': 'ce', '88': 'ce',
+  '86': 'pi', '89': 'pi', '91': 'pa', '93': 'pa', '94': 'pa', '92': 'am', '97': 'am',
+  '95': 'rr', '96': 'ap', '98': 'ma', '99': 'ma',
+}
+
+// DDI (sem "+") -> country ISO minúsculo, pra inferir `country` quando ausente.
+// Cobre os DDIs já vistos de verdade em leads reais (vizinhos do Mercosul
+// hospedados no Gramado Plaza, achado real 29/12/2026) mais os mais comuns.
+const DDI_TO_COUNTRY: Array<{ prefix: string; country: string }> = [
+  { prefix: '54', country: 'ar' },
+  { prefix: '595', country: 'py' },
+  { prefix: '598', country: 'uy' },
+  { prefix: '56', country: 'cl' },
+  { prefix: '51', country: 'pe' },
+  { prefix: '351', country: 'pt' },
+  { prefix: '33', country: 'fr' },
+  { prefix: '44', country: 'gb' },
+  { prefix: '39', country: 'it' },
+  { prefix: '353', country: 'ie' },
+  { prefix: '1', country: 'us' },
+]
+
+/**
+ * Deriva country (sempre que possível) e state (só quando BR) a partir do
+ * telefone E.164 sem "+". Nunca sobrescreve um valor que já veio preenchido
+ * — só serve de fallback pra quando o lead não tem geo cadastrado.
+ */
+export function inferGeoFromPhone(phone: string | null | undefined): { country: string | null; state: string | null } {
+  const raw = phone || ''
+  // Lead de Instagram guarda phone como "ig_<id numérico>" (ver
+  // src/app/api/leads/[leadId]/route.ts): sem essa guarda, o replace(/\D/g)
+  // abaixo tiraria só o "ig_" e trataria o ID do Instagram como DDI/DDD real
+  // (achado do qa, 29/12/2026). Qualquer letra na string original já descarta.
+  if (/[a-zA-Z]/.test(raw)) return { country: null, state: null }
+  const digits = raw.replace(/\D/g, '')
+  // Abaixo de 11 dígitos não dá pra distinguir DDI de ruído: "123" bateria
+  // falsamente no prefixo "1" (EUA/Canadá) sem essa guarda mínima.
+  if (!digits || digits.length < 11) return { country: null, state: null }
+  if (digits.startsWith('55') && digits.length >= 12) {
+    const ddd = digits.slice(2, 4)
+    return { country: 'br', state: DDD_TO_UF[ddd] ?? null }
+  }
+  for (const { prefix, country } of DDI_TO_COUNTRY) {
+    if (digits.startsWith(prefix)) return { country, state: null }
+  }
+  return { country: null, state: null }
+}
+
 function firstPayloadValue(payload: unknown, keys: string[], depth = 0): string | null {
   if (depth > 5 || payload == null) return null
   if (Array.isArray(payload)) {
@@ -243,9 +309,14 @@ export function buildCapiPayload(params: {
   const fn = hashText(nameParts[0])
   const ln = hashText(nameParts.length > 1 ? nameParts.slice(1).join(' ') : null)
   const ct = hashText(params.city)
-  const st = hashText(params.state)
+  // hashText(params.state) primeiro, não "params.state ?? inferredGeo.state":
+  // "??" só cai no fallback com null/undefined, nunca com string vazia (achado
+  // do qa, 29/12/2026) — um bot que manda `"estado": ""` em vez de omitir o
+  // campo bloquearia a inferência mesmo sem nenhum dado real.
+  const inferredGeo = inferGeoFromPhone(params.phone)
+  const st = hashText(params.state) ?? hashText(inferredGeo.state)
   const zp = hashDigits(params.zipcode)
-  const country = hashText(params.country)
+  const country = hashText(params.country) ?? hashText(inferredGeo.country)
   const externalId = hashDigits(params.externalId) ?? hashText(params.externalId)
   const rawAttribution = extractRawAttribution(params.rawPayload)
   if (ph) userData.ph = [ph]
