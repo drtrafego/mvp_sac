@@ -28,6 +28,7 @@ import { HealthFeaturesSection } from '@/components/settings/HealthFeaturesSecti
 import { HomeLayoutSection } from '@/components/settings/HomeLayoutSection'
 import { homeLayoutFromRow, type HomeLayout } from '@/lib/dashboard/home-layout'
 import { ExperienceSection } from '@/components/settings/ExperienceSection'
+import { LeadIntakeSection } from '@/components/settings/LeadIntakeSection'
 import { experienceFromRow, type Experience } from '@/lib/dashboard/experience'
 
 const GABI_AVISO = 'A pausa valeu no SAC, mas a Gabi (WhatsApp do restaurante) NÃO foi avisada. Repita a ação em instantes; o sistema também tenta refazer sozinho.'
@@ -1982,6 +1983,7 @@ export default function ConfiguracoesPage() {
 
       {/* Planilhas Google (Meta Lead Ads) */}
       {canManageIntegrations && sheetsCompanyId !== null && <GoogleSheetsSection companyId={sheetsCompanyId} />}
+      {canManageIntegrations && <LeadIntakeSection />}
 
       {form.whatsappProvider === 'uazapi' && (
         <section className="panel space-y-4 p-[var(--space-card)]">

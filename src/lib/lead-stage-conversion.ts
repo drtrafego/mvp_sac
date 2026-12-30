@@ -29,6 +29,7 @@ import { db } from '@/lib/db'
 import { recoveryLeads, sacAuditEvents, settings } from '@/lib/db/schema'
 import { META_EVENT_NAMES, sendConversionEventDetailed } from '@/lib/meta-conversions-api'
 import { stageLabel } from '@/lib/pipeline-stage-audit'
+import { isClosedPipelineStage, isWonColumnTitle } from '@/lib/column-semantics'
 
 /**
  * Empresas com a integração de conversão ATIVA no CRM antigo em 30/12/2026
@@ -43,45 +44,11 @@ export const CRM_CLOSED_CONVERSION_COMPANY_IDS: ReadonlySet<number> = new Set([
   66572, 66554, 66569, 66571, 66561, 66573, 292,
 ])
 
-function normalize(title: string | null | undefined): string {
-  return (title || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim()
-}
-
-// Copiado de crm-unico/src/lib/column-semantics.ts, sem alterar a lógica.
-const NEGACAO = /\bnao\b|\bnunca\b|\bperdeu\b|\bdesistiu\b|\brecusou\b|\bdeclinou\b|\bsem\s+(retorno|resposta|interesse|contato|sucesso|fechamento|perfil|condicoes|dinheiro)\b/
-const PERDA = /(perdid|perda|lost|arquivad|desqualificad|cancelad|descartad|declinad|recusad|churn|inativ)/
-const GANHO = /(fechad|fechou|won|ganh|vendid|venda|contrato|sucesso|convertid|assinad)/
-// Acréscimo do SAC (o CRM antigo não tinha): títulos de espera ou envio que citam
-// "contrato" mas não são fechamento ("Contrato Enviado", "Aguardando Contrato",
-// "Contrato em elaboração", "Pós-venda"). Errar para menos aqui só deixa de
-// enviar; errar para mais mandaria uma conversão falsa ao pixel.
-const NAO_E_FECHAMENTO = /(enviad|aguard|elabor|minuta|rascunho|pendente|pos[\s-]*venda|negociac|em andamento|sem\s+contrato)/
-
-/** Coluna de negócio ganho pelo título ("Fechado", "Contrato Assinado", "Venda"). */
-export function isWonColumnTitle(title: string | null | undefined): boolean {
-  const t = normalize(title)
-  return GANHO.test(t) && !PERDA.test(t) && !NEGACAO.test(t) && !NAO_E_FECHAMENTO.test(t)
-}
-
-/**
- * Etapa de fechamento do SAC: o id nativo `fechado` (pipeline padrão, rótulo
- * "Fechamento") ou uma coluna cujo título o CRM antigo classificaria como ganho.
- */
-export function isClosedPipelineStage(stage: string | null | undefined, columns: unknown): boolean {
-  if (!stage) return false
-  const label = stageLabel(stage, columns)
-  if (stage === 'fechado') {
-    // Id nativo do pipeline padrão (rótulo "Fechamento"); um rótulo renomeado
-    // para outra coisa ("Atendimento Finalizado") deixa de valer.
-    const t = normalize(label)
-    return t === 'fechamento' || t === 'fechado' || isWonColumnTitle(label)
-  }
-  return isWonColumnTitle(label)
-}
+// A classificação de coluna (ganho, perda, fechamento) mora em
+// src/lib/column-semantics.ts, para o Analytics, o Calendário e este envio
+// usarem a MESMA regra. Reexportado aqui porque os chamadores e os testes
+// antigos importam daqui.
+export { isWonColumnTitle, isClosedPipelineStage }
 
 export function isCrmClosedConversionCompany(companyId: number): boolean {
   return CRM_CLOSED_CONVERSION_COMPANY_IDS.has(companyId)

@@ -25,6 +25,7 @@ import {
   PlayCircle,
   Workflow,
   BarChart3,
+  CalendarDays,
 } from 'lucide-react'
 import { useUser } from '@stackframe/stack'
 import { cn } from '@/lib/utils'
@@ -184,6 +185,8 @@ export const atendimentoNav: Array<{
   { label: 'Leads', href: '/leads', icon: Users, configKey: 'showLeads' },
   // SaaS CRM (pedido do Gastão, 17-18/12/2026): primeira versão do Analytics, só pra quem está no modo.
   { label: 'Analytics', href: '/crm-analytics', icon: BarChart3, configKey: 'showAnalyticsCrm' },
+  // Calendário de retornos (CRM antigo: kanban/calendar), pedido do Gastão em 30/12/2026. Mesma chave do Analytics: aparece no modo CRM.
+  { label: 'Calendário', href: '/calendario', icon: CalendarDays, configKey: 'showAnalyticsCrm' },
   { label: 'Automações de venda', href: '/automacoes', icon: Workflow, configKey: 'showAutomacoesVenda' },
   // Ordem do Gastão em 04/12/2026: Comentário → DM fica só dentro do submenu Instagram, não no principal.
   { label: 'Agente', href: '/agente', icon: Bot, configKey: 'showAgente' },

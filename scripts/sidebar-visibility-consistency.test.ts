@@ -419,6 +419,11 @@ test('Automações de venda fica desligada por padrão e só aparece com a chave
   assert.match(source, /item\.configKey === 'showAutomacoesVenda'\) return sidebarConfig\?\.showAutomacoesVenda === true/)
 })
 
+test('Calendário de retornos usa a mesma chave do Analytics: só aparece no modo CRM', async () => {
+  const source = await readFile(new URL('../src/components/layout/sidebar.tsx', import.meta.url), 'utf8')
+  assert.match(source, /label: 'Calendário', href: '\/calendario', icon: CalendarDays, configKey: 'showAnalyticsCrm'/)
+})
+
 test('Analytics do SaaS CRM fica desligado por padrão e só aparece com a chave ligada', async () => {
   const source = await readFile(new URL('../src/components/layout/sidebar.tsx', import.meta.url), 'utf8')
   assert.match(source, /label: 'Analytics', href: '\/crm-analytics', icon: BarChart3, configKey: 'showAnalyticsCrm'/)
