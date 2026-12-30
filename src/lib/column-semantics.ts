@@ -6,10 +6,12 @@
 // "FECHOU CONTRATO", "Fechamento", "Atendimento finalizado sem sucesso"). Não
 // existe campo de tipo, então o significado é inferido do texto, igual ao CRM
 // antigo. Quem decide ganho/perda no Analytics de leads, no Calendário e no
-// evento de Fechamento ao Meta/GA4 passa por aqui. A tela Início e o Dashboard
-// (lib/dashboard/lead-stats.ts, home-data.ts) ainda usam listas de ids por
-// modelo de negócio e NÃO passam por este módulo: nas empresas importadas do CRM
-// (ids contrato-fechado, fechou-contrato...) o Início não conta o ganho.
+// evento de Fechamento ao Meta/GA4 passa por aqui. O Dashboard, a tela Origens e
+// a API v1 de analytics (lib/dashboard/lead-stats.ts, `dashboardWonStageIds`)
+// também: os ids de título SOMAM à lista fixa por modelo de negócio ('fechado',
+// 'contrato_fechado'), só nos modelos agência e infoproduto; Gramado e Dr. Lucas
+// têm funil próprio e não mudam. A tela Início nova (home-data.ts) não mostra
+// ganho; sua única lista fixa só tira boleto fechado da fila de boletos.
 //
 // Módulo PURO: sem banco, sem React. Pode ser importado por qualquer lugar.
 import { DEFAULT_PIPELINE_COLUMNS } from '@/lib/pipeline-columns-update'

@@ -6,7 +6,7 @@ import { appointmentMirror, gramadoReservations, recoveryLeads, messageJobs } fr
 import { authenticateAgentRequest } from '@/lib/agent-auth'
 import { eq, and, count, sql, gte, lte, inArray, isNull } from 'drizzle-orm'
 import { GRAMADO_VALID_RESERVATION_STATUSES } from '@/lib/dashboard/gramado-reservations'
-import { dashboardLeadStatsSelect, resolveDashboardBusinessModel } from '@/lib/dashboard/lead-stats'
+import { dashboardLeadStatsSelect, loadDashboardWonStageIds, resolveDashboardBusinessModel } from '@/lib/dashboard/lead-stats'
 import { calculateConversionRate } from '@/lib/dashboard/conversion-rate'
 import { dateKeyForAnalytics, gramadoInboundConversationInPeriodSql, gramadoMessageCountSql, gramadoReservationInPeriodSql } from '@/lib/dashboard/gramado-conversion'
 import { resolveAnalyticsPeriod } from '@/lib/analytics-period'
@@ -54,10 +54,12 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
       )
     : baseWhere
 
+  const wonStageIds = await loadDashboardWonStageIds(db, cid)
+
   const [[leadStats], [gramadoConversationStats], [gramadoReservationStats], [lucasAppointmentStats], [jobStats], agentMetrics] = await Promise.all([
     db
       .select({
-        ...dashboardLeadStatsSelect(businessModel),
+        ...dashboardLeadStatsSelect(businessModel, wonStageIds),
         total: count(),
       })
       .from(recoveryLeads)

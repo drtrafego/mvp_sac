@@ -43,7 +43,7 @@ import { kanbanLeadFromRow } from '@/components/pipeline/kanban-card-save'
 import PeriodBar from '@/components/shared/PeriodBar'
 import { resolvePeriod } from '@/lib/period'
 import { cn } from '@/lib/utils'
-import { dashboardLeadStatsSelect, gramadoDashboardCardCounts, resolveDashboardBusinessModel, dashboardBusinessWonSql } from '@/lib/dashboard/lead-stats'
+import { dashboardLeadStatsSelect, gramadoDashboardCardCounts, loadDashboardWonStageIds, resolveDashboardBusinessModel, dashboardBusinessWonSql } from '@/lib/dashboard/lead-stats'
 import { GRAMADO_VALID_RESERVATION_STATUSES } from '@/lib/dashboard/gramado-reservations'
 import { calculateConversionRate } from '@/lib/dashboard/conversion-rate'
 import { gramadoInboundConversationInPeriodSql, gramadoMessageCountSql, gramadoReservationInPeriodSql } from '@/lib/dashboard/gramado-conversion'
@@ -118,7 +118,9 @@ async function renderFullDashboard(company: Awaited<ReturnType<typeof requireCom
   const isAgencia = businessModel === 'agencia'
   const isInfoproduto = businessModel === 'infoproduto'
 
-  const notContactedWhere = and(baseWhere, isNull(recoveryLeads.firstContactAt), sql`not ${dashboardBusinessWonSql(businessModel)}`)
+  // Ganho também pelo TÍTULO da coluna (critério único do SAC): empresa importada do CRM tem ids como contrato-fechado/fechou-contrato.
+  const wonStageIds = await loadDashboardWonStageIds(db, cid)
+  const notContactedWhere = and(baseWhere, isNull(recoveryLeads.firstContactAt), sql`not ${dashboardBusinessWonSql(businessModel, wonStageIds)}`)
   const rangeDurationMs = toDate.getTime() - fromDate.getTime()
   const prevFrom = new Date(fromDate.getTime() - rangeDurationMs)
 
@@ -141,7 +143,7 @@ async function renderFullDashboard(company: Awaited<ReturnType<typeof requireCom
 
   const [[leadStats], [checkoutStats], [firstContactStats], [gramadoConversationStats], [jobStats], recentLeads, [prevStats], trafficBreakdown, gramadoTrafficBreakdown, checkoutTrafficBreakdown, [awaitingStats], originPills, [gramadoReservationStats], [lucasAppointmentStats], agentMetrics] = await Promise.all([
     db
-      .select(dashboardLeadStatsSelect(businessModel))
+      .select(dashboardLeadStatsSelect(businessModel, wonStageIds))
       .from(recoveryLeads)
       .where(baseWhere),
 
@@ -149,7 +151,7 @@ async function renderFullDashboard(company: Awaited<ReturnType<typeof requireCom
     // não a última atividade do lead. Usar lastActionAt aqui fazia compras
     // antigas entrarem no período quando eram tocadas por sync/importação.
     db
-      .select(dashboardLeadStatsSelect(businessModel))
+      .select(dashboardLeadStatsSelect(businessModel, wonStageIds))
       .from(recoveryLeads)
       .where(and(
         eq(recoveryLeads.companyId, cid),

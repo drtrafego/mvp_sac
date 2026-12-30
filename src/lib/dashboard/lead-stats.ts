@@ -1,5 +1,7 @@
-import { sql, type SQL } from 'drizzle-orm'
-import { recoveryLeads, whatsappMessages } from '../db/schema'
+import { eq, sql, type SQL } from 'drizzle-orm'
+import type { db as productionDatabase } from '../db'
+import { recoveryLeads, settings, whatsappMessages } from '../db/schema'
+import { isClosedPipelineStage } from '../column-semantics'
 
 export type DashboardBusinessModel = 'gramado' | 'lucas' | 'agencia' | 'infoproduto'
 
@@ -62,7 +64,46 @@ export function resolveDashboardBusinessModel(slug: string): DashboardBusinessMo
   return 'infoproduto'
 }
 
-export function dashboardFunnelStageSql(model: DashboardBusinessModel): SQL<string> {
+// Ids de coluna que o Pipeline da empresa trata como GANHO pelo TÍTULO (critério único do SAC, `column-semantics.ts`, o mesmo do
+// Analytics e do evento de Fechamento). Existe porque o título da coluna é livre por empresa: nas empresas importadas do CRM antigo
+// os ids são `contrato-fechado`, `fechou-contrato`, `fechado-2`, e a lista fixa ('fechado', 'contrato_fechado') contava 0 ganhos
+// (Wagner, Cristina, Ernesto, Casal, Esmalteria, 30/12/2026). A lista SOMA à fixa, nunca a substitui, e só vale para os modelos
+// 'agencia' e 'infoproduto': 'gramado' e 'lucas' têm funil próprio e seguem exatamente como eram.
+export function dashboardWonStageIds(pipelineColumns: unknown): string[] {
+  if (!Array.isArray(pipelineColumns)) return []
+  const ids = new Set<string>()
+  for (const column of pipelineColumns) {
+    const id = column && typeof column === 'object' ? (column as { id?: unknown }).id : null
+    if (typeof id !== 'string' || !id.trim()) continue
+    if (isClosedPipelineStage(id, pipelineColumns)) ids.add(id.trim().toLowerCase())
+  }
+  return [...ids]
+}
+
+/** Lê as colunas do Pipeline da empresa e devolve os ids de ganho por título. Sem linha em settings: lista vazia (só os ids fixos). */
+export async function loadDashboardWonStageIds(database: typeof productionDatabase, companyId: number): Promise<string[]> {
+  const [row] = await database
+    .select({ pipelineColumns: settings.pipelineColumns })
+    .from(settings)
+    .where(eq(settings.companyId, companyId))
+    .limit(1)
+  return dashboardWonStageIds(row?.pipelineColumns)
+}
+
+const NATIVE_WON_STAGE_IDS = ['fechado', 'contrato_fechado']
+
+function stageInList(ids: readonly string[]): SQL {
+  return sql`${stageLower} in (${sql.join(ids.map(id => sql`${id}`), sql`, `)})`
+}
+
+/** Ids nativos de ganho mais os de título (só 'agencia' e 'infoproduto'); sem repetir. */
+function wonStageIdsFor(model: DashboardBusinessModel, extraWonStageIds: readonly string[]): string[] {
+  if (model === 'gramado' || model === 'lucas') return NATIVE_WON_STAGE_IDS
+  return [...new Set([...NATIVE_WON_STAGE_IDS, ...extraWonStageIds.map(id => id.toLowerCase())])]
+}
+
+export function dashboardFunnelStageSql(model: DashboardBusinessModel, extraWonStageIds: readonly string[] = []): SQL<string> {
+  const wonStages = wonStageIdsFor(model, extraWonStageIds)
   if (model === 'gramado') {
     return sql<string>`case
       when ${stageLower} in ('compareceu', 'cliente_compareceu') or ${statusLower} in ('compareceu', 'cliente compareceu') or ${eventLower} in ('compareceu') then 'compareceu'
@@ -94,7 +135,7 @@ export function dashboardFunnelStageSql(model: DashboardBusinessModel): SQL<stri
   if (model === 'agencia') {
     return sql<string>`case
       when ${stageLower} in ('perdido', 'cancelado') or ${statusLower} in ('perdido', 'cancelado') then 'perdido'
-      when ${stageLower} in ('fechado', 'contrato_fechado') or ${statusLower} in ('converted', 'completed', 'approved', 'contrato fechado') or ${eventLower} in ('compra_aprovada') then 'fechado'
+      when ${stageInList(wonStages)} or ${statusLower} in ('converted', 'completed', 'approved', 'contrato fechado') or ${eventLower} in ('compra_aprovada') then 'fechado'
       when ${stageLower} in ('agendado', 'reuniao_agendada', 'consulta_agendada') or ${eventLower} in ('agendado', 'agendamento') then 'agendado'
       when ${stageLower} in ('proposta', 'proposta_enviada', 'negociacao') then 'proposta'
       when ${stageLower} in ('qualificado', 'duvida', 'avaliacao', 'data_consultada', 'em_atendimento') then 'qualificado'
@@ -104,7 +145,7 @@ export function dashboardFunnelStageSql(model: DashboardBusinessModel): SQL<stri
 
   return sql<string>`case
     when ${stageLower} in ('perdido', 'cancelado') or ${statusLower} in ('perdido', 'cancelado', 'refunded', 'chargedback') then 'perdido'
-    when ${stageLower} in ('fechado', 'contrato_fechado') or ${statusLower} in ('converted', 'completed', 'approved') or ${eventLower} in ('compra_aprovada') then 'fechado'
+    when ${stageInList(wonStages)} or ${statusLower} in ('converted', 'completed', 'approved') or ${eventLower} in ('compra_aprovada') then 'fechado'
     when ${stageLower} in ('agendado', 'reuniao_agendada', 'consulta_agendada') or ${eventLower} in ('agendado', 'agendamento') then 'agendado'
     when ${stageLower} in ('proposta', 'proposta_enviada', 'negociacao') then 'proposta'
     when ${stageLower} in ('qualificado', 'duvida', 'avaliacao', 'data_consultada', 'em_atendimento') or ${eventLower} in ('pix', 'boleto') then 'qualificado'
@@ -112,14 +153,16 @@ export function dashboardFunnelStageSql(model: DashboardBusinessModel): SQL<stri
   end`
 }
 
-export function dashboardBusinessWonSql(model: DashboardBusinessModel): SQL {
-  const stage = dashboardFunnelStageSql(model)
+export function dashboardBusinessWonSql(model: DashboardBusinessModel, extraWonStageIds: readonly string[] = []): SQL {
+  const stage = dashboardFunnelStageSql(model, extraWonStageIds)
 
   if (model === 'gramado') return sql`${stage} in ('fechado', 'compareceu')`
   if (model === 'lucas') return sql`${stage} in ('agendado', 'fechado')`
   if (model === 'agencia') return sql`${stage} in ('agendado', 'fechado')`
 
-  return sql`${statusLower} in ('converted', 'completed', 'approved') or ${eventLower} = 'compra_aprovada' or ${stageLower} in ('fechado', 'contrato_fechado')`
+  // Entre parênteses: quem usa `not ${won}` dentro de um `and(...)` não pode deixar o `or` vazar para fora (antes, o "aguardando
+  // abordagem" do infoproduto somava compras aprovadas de OUTRAS empresas, porque `not a or b or c` lê `(not a) or b or c`).
+  return sql`(${statusLower} in ('converted', 'completed', 'approved') or ${eventLower} = 'compra_aprovada' or ${stageInList(wonStageIdsFor(model, extraWonStageIds))})`
 }
 
 // Definição ÚNICA de "recuperado pelas mensagens": a compra converteu um evento de abandono (boleto, pix, carrinho,
@@ -132,9 +175,9 @@ export function recoveredLeadStatsSelect() {
   }
 }
 
-export function dashboardLeadStatsSelect(model: DashboardBusinessModel) {
-  const stage = dashboardFunnelStageSql(model)
-  const won = dashboardBusinessWonSql(model)
+export function dashboardLeadStatsSelect(model: DashboardBusinessModel, extraWonStageIds: readonly string[] = []) {
+  const stage = dashboardFunnelStageSql(model, extraWonStageIds)
+  const won = dashboardBusinessWonSql(model, extraWonStageIds)
   // Para os modelos conversacionais, "Leads Totais" e o funil de
   // engajamento só podem contar quem foi realmente abordado. Eventos de
   // checkout do infoproduto não passam por first_contact_at e continuam

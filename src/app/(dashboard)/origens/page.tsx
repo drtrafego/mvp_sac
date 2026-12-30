@@ -29,7 +29,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { normalizeOrigin, type OriginCategory } from '@/lib/origins'
-import { resolveDashboardBusinessModel, dashboardBusinessWonSql } from '@/lib/dashboard/lead-stats'
+import { loadDashboardWonStageIds, resolveDashboardBusinessModel, dashboardBusinessWonSql } from '@/lib/dashboard/lead-stats'
 
 interface PageProps {
   searchParams: Promise<{ from?: string; to?: string; period?: string; source?: string }>
@@ -94,7 +94,8 @@ export default async function OrigensPage({ searchParams }: PageProps) {
   const businessModel = resolveDashboardBusinessModel(company.slug)
   const firstContactWhere = and(eq(recoveryLeads.companyId, cid), firstContactDateFilter)
 
-  const notContactedCondition = and(isNull(recoveryLeads.firstContactAt), sql`not ${dashboardBusinessWonSql(businessModel)}`)
+  const wonStageIds = await loadDashboardWonStageIds(db, cid)
+  const notContactedCondition = and(isNull(recoveryLeads.firstContactAt), sql`not ${dashboardBusinessWonSql(businessModel, wonStageIds)}`)
 
   const [[awaitingRow], rawOrigensRows] = await Promise.all([
     db
