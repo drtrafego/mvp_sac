@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic'
 import { NextRequest, NextResponse } from 'next/server'
 import { stripSensitiveLeadFields } from '@/lib/whatsapp/ad-referral'
 import { auditActorName, updateLeadWithStageAudit } from '@/lib/pipeline-stage-audit'
+import { scheduleClosedStageConversion } from '@/lib/lead-stage-conversion'
 
 import { db } from '@/lib/db'
 import { recoveryLeads, sacAuditEvents, companyMembers, settings, whatsappMessages } from '@/lib/db/schema'
@@ -356,11 +357,19 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
     const fields = await validateSacContextFields(body, lead)
     const episode = typeof fields.sacCaseState === 'string' ? { sacCaseEpisode: sacEpisodeForState(fields.sacCaseState) } : {}
     if (Object.keys(fields).length === 0) return noStoreJson({ error: 'Nenhum campo alterado foi informado.' }, { status: 400 })
-    const { lead: updatedLead } = await updateLeadWithStageAudit({
+    const { lead: updatedLead, stageChange } = await updateLeadWithStageAudit({
       companyId: company.id, leadId: id, before: lead, expectedVersion: expected, actorId, actorName, via: 'inbox',
       set: { ...fields, ...episode, updatedAt: new Date(), lastActionBy: actorName, lastActionAt: new Date(), contextVersion: sql`coalesce(${recoveryLeads.contextVersion}, 1) + 1` },
     })
     if (!updatedLead) return noStoreJson({ error: 'Outra pessoa alterou este atendimento. Atualize os dados antes de salvar.', code: 'CONTEXT_CONFLICT' }, { status: 409 })
+    if (stageChange) {
+      scheduleClosedStageConversion({
+        companyId: company.id,
+        leadId: id,
+        beforeStage: stageChange.from,
+        afterStage: stageChange.to,
+      })
+    }
     await db.insert(sacAuditEvents).values({ companyId: company.id, leadId: id, type: 'context_updated', actorType: 'human', actorId, actorName: auditActorName(actorName), payload: { updatedFields: Object.keys(fields), contextVersion: updatedLead.contextVersion } }).catch(() => { console.error('[SAC audit] context_updated not recorded', { companyId: company.id, leadId: id }) })
     return noStoreJson({ success: true, lead: stripSensitiveLeadFields(updatedLead) })
   } catch (err: unknown) {

@@ -19,14 +19,23 @@ const REQUEST_TIMEOUT_MS = 15000
 export const GA4_EVENT_NAMES = {
   purchase: 'purchase',
   appointment: 'generate_lead',
+  /** Mesmo nome que o CRM antigo gravava em ad_conversion_integrations.ga4_event_name. */
+  crmClosedContract: 'crm_contrato_fechado',
 } as const
 
 export type Ga4RecommendedEventName = (typeof GA4_EVENT_NAMES)[keyof typeof GA4_EVENT_NAMES]
 
-export type Ga4SourceEventName = 'Purchase' | 'Schedule'
+export type Ga4SourceEventName = 'Purchase' | 'Schedule' | 'CRM - Contrato Fechado'
 
 export function ga4EventNameForSource(eventName: Ga4SourceEventName): Ga4RecommendedEventName {
-  return eventName === 'Purchase' ? GA4_EVENT_NAMES.purchase : GA4_EVENT_NAMES.appointment
+  if (eventName === 'Purchase') return GA4_EVENT_NAMES.purchase
+  if (eventName === 'CRM - Contrato Fechado') return GA4_EVENT_NAMES.crmClosedContract
+  return GA4_EVENT_NAMES.appointment
+}
+
+/** client_id do GA4 vindo do cookie _ga: dois grupos numéricos (regra do CRM antigo). */
+export function isValidGa4ClientId(value: string | null | undefined): value is string {
+  return !!value && /^\d+\.\d+$/.test(value.trim())
 }
 
 type Ga4Scalar = string | number
@@ -66,6 +75,12 @@ export interface BuildGa4PayloadParams {
 export interface SendGa4ConversionParams extends Omit<BuildGa4PayloadParams, 'eventTime'> {
   eventTime?: Date
   rawPayload?: unknown
+  /**
+   * Evento ligado ao clique/sessão original (Fechamento do CRM): sem client_id
+   * real do GA4 o envio é pulado, em vez de criar uma conversão órfã com id
+   * inventado (mesma regra do sender do CRM antigo).
+   */
+  requireClientId?: boolean
 }
 
 export type SendGa4ConversionResult =
@@ -136,6 +151,7 @@ export function buildGa4Payload(params: BuildGa4PayloadParams): Ga4EventPayload 
   addText(eventParams, 'gbraid', params.gbraid)
   addText(eventParams, 'wbraid', params.wbraid)
   if (params.eventName === 'Schedule') eventParams.lead_type = 'appointment'
+  if (params.eventName === 'CRM - Contrato Fechado' && params.leadId != null) eventParams.lead_id = String(params.leadId)
 
   const userId = hashedUserId(params.email, params.phone)
   const payload: Ga4EventPayload = {
@@ -203,6 +219,9 @@ export async function sendGa4Conversion(
     const rawWbraid = firstPayloadValue(params.rawPayload, ['wbraid'])
     const rawClientId = firstPayloadValue(params.rawPayload, ['client_id', 'clientid'])
     const rawSessionId = firstPayloadValue(params.rawPayload, ['session_id', 'sessionid'])
+    if (params.requireClientId && !isValidGa4ClientId(params.clientId || rawClientId)) {
+      return { ok: false, skipped: true, error: 'Lead sem client_id válido do GA4; o contrato não pode ser associado à sessão original' }
+    }
     const payload = buildGa4Payload({
       ...params,
       eventTime: params.eventTime ?? new Date(),
@@ -227,8 +246,25 @@ export async function sendGa4Conversion(
         status: 'pending',
       })
     } catch (error) {
-      if (isUniqueViolation(error)) return { ok: false, error: 'evento GA4 já enviado antes (event_id duplicado)' }
-      return { ok: false, error: error instanceof Error ? error.message.slice(0, 240) : 'falha ao gravar log GA4' }
+      if (!isUniqueViolation(error)) {
+        return { ok: false, error: error instanceof Error ? error.message.slice(0, 240) : 'falha ao gravar log GA4' }
+      }
+      // Mesma regra do Meta: só o Fechamento refaz uma tentativa que falhou (máx. 5).
+      const retry = params.eventName === 'CRM - Contrato Fechado'
+        ? await db.update(ga4ConversionEvents)
+            .set({ status: 'pending', errorMessage: null, httpStatus: null })
+            .where(and(
+              eq(ga4ConversionEvents.companyId, params.companyId),
+              eq(ga4ConversionEvents.eventId, params.eventId),
+              eq(ga4ConversionEvents.status, 'failed'),
+              // Timeout/rede (http_status nulo) pode ter chegado ao GA4, que não deduplica: não refaz.
+              sql`${ga4ConversionEvents.httpStatus} is not null`,
+              sql`${ga4ConversionEvents.attempts} < 5`,
+            ))
+            .returning({ id: ga4ConversionEvents.id })
+            .catch(() => [] as Array<{ id: number }>)
+        : []
+      if (!retry.length) return { ok: false, error: 'evento GA4 já enviado antes (event_id duplicado)' }
     }
 
     const mark = (status: 'sent' | 'failed', httpStatus: number | null, body: unknown, errorMessage?: string) =>

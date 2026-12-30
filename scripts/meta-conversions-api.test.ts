@@ -15,6 +15,8 @@ import {
   inferGeoFromPhone,
   purchaseEventId,
   scheduleEventId,
+  META_EVENT_NAMES,
+  sendConversionEvent,
 } from '../src/lib/meta-conversions-api'
 
 function refSha256(v: string): string {
@@ -168,5 +170,27 @@ const payloadVazio = buildCapiPayload({
   eventTime,
 })
 assert.deepEqual(payloadVazio.data[0].user_data, {})
+
+// Fechamento do CRM antigo: evento personalizado com o nome do CRM antigo.
+assert.equal(META_EVENT_NAMES.crmClosedContract, 'CRM - Contrato Fechado')
+const payloadFechado = buildCapiPayload({
+  eventName: META_EVENT_NAMES.crmClosedContract,
+  eventId: 'crm_fechado_66572_10',
+  eventTime,
+  phone: '5511999998888',
+  value: 197,
+  currency: 'BRL',
+})
+assert.equal(payloadFechado.data[0].event_name, 'CRM - Contrato Fechado')
+assert.equal(payloadFechado.data[0].event_id, 'crm_fechado_66572_10')
+assert.equal(payloadFechado.data[0].custom_data?.value, 197)
+
+// Purchase de gateway segue bloqueado pelo SAC (a venda já é registrada lá).
+void sendConversionEvent({
+  companyId: 1, leadId: 1, eventName: 'Purchase', eventId: 'purchase_x', phone: '5511999998888',
+}).then((compraBloqueada) => {
+  assert.equal(compraBloqueada.ok, false)
+  console.log('OK: Purchase de gateway segue bloqueado.')
+})
 
 console.log('OK: meta-conversions-api hashing e payload batem com o algoritmo oficial da Meta.')

@@ -10,6 +10,7 @@ import { eq, and, asc, or, sql, ne } from 'drizzle-orm'
 import { formatBrazilianPhone } from '@/lib/phone'
 import { stripSensitiveLeadFields } from '@/lib/whatsapp/ad-referral'
 import { buildFollowUpWrite, contextVersionBumpOnLeadChange, parseJobTitle, SacInputError } from '@/lib/sac-access'
+import { isCrmClosedConversionCompany, scheduleClosedStageConversion } from '@/lib/lead-stage-conversion'
 
 type Params = { params: Promise<{ idOrSlug: string; leadId: string }> }
 
@@ -143,6 +144,14 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
     const versionBump = contextVersionBumpOnLeadChange(updateData)
     if (versionBump) updateData.contextVersion = versionBump
 
+    const [beforeStage] = updateData.pipelineStage !== undefined && isCrmClosedConversionCompany(context.company.id)
+      ? await db
+          .select({ pipelineStage: recoveryLeads.pipelineStage })
+          .from(recoveryLeads)
+          .where(and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, context.company.id)))
+          .limit(1)
+      : []
+
     const [updated] = await db
       .update(recoveryLeads)
       .set(updateData as Partial<typeof recoveryLeads.$inferInsert>)
@@ -150,6 +159,15 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
       .returning()
 
     if (!updated) return NextResponse.json({ error: 'Lead não encontrado' }, { status: 404 })
+
+    if (beforeStage && beforeStage.pipelineStage !== updated.pipelineStage) {
+      scheduleClosedStageConversion({
+        companyId: context.company.id,
+        leadId: id,
+        beforeStage: beforeStage.pipelineStage,
+        afterStage: updated.pipelineStage,
+      })
+    }
 
     // Log de auditoria da alteração
     await logAgentActivity({

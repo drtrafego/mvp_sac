@@ -9,9 +9,10 @@
  * ganha o envio automaticamente, igual fetchAdAttribution já faz hoje.
  *
  * As vendas dos gateways não são reenviadas como conversão: Hotmart, Greenn,
- * Zouti e Kiwify já registram a compra nos próprios sistemas. O único evento
- * operacional enviado pelo SAC é `Schedule`, para reservas confirmadas pelo
- * Hermes (Gramado e futuros clientes do mesmo tipo).
+ * Zouti e Kiwify já registram a compra nos próprios sistemas (Purchase segue
+ * bloqueado). Eventos operacionais enviados pelo SAC: `Lead`, `Schedule`
+ * (reservas confirmadas pelo Hermes) e `CRM - Contrato Fechado`, disparado
+ * quando um lead ENTRA numa coluna de fechamento (ver lead-stage-conversion.ts).
  */
 
 import { and, eq, sql } from 'drizzle-orm'
@@ -19,7 +20,7 @@ import { createHash } from 'node:crypto'
 import { db } from '@/lib/db'
 import { metaConversionEvents, settings } from '@/lib/db/schema'
 import { isUniqueViolation } from '@/lib/webhook-dedup'
-import { sendGa4Conversion } from '@/lib/ga4-conversions-sender'
+import { sendGa4Conversion, type SendGa4ConversionResult } from '@/lib/ga4-conversions-sender'
 
 const GRAPH_VERSION = (process.env.META_GRAPH_VERSION || 'v21.0').trim()
 const GRAPH_HOST = 'https://graph.facebook.com'
@@ -29,6 +30,13 @@ export const META_EVENT_NAMES = {
   purchase: 'Purchase',
   schedule: 'Schedule',
   lead: 'Lead',
+  /**
+   * Fechamento do CRM antigo (30/12/2026, Telegram 17598): evento
+   * personalizado, igual ao `meta_event_name` que o CRM antigo guardava em
+   * ad_conversion_integrations para todas as empresas. Não é `Purchase`: o
+   * Purchase continua bloqueado aqui porque os gateways já o registram.
+   */
+  crmClosedContract: 'CRM - Contrato Fechado',
 } as const
 
 export type MetaConversionEventName = (typeof META_EVENT_NAMES)[keyof typeof META_EVENT_NAMES]
@@ -58,6 +66,11 @@ export interface SendConversionEventParams {
   value?: number | null
   currency?: string
   eventTime?: Date
+  /** client_id/session_id reais do GA4 (cookie _ga) quando o lead os trouxe. */
+  ga4ClientId?: string | null
+  ga4SessionId?: string | null
+  /** Sem client_id real do GA4 o evento não vai (contrato do CRM antigo). */
+  ga4RequireClientId?: boolean
 }
 
 export type SendConversionEventResult = { ok: true } | { ok: false; error: string }
@@ -394,10 +407,29 @@ async function sendMetaConversionEvent(params: SendConversionEventParams): Promi
         status: 'pending',
       })
     } catch (err) {
-      if (isUniqueViolation(err)) {
-        return { ok: false, error: 'evento já enviado antes (event_id duplicado), não reenviado' }
+      if (!isUniqueViolation(err)) {
+        return { ok: false, error: err instanceof Error ? err.message.slice(0, 200) : 'falha ao gravar log de envio' }
       }
-      return { ok: false, error: err instanceof Error ? err.message.slice(0, 200) : 'falha ao gravar log de envio' }
+      // Fechamento do CRM: tentativa que FALHOU (token vencido, Graph fora do ar) pode ser
+      // refeita quando o lead entrar de novo na coluna, como no CRM antigo (só o 'sent'
+      // travava). Enviado, pendente ou resultado incerto (timeout) continua barrado. Máx. 5.
+      const retry = params.eventName === META_EVENT_NAMES.crmClosedContract
+        ? await db.update(metaConversionEvents)
+            .set({ status: 'pending', errorMessage: null, httpStatus: null })
+            .where(and(
+              eq(metaConversionEvents.companyId, params.companyId),
+              eq(metaConversionEvents.eventId, params.eventId),
+              eq(metaConversionEvents.status, 'failed'),
+              // Só resposta HTTP real (4xx/5xx) é falha definitiva. Timeout/rede (http_status nulo)
+              // pode ter chegado ao destino: refazer duplicaria a conversão (o Measurement Protocol
+              // do GA4 não deduplica e a Meta só deduplica Pixel x servidor).
+              sql`${metaConversionEvents.httpStatus} is not null`,
+              sql`${metaConversionEvents.attempts} < 5`,
+            ))
+            .returning({ id: metaConversionEvents.id })
+            .catch(() => [] as Array<{ id: number }>)
+        : []
+      if (!retry.length) return { ok: false, error: 'evento já enviado antes (event_id duplicado), não reenviado' }
     }
 
     const payload = buildCapiPayload({
@@ -467,18 +499,23 @@ async function sendMetaConversionEvent(params: SendConversionEventParams): Promi
  * próprios e nunca bloqueia o atendimento. O Google Ads importa o key event
  * do GA4 manualmente depois, sem uma segunda conversão direta.
  */
-export async function sendConversionEvent(params: SendConversionEventParams): Promise<SendConversionEventResult> {
+export async function sendConversionEventDetailed(params: SendConversionEventParams): Promise<{
+  meta: SendConversionEventResult
+  ga4: SendGa4ConversionResult | { ok: false; skipped: true; error: string }
+}> {
   if (params.eventName === META_EVENT_NAMES.purchase) {
-    return { ok: false, error: 'Purchase não é enviado pelo SAC; a compra já é registrada pelo gateway' }
+    const blocked = { ok: false as const, error: 'Purchase não é enviado pelo SAC; a compra já é registrada pelo gateway' }
+    return { meta: blocked, ga4: { ...blocked, skipped: true } }
   }
-  // GA4 só cobre 'Purchase'/'Schedule' (Ga4SourceEventName): o evento 'Lead'
-  // (primeiro contato via WhatsApp API oficial) é só Meta, por pedido do
-  // Gastão — não existe hoje um "generate_lead" de GA4 pedido pra isso, e
-  // reaproveitar o mesmo nome GA4 do Schedule misturaria os dois conceitos.
-  const [metaResult] = await Promise.all([
+  // GA4 só cobre 'Purchase'/'Schedule'/Fechamento (Ga4SourceEventName): o
+  // evento 'Lead' (primeiro contato via WhatsApp API oficial) é só Meta, por
+  // pedido do Gastão — não existe hoje um "generate_lead" de GA4 pedido pra
+  // isso, e reaproveitar o mesmo nome GA4 do Schedule misturaria os dois
+  // conceitos.
+  const [meta, ga4] = await Promise.all([
     sendMetaConversionEvent(params),
     params.eventName === META_EVENT_NAMES.lead
-      ? Promise.resolve({ ok: false as const, error: 'GA4 não cobre o evento Lead' })
+      ? Promise.resolve({ ok: false as const, skipped: true as const, error: 'GA4 não cobre o evento Lead' })
       : sendGa4Conversion({
           companyId: params.companyId,
           leadId: params.leadId,
@@ -493,7 +530,14 @@ export async function sendConversionEvent(params: SendConversionEventParams): Pr
           email: params.email,
           phone: params.phone,
           rawPayload: params.rawPayload,
+          clientId: params.ga4ClientId,
+          sessionId: params.ga4SessionId,
+          requireClientId: params.ga4RequireClientId,
         }),
   ])
-  return metaResult
+  return { meta, ga4 }
+}
+
+export async function sendConversionEvent(params: SendConversionEventParams): Promise<SendConversionEventResult> {
+  return (await sendConversionEventDetailed(params)).meta
 }

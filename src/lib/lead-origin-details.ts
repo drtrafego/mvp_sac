@@ -1011,6 +1011,17 @@ function auditToItem(
     const via = payload.via === 'kanban' ? 'Pelo Kanban' : payload.via === 'inbox' ? 'Pela conversa (Inbox)' : undefined
     return { ...base, kind: 'etapa', title: from && to ? `Etapa: ${from} → ${to}${by}` : `Etapa do funil alterada${by}`, detail: via }
   }
+  if (event.type === 'closed_contract_conversion') {
+    // Resultado de cada plataforma, do jeito que foi gravado (sem dado pessoal).
+    const side = (label: string, value: unknown): string => {
+      const r = obj(value)
+      if (r.ok === true) return `${label}: enviado`
+      if (/já enviado antes/.test(String(r.error ?? ''))) return `${label}: já enviado antes`
+      if (r.skipped === true) return `${label}: não enviado${cleanText(r.error, 70) ? ` (${cleanText(r.error, 70)})` : ''}`
+      return `${label}: falhou${cleanText(r.error, 70) ? ` (${cleanText(r.error, 70)})` : ''}`
+    }
+    return { ...base, kind: 'conversao', title: `Fechamento · ${side('Meta', payload.meta)} · ${side('GA4', payload.ga4)}` }
+  }
   const known = AUDIT_TITLES[event.type]
   if (known) return { ...base, kind: known[0], title: `${known[1]}${by}` }
   return { ...base, kind: 'outro', title: `Evento do sistema (${cleanText(event.type, 60) ?? 'sem tipo'})` }

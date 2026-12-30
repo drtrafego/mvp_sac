@@ -8,6 +8,7 @@ import { followupDayToIso } from '@/lib/sac-followup-date'
 import { EDITABLE_LEAD_SOURCES } from '@/lib/lead-origins'
 import { formatBrazilianPhone } from '@/lib/phone'
 import { stripSensitiveLeadFields } from '@/lib/whatsapp/ad-referral'
+import { isCrmClosedConversionCompany, scheduleClosedStageConversion } from '@/lib/lead-stage-conversion'
 
 type Params = { params: Promise<{ leadId: string }> }
 
@@ -160,6 +161,14 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
       )
     : and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, company.id))
 
+  const [beforeStage] = updateData.pipelineStage !== undefined && isCrmClosedConversionCompany(company.id)
+    ? await db
+        .select({ pipelineStage: recoveryLeads.pipelineStage })
+        .from(recoveryLeads)
+        .where(and(eq(recoveryLeads.id, id), eq(recoveryLeads.companyId, company.id)))
+        .limit(1)
+    : []
+
   const [updated] = await db
     .update(recoveryLeads)
     .set(updateData as Partial<typeof recoveryLeads.$inferInsert>)
@@ -181,6 +190,15 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
       }
     }
     return NextResponse.json({ error: 'Lead não encontrado ou não pertence a esta empresa' }, { status: 404 })
+  }
+
+  if (beforeStage && beforeStage.pipelineStage !== updated.pipelineStage) {
+    scheduleClosedStageConversion({
+      companyId: company.id,
+      leadId: id,
+      beforeStage: beforeStage.pipelineStage,
+      afterStage: updated.pipelineStage,
+    })
   }
 
   return NextResponse.json({ ok: true, lead: stripSensitiveLeadFields(updated) })

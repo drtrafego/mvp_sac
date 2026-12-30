@@ -5,6 +5,7 @@ import { db } from '@/lib/db'
 import { recoveryLeads } from '@/lib/db/schema'
 import { eq, and, sql, type SQL } from 'drizzle-orm'
 import { updateLeadWithStageAudit } from '@/lib/pipeline-stage-audit'
+import { scheduleClosedStageConversion } from '@/lib/lead-stage-conversion'
 import { parseSacObject, parsePositiveId, parseExpectedVersion, validateSacContextFields, sacEpisodeForState, SacInputError } from '@/lib/sac-access'
 
 export const dynamic = 'force-dynamic'
@@ -41,8 +42,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ le
     updateData.lastActionBy = actorName
     updateData.lastActionAt = new Date()
     updateData.contextVersion = sql`coalesce(${recoveryLeads.contextVersion}, 1) + 1`
-    const { lead: updated } = await updateLeadWithStageAudit({ companyId: company.id, leadId: id, before: lead, set: updateData, expectedVersion: expected, actorId, actorName, via: 'kanban' })
+    const { lead: updated, stageChange } = await updateLeadWithStageAudit({ companyId: company.id, leadId: id, before: lead, set: updateData, expectedVersion: expected, actorId, actorName, via: 'kanban' })
     if (!updated) return NextResponse.json({ error: 'Este card foi alterado em outro lugar. Atualize antes de salvar.', code: 'CONTEXT_CONFLICT' }, { status: 409 })
+    if (stageChange) {
+      scheduleClosedStageConversion({
+        companyId: company.id,
+        leadId: id,
+        beforeStage: stageChange.from,
+        afterStage: stageChange.to,
+      })
+    }
     return NextResponse.json({ success: true, lead: stripSensitiveLeadFields(updated) })
   } catch (error: unknown) {
     if (error instanceof SacInputError || error instanceof ForbiddenError || error instanceof AuthError) return NextResponse.json({ error: error.message }, { status: error.status })
